@@ -145,6 +145,18 @@ export function gitReader(root, rev, top) {
       }
       return cache.get(rel);
     },
+    // the tracked files of the revision (paths from the top level), and one file's object id
+    files: () => { try { return gitSync(root, ['ls-tree', '-r', '--name-only', '--full-tree', rev]).split('\n').filter(Boolean); } catch { return []; } },
+    blob: (abs) => { const rel = path.relative(top, abs).split(path.sep).join('/'); try { return gitSync(root, ['rev-parse', '-q', '--verify', `${rev}:${rel}`], { stderr: 'ignore' }).trim() || null; } catch { return null; } },
+  };
+}
+
+/** The disk as a reader with the tracked files of the index (for the link checks), or none outside git. */
+export function diskReader(root, top) {
+  return {
+    read: DISK.read,
+    files: () => { if (!top) return []; try { return gitSync(root, ['ls-files', '--full-name', '--', top]).split('\n').filter(Boolean); } catch { return []; } },
+    blob: (abs) => { try { return existsSync(abs) ? gitSync(root, ['hash-object', '--', abs], { stderr: 'ignore' }).trim() : null; } catch { return null; } },
   };
 }
 
@@ -292,7 +304,9 @@ export function workTreeTop(root) {
 
 /** The files above the project the resolved surface may come from (a workspace root's install and lock files), for a cache key. */
 export function workspaceInputs(root) {
-  return workspaceDirs(realOf(root), workTreeTop(root)).flatMap((d) => [path.join(d, 'node_modules', ...PACKAGE.split('/'), 'package.json'), ...['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'].map((f) => path.join(d, f))]);
+  const dts = (d) => path.join(d, 'node_modules', ...PACKAGE.split('/'), 'dist', 'steps', 'CommonSteps.d.ts');
+  // a linked build's type definitions (read through the link) decide its surface too
+  return [dts(realOf(root)), ...workspaceDirs(realOf(root), workTreeTop(root)).flatMap((d) => [path.join(d, 'node_modules', ...PACKAGE.split('/'), 'package.json'), dts(d), ...['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'].map((f) => path.join(d, f))])];
 }
 
 /**
@@ -350,36 +364,148 @@ function mainTop(root) {
   } catch { return null; }
 }
 
-function finish(s, source, where, dir) {
+// ── linked framework builds (workspace:, file:, link:, a tarball) ─────────
+
+/** The nearest shipped release at or below `version` (for equivalences on a linked build), or null. */
+function shippedAtOrBelow(version, dir) {
+  if (!semver.valid(version)) return null;
+  return shippedVersions(dir).filter((v) => semver.compare(v, version) <= 0).at(-1) || null;
+}
+
+/** The framework package directories the work tree tracks (a tracked package.json named after the package): top-relative paths. */
+function trackedFrameworkPackages(rd, top) {
+  return rd.files().filter((f) => /(^|\/)package\.json$/.test(f) && !/(^|\/)node_modules\//.test(f)).map((f) => path.posix.dirname(f)).filter((d) => {
+    const p = jsonAt(rd, path.join(top, d, 'package.json'));
+    return p && p.name === PACKAGE;
+  });
+}
+
+/** True when `abs` (a package directory in the work tree) is covered by the workspace globs of a directory above it. */
+function workspaceMember(abs, top, rd) {
+  for (let d = path.dirname(abs); ; d = path.dirname(d)) {
+    if (coversProject(d, abs, rd)) return true;
+    if (d === top || path.dirname(d) === d || !d.startsWith(top)) return false;
+  }
+}
+
+/**
+ * How the project depends on the framework when not through a registry release, or null:
+ * { kind: 'workspace' | 'path' | 'tarball', target (top-relative path, or the spec when unresolved), integrity,
+ * from }. Read through `reader` (the disk, or a revision for --ci). A `workspace:` spec, or a path or link to a
+ * tracked package named after the framework that the workspace globs cover, is a workspace package.
+ */
+export function frameworkLink(root, { top, reader }) {
+  if (!top) return null;
+  const rd = reader;
+  const real = realOf(root);
+  const dirs = [real, ...workspaceDirs(real, top, rd)];
+  const topRel = (abs) => path.relative(top, abs).split(path.sep).join('/');
+  const refine = (link) => {
+    if (link.kind !== 'path' || link.target.startsWith('..')) return link;
+    const p = jsonAt(rd, path.join(top, link.target, 'package.json'));
+    return p && p.name === PACKAGE && workspaceMember(path.join(top, link.target), top, rd) ? { ...link, kind: 'workspace' } : link;
+  };
+  for (const d of dirs) {
+    const l = jsonAt(rd, path.join(d, 'package-lock.json'));
+    const rel = relPosixOf(d, real);
+    const e = l && ((rel && l.packages?.[`${rel}/node_modules/${PACKAGE}`]) || l.packages?.[`node_modules/${PACKAGE}`]);
+    if (!e) continue;
+    const resolved = typeof e.resolved === 'string' ? e.resolved : null;
+    if (!e.link && (!resolved || /^https?:/.test(resolved))) break;
+    const spec = (resolved || '').replace(/^file:/, '');
+    const abs = path.resolve(d, spec);
+    const tarball = /\.(?:tgz|tar\.gz|tar)$/.test(spec);
+    return refine({ kind: tarball ? 'tarball' : 'path', target: topRel(abs), integrity: e.integrity || null, from: topRel(path.join(d, 'package-lock.json')) });
+  }
+  for (const d of dirs) {
+    const range = declaredRange(d, rd);
+    if (!range) continue;
+    if (!notSemverRange(range)) return null;
+    const from = topRel(path.join(d, 'package.json'));
+    if (/^workspace:/.test(range)) {
+      const pkgs = trackedFrameworkPackages(rd, top).filter((p) => workspaceMember(path.join(top, p), top, rd));
+      return { kind: 'workspace', target: pkgs.length === 1 ? pkgs[0] : range, integrity: null, from };
+    }
+    const m = /^(?:file|link|portal):(.*)$/.exec(range);
+    if (!m) return { kind: 'path', target: range, integrity: null, from };
+    const abs = path.resolve(d, m[1]);
+    return refine({ kind: /\.(?:tgz|tar\.gz|tar)$/.test(m[1]) ? 'tarball' : 'path', target: topRel(abs), integrity: null, from });
+  }
+  return null;
+}
+
+function finish(s, source, where, dir, linked = null) {
   const versions = shippedVersions(dir);
   const newest = versions.at(-1);
   const notes = [];
-  if (newest && semver.valid(s.version) && semver.compare(s.version, newest) > 0) {
+  if (!linked && newest && semver.valid(s.version) && semver.compare(s.version, newest) > 0) {
     notes.push(`the installed ${s.version} is newer than every release in the shipped surface table (newest ${newest}); its own type definitions are used for the method checks`);
+  }
+  let equivalence = null;
+  if (linked) {
+    const eq = shippedAtOrBelow(s.version, dir);
+    if (eq) { const snap = readSnapshot(eq, dir); equivalence = { version: eq, methods: new Set([...snap.methods, ...(snap.properties || [])]) }; }
+    notes.push(`the Steps surface is ${linked.label}, unverified: the lint cannot prove a linked build matches a published release; equivalences and upgrade findings use ${eq ? `the published ${eq}` : 'the build itself (no published release at or below it ships)'}`);
   }
   return {
     package: PACKAGE, version: s.version, source, where,
     methods: new Set(s.methods), properties: new Set(s.properties || []), params: s.params || {},
     privates: { steps: new Set(s.privates?.steps || []), interactions: new Set(s.privates?.interactions || []), repo: new Set(s.privates?.repo || []), element: new Set(s.privates?.element || []) },
     notes,
+    ...(linked ? { linked: { kind: linked.kind, path: linked.path || null, label: linked.label, verified: false } } : {}),
+    ...(equivalence ? { equivalence } : {}),
   };
 }
+
+export const LINKED_TODO = 'build the linked framework package before linting (e.g. `pnpm -r build` / `npm run build -w <pkg>`), or depend on a published release';
 
 /** Resolves the surface for the project at `root`. Throws SurfaceError naming every place tried. */
 export function resolveSurface(root, parser, { snapshotsDir = SURFACES_DIR, useGit = true } = {}) {
   const tried = [];
   const range = declaredRange(root);
+  const top = useGit ? workTreeTop(root) : null;
+  let link;
+  const linkOf = () => (link === undefined ? (link = top ? frameworkLink(root, { top, reader: diskReader(root, top) }) : null) : link);
+  let linkedSeen = false;
+  /** A linked build's own surface, else the shipped snapshot of its declared version, else null. */
+  const linkedSurface = (pkgDir, kind, rel) => {
+    linkedSeen = true;
+    let version = null;
+    try { version = JSON.parse(readFileSync(path.join(pkgDir, 'package.json'), 'utf8')).version || null; } catch { /* no version */ }
+    const what = kind === 'workspace' ? `workspace package ${rel}` : kind;
+    const s = readPackageSurface(parser, pkgDir);
+    if (s) {
+      s.privates = { ...s.privates, ...repositoryPrivates(parser, pkgDir) };
+      return finish(s, 'linked', pkgDir, snapshotsDir, { kind, path: rel, label: `linked (${what})` });
+    }
+    if (version && shippedVersions(snapshotsDir).includes(version)) {
+      return finish(readSnapshot(version, snapshotsDir), 'linked', path.join(snapshotsDir, `${version}.json`), snapshotsDir, { kind: 'declared', path: rel, label: `linked (declared ${version}, not verified)` });
+    }
+    tried[tried.length - 1] += ` (a linked ${what} with no built type definitions${version ? ` and no shipped surface for ${version}` : ''})`;
+    return null;
+  };
   const fromNodeModules = (base, source, { hoisted = false } = {}) => {
     const dir = path.join(base, 'node_modules', ...PACKAGE.split('/'));
     if (!existsSync(path.join(dir, 'package.json'))) { if (!hoisted) tried.push(`${source}: ${dir}`); return null; }
     tried.push(`${source}: ${dir}`);
     // an install committed to the repository is content of the change, not the project's install: never trusted
     if (useGit && trackedIn(base, path.join(base, 'node_modules'))) { tried[tried.length - 1] += ' (tracked in the repository, ignored)'; return null; }
-    // a package directory linked elsewhere (`npm ci` for a `file:` dependency) is not an install from the registry
     const real = realOf(dir);
     const nm = realOf(path.join(base, 'node_modules'));
-    if (!real.startsWith(`${nm}${path.sep}`)) { tried[tried.length - 1] += ' (a link out of node_modules, ignored)'; return null; }
+    if (!real.startsWith(`${nm}${path.sep}`)) {
+      // a link out of node_modules: only a workspace package of this work tree named after the framework, with a
+      // tracked package.json, is used (its own build); any other link is refused
+      const rel = top ? path.relative(top, real).split(path.sep).join('/') : null;
+      let name = null;
+      try { name = JSON.parse(readFileSync(path.join(real, 'package.json'), 'utf8')).name; } catch { /* none */ }
+      const ws = !!rel && !rel.startsWith('..') && name === PACKAGE && trackedIn(base, path.join(real, 'package.json')) && workspaceMember(real, top, DISK);
+      if (!ws) { tried[tried.length - 1] += ' (a link out of node_modules that is not a workspace package of this work tree, ignored)'; linkedSeen = true; return null; }
+      return linkedSurface(real, 'workspace', rel);
+    }
     if (useGit && trackedIn(base, real)) { tried[tried.length - 1] += ' (tracked in the repository, ignored)'; return null; }
+    // a copy installed from a tarball or a path (`file:`): its own build, named as linked
+    const l = linkOf();
+    if (l && (l.kind === 'tarball' || l.kind === 'path')) return linkedSurface(real, l.kind, l.target);
     const s = readPackageSurface(parser, dir);
     if (!s) return null;
     // a hoisted install another package of the workspace uses is not the project's when its own range excludes it
@@ -388,9 +514,8 @@ export function resolveSurface(root, parser, { snapshotsDir = SURFACES_DIR, useG
     return finish(s, source, dir, snapshotsDir);
   };
   // the project's own directory, then each workspace directory above it up to the work tree's top level
-  const walk = (base, source, top, hoistedAs) => fromNodeModules(base, source)
-    || workspaceDirs(base, top).reduce((hit, d) => hit || fromNodeModules(d, hoistedAs, { hoisted: true }), null);
-  const top = useGit ? workTreeTop(root) : null;
+  const walk = (base, source, wtop, hoistedAs) => fromNodeModules(base, source)
+    || workspaceDirs(base, wtop).reduce((hit, d) => hit || fromNodeModules(d, hoistedAs, { hoisted: true }), null);
   const wt = walk(realOf(root), 'worktree', top, 'workspace');
   if (wt) return wt;
   if (useGit) {
@@ -404,9 +529,12 @@ export function resolveSurface(root, parser, { snapshotsDir = SURFACES_DIR, useG
   const versions = shippedVersions(snapshotsDir);
   if (!pin) tried.push(`snapshot: no ${PACKAGE} dependency in package.json${top ? ', nor in a workspace directory above it' : ''}`);
   else {
+    if (pin.linked) linkedSeen = true;
     const v = pin.linked ? null : pin.exact ? (versions.includes(pin.exact) ? pin.exact : null) : semver.maxSatisfying(versions, pin.range);
-    tried.push(`snapshot: ${pin.linked ? "no registry release" : pin.exact || pin.range} (${pin.from}) against shipped ${versions[0] || '-'}..${versions.at(-1) || '-'}`);
+    tried.push(`snapshot: ${pin.linked ? 'no registry release' : pin.exact || pin.range} (${pin.from}) against shipped ${versions[0] || '-'}..${versions.at(-1) || '-'}`);
     if (v) return finish(readSnapshot(v, snapshotsDir), 'snapshot', path.join(snapshotsDir, `${v}.json`), snapshotsDir);
   }
-  throw new SurfaceError(`no Steps surface for ${PACKAGE} resolved (${tried.join('; ')})`);
+  const e = new SurfaceError(`no Steps surface for ${PACKAGE} resolved (${tried.join('; ')})`);
+  if (linkedSeen) e.todo = LINKED_TODO;
+  throw e;
 }

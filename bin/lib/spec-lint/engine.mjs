@@ -509,7 +509,7 @@ export function lintProject({ root, paths = null, snapshotsDir = SURFACES_DIR, u
     tool: 'achilles-spec-lint',
     version: JSON.parse(readFileSync(path.join(PACKAGE_ROOT, 'package.json'), 'utf8')).version,
     ok: blocking === 0,
-    stepsSurface: { package: surface.package, version: surface.version, source: surface.source },
+    stepsSurface: { package: surface.package, version: surface.version, source: surface.source, ...(surface.linked ? { linked: surface.linked.label, verified: false } : {}) },
     ...(change ? { change: { from: change.from || 'the given change', files: [...change.files.keys()].sort() } } : {}),
     files: project.files.map((r) => ({ path: r.rel, kind: r.kind, blob: r.blob, parsed: !r.parseError, tests: r.tests.map((t) => ({ title: t.title, id: t.id, line: t.line, endLine: t.endLine })), ...(r.followedFrom ? { followedFrom: r.followedFrom } : {}) })),
     findings: project.findings.map(({ stmtLine, ...f }) => f),

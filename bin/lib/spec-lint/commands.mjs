@@ -24,7 +24,7 @@ import { inputsAt, inputsOnDisk, compareInputs, inputPaths, unevaluatedConfigs, 
 import { cacheKey, readCache, writeCache } from './cache.mjs';
 import { installHook, HookError } from './hooks.mjs';
 import { gitSync, catBlobs } from './git.mjs';
-import { pinnedVersion, gitReader, workTreeTop, shippedVersions, resolveSurface, PACKAGE } from './surface.mjs';
+import { pinnedVersion, gitReader, diskReader, frameworkLink, workTreeTop, shippedVersions, resolveSurface, PACKAGE } from './surface.mjs';
 import { parserFor } from './ast.mjs';
 import * as semver from './semver.mjs';
 
@@ -79,11 +79,28 @@ const PIN_FILES = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.
  */
 export function surfaceChanges(root, refRev, { snapshotsDir } = {}) {
   const top = workTreeTop(root) || root;
-  const base = pinnedVersion(root, { top, reader: gitReader(root, refRev, top) });
-  if (!base) return [];
+  const baseReader = gitReader(root, refRev, top);
   const out = [];
+  // the link to a linked build: introducing, removing or retargeting it, or a tarball whose content changed;
+  // a workspace package's own source changes are not link changes (the surface follows the build)
+  const lb = frameworkLink(root, { top, reader: baseReader });
+  const ln = frameworkLink(root, { top, reader: diskReader(root, top) });
+  const files = [lb, ln].filter((l) => l && !l.target.includes(':') && !l.target.startsWith('..')).map((l) => path.relative(root, path.join(top, l.target)).split(path.sep).join('/'));
+  const linkChange = (detail) => out.push({ input: 'framework link', detail, weakens: true, files });
+  if (!lb && ln) linkChange(`a link to a ${ln.kind} build is introduced (${ln.target})`);
+  else if (lb && !ln) linkChange(`the link to the ${lb.kind} build ${lb.target} is removed`);
+  else if (lb && ln) {
+    if (lb.kind !== ln.kind || lb.target !== ln.target) linkChange(`the link moved from the ${lb.kind} ${lb.target} to the ${ln.kind} ${ln.target}`);
+    else if (ln.kind === 'tarball') {
+      const abs = path.join(top, ln.target);
+      if ((lb.integrity || null) !== (ln.integrity || null)) linkChange(`the integrity of the tarball ${ln.target} changed`);
+      else if (baseReader.blob(abs) !== diskReader(root, top).blob(abs)) linkChange(`the tarball ${ln.target} changed`);
+    }
+  }
+  const base = pinnedVersion(root, { top, reader: baseReader });
+  if (!base) return out;
   const nowPin = pinnedVersion(root, { top });
-  if (!nowPin || nowPin.from !== base.from) out.push({ input: 'framework pin', detail: `the ${PACKAGE} pin moved from ${base.from} to ${nowPin ? nowPin.from : 'nowhere'}`, weakens: true });
+  if (!out.length && (!nowPin || nowPin.from !== base.from)) out.push({ input: 'framework pin', detail: `the ${PACKAGE} pin moved from ${base.from} to ${nowPin ? nowPin.from : 'nowhere'}`, weakens: true });
   // "below" is decided only against an exact pin (a lock entry or an exact declaration): a range names releases
   // the project may never have installed
   const exactBase = base.exact || (base.range && semver.valid(base.range) ? base.range : null);
@@ -170,6 +187,7 @@ export function initBaseline(root, { out, err, budgetMs, activate = [] }) {
   const files = Object.keys(counts.files).length;
   const toCommit = [BASELINE_FILE, ...(hook && hook.mode === 'githooks' ? ['.githooks/'] : []), ...(hook && hook.committed && hook.mode !== 'githooks' ? [hook.path, ...hook.extra] : []), ...hookWritten];
   out(`spec-lint: recorded ${BASELINE_FILE} from HEAD ${head.slice(0, 12)}: ${n} blocking finding(s) in ${files} file(s) (ruleset ${CURRENT_RULESET}); id pattern ${id === 'house-default' ? 'the house default' : id}${pinned.pinned ? ` (from ${pinned.source})` : inferred && id !== 'house-default' ? ` (inferred from ${inferred.matched} of ${inferred.of} titles)` : ''}; pre-commit check ${hook ? `${hook.mode} (${hook.path})` : 'not installed'}`);
+  if (report.stepsSurface && report.stepsSurface.linked) out(`  Steps surface ${report.stepsSurface.version} ${report.stepsSurface.linked}, unverified: the lint cannot prove a linked build matches a published release`);
   if (hookProblem) err(three('hook', `the pre-commit check was not installed: ${hookProblem}`, hookTodo || 'fix the hooks setup as the message says and run `achilles-spec-lint --install-hook`; CI still checks every change'));
   if (!pinned.pinned) out(`  to pin another before you commit it: delete ${BASELINE_FILE} and run \`CIVITAS_TEST_ID_PATTERN='<pattern with the id in group 1>' npx achilles-spec-lint --init-baseline\` (the counts depend on the pattern, so the file is not edited by hand)`);
   for (const x of hook ? hook.notes : []) out(`  ${x}`);
@@ -226,10 +244,11 @@ function check(root, { change, view, refRev, copyText, renames, where, budgetMs,
   const now = inputs ? inputsNow() : null;
   const inputChanges = inputs ? compareInputs(inputs, now) : [];
   // the Steps surface the change is judged against may not fall below, or move away from, the reference's pin
-  if (inputs && strictInputs) inputChanges.push(...surfaceChanges(root, refRev));
+  const linkFiles = [];
+  if (inputs && strictInputs) inputChanges.push(...surfaceChanges(root, refRev).map(({ files, ...c }) => { linkFiles.push(...(files || [])); return c; }));
   const unevaluated = inputs ? unevaluatedConfigs(now, inputs) : [];
   // a change of protected inputs alone passes, reported for the owner's review; mixed with test code it is refused
-  const paths = inputs ? new Set([...inputPaths(inputs, now), ...PIN_FILES]) : new Set();
+  const paths = inputs ? new Set([...inputPaths(inputs, now), ...PIN_FILES, ...linkFiles]) : new Set();
   const inputsOnly = inputChanges.length > 0 && [...change.files.keys()].every((f) => paths.has(f) || f === BASELINE_FILE);
   const { report, cache } = suiteLint(root, { view, change, baselineIdPattern: opted ? pattern : undefined, budgetMs, useCache: !ci, inputs });
   const touched = report.findings.filter((f) => f.severity === 'blocking' && !f.waived && f.touched !== false);
@@ -265,7 +284,8 @@ function printCheck(res, { out, err, mode, where, tag }) {
     ? three(tag, `protected input changed: ${c.input}: ${c.detail} (weakens)`, 'move the rule-input change into a change of its own, with no test code, for the repository owner to review and merge deliberately; the check reads the inputs of the base', `${RULEBOOK}#tb-g2`)
     : `[${tag}] protected input changed: ${c.input}: ${c.detail} (${c.weakens ? 'weakens' : 'tightens'})${c.weakens && tag === 'pre-commit' ? '; this commit is checked with the inputs of HEAD, and CI refuses it mixed with test code' : ''}`);
   const s = res.report.summary;
-  out(`spec-lint: ${mode}: ${s.files} file(s), ${res.touched.length} blocking in touched code, ${s.legacy ?? 0} legacy; ${res.opted ? `${res.ratchet.violations.length} ratchet violation(s), ${res.copyProblems.length} baseline-file problem(s) against the baseline ${where}` : 'no compliance baseline (the ratchet starts with `achilles-spec-lint --init-baseline`)'}; ${res.inputChanges.length} protected input change(s) (${res.inputChanges.filter((c) => c.weakens).length} weakening, ${res.protectedFail.length} refused); cache ${res.cache}${res.cache === 'hit' ? '' : `; ${res.report.timing.ms} ms`}`);
+  const ss = res.report.stepsSurface;
+  out(`spec-lint: ${mode}: ${ss && ss.linked ? `Steps surface ${ss.version} ${ss.linked}, unverified; ` : ""}${s.files} file(s), ${res.touched.length} blocking in touched code, ${s.legacy ?? 0} legacy; ${res.opted ? `${res.ratchet.violations.length} ratchet violation(s), ${res.copyProblems.length} baseline-file problem(s) against the baseline ${where}` : 'no compliance baseline (the ratchet starts with `achilles-spec-lint --init-baseline`)'}; ${res.inputChanges.length} protected input change(s) (${res.inputChanges.filter((c) => c.weakens).length} weakening, ${res.protectedFail.length} refused); cache ${res.cache}${res.cache === 'hit' ? '' : `; ${res.report.timing.ms} ms`}`);
 }
 
 const okOf = (res) => !res.touched.length && !res.ratchet.violations.length && !res.copyProblems.length && !res.protectedFail.length;

@@ -270,6 +270,9 @@ const display = (c, ctx, n) => src(ctx, unwrap(n.callee));
 
 export function visitors(project) {
   const surface = project.surface;
+  // on a linked build, equivalences and version gaps use the published release at or below its declared version
+  const eqMethods = surface.equivalence ? surface.equivalence.methods : surface.methods;
+  const installedAs = surface.equivalence ? `${surface.version}, a linked build compared with the published ${surface.equivalence.version}` : surface.version;
   const a13 = [];
   const forbidden = (() => {
     const r = project.rules?.rules?.['selectors.no-inline'];
@@ -326,7 +329,7 @@ export function visitors(project) {
       if (c.targets) {
         // Name a narrower read only when the script is certainly that read; otherwise steps.evaluateScript.
         const want = scriptRead(n, c) || 'evaluateScript';
-        if (!surface.methods.has(want)) { versionGap(n, ctx, c, { since: firstRelease(want) || c.targets.find((t) => t.method === want)?.since || '?', method: want }); return; }
+        if (!eqMethods.has(want)) { versionGap(n, ctx, c, { since: firstRelease(want) || c.targets.find((t) => t.method === want)?.since || '?', method: want }); return; }
         ctx.report('TB-A4', n, { message: `page scripting \`${display(c, ctx, n)}\`; the installed release has steps.${want}`, do: `Use steps.${want}${want === 'evaluateScript' ? ' for the script' : ', which reads the same value'}.` });
         return;
       }
@@ -334,7 +337,7 @@ export function visitors(project) {
       return;
     }
     if (c.cat === 'equiv' || c.cat === 'http') {
-      const av = availability(c.targets, surface);
+      const av = availability(c.targets, { methods: eqMethods });
       if (!av.have) { versionGap(n, ctx, c, av); return; }
       ctx.report('TB-A2', n, { message: `raw call \`${display(c, ctx, n)}\` has a Steps equivalent: steps.${av.have}`, do: doRaw(av.have), data: { kind: c.kind, method: c.method, equivalent: av.have } });
       return;
@@ -344,7 +347,7 @@ export function visitors(project) {
   }
 
   function versionGap(n, ctx, c, av) {
-    const msg = `upgrade ${PKG} to ≥ ${av.since}, then use steps.${av.method} instead of \`${display(c, ctx, n)}\` (installed ${surface.version})`;
+    const msg = `upgrade ${PKG} to ≥ ${av.since}, then use steps.${av.method} instead of \`${display(c, ctx, n)}\` (installed ${installedAs})`;
     a13.push({ since: av.since, file: ctx.file.rel, line: n.loc.start.line });
     ctx.report('TB-A13', n, { message: msg, do: `Upgrade ${PKG} to ≥ ${av.since} as the first unit of work, then use steps.${av.method}.`, data: { upgradeTo: av.since, method: av.method } });
   }
@@ -626,7 +629,7 @@ export function visitors(project) {
     projectEnd(p) {
       if (!a13.length) return;
       const top = [...a13].sort((a, b) => (a.since < b.since ? 1 : -1))[0].since;
-      p.projectFindings.push({ rule: 'TB-A13', severity: 'advisory', message: `upgrade ${PKG} to ≥ ${top} (${a13.length} call site${a13.length === 1 ? '' : 's'}); installed ${surface.version}`, do: `Upgrade ${PKG} to ≥ ${top} as the first unit of work the next time a workflow touches the suite, then use the Steps methods.`, why: 'skills/achilles-orchestrator/references/test-baseline.md#tb-a13' });
+      p.projectFindings.push({ rule: 'TB-A13', severity: 'advisory', message: `upgrade ${PKG} to ≥ ${top} (${a13.length} call site${a13.length === 1 ? '' : 's'}); installed ${installedAs}`, do: `Upgrade ${PKG} to ≥ ${top} as the first unit of work the next time a workflow touches the suite, then use the Steps methods.`, why: 'skills/achilles-orchestrator/references/test-baseline.md#tb-a13' });
     },
   };
 

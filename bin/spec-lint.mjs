@@ -134,7 +134,7 @@ function print(report, args) {
     const s = report.summary;
     const legacy = s.legacy !== undefined ? `, ${s.legacy} legacy` : '';
     const change = report.change ? `; change: ${report.change.from}` : '';
-    process.stdout.write(`spec-lint: ${s.files} file(s), ${s.blocking} blocking, ${s.advisory} advisory, ${s.waived} waived${legacy}; Steps surface ${report.stepsSurface.version} (${report.stepsSurface.source})${change}; ${report.timing.ms} ms\n`);
+    process.stdout.write(`spec-lint: ${s.files} file(s), ${s.blocking} blocking, ${s.advisory} advisory, ${s.waived} waived${legacy}; Steps surface ${report.stepsSurface.version} (${report.stepsSurface.linked ? `${report.stepsSurface.linked}, unverified` : report.stepsSurface.source})${change}; ${report.timing.ms} ms\n`);
   }
 }
 
@@ -164,7 +164,7 @@ function main(argv) {
     print(report, args);
     return report.ok ? 0 : 1;
   } catch (e) {
-    if (e instanceof SurfaceError) return fail(2, `spec lint cannot run: ${e.message}`, 'install the project dependencies (npm ci), or pin @civitas-cerebrum/element-interactions in package.json to a published release');
+    if (e instanceof SurfaceError) return fail(2, `spec lint cannot run: ${e.message}`, e.todo || 'install the project dependencies (npm ci), or pin @civitas-cerebrum/element-interactions in package.json to a published release');
     if (e instanceof BudgetError) return fail(3, `${e.message}`, 'split the file, or raise --budget-ms when the machine is slow');
     if (e instanceof ChangeError) return fail(2, `the change cannot be read: ${e.message}`, 'run inside the git work tree, and name a ref that exists (git fetch it first)');
     throw e;
@@ -192,7 +192,7 @@ function baselineMode(root, args) {
     if (lines.err.length) process.stderr.write(`${lines.err.join('\n')}\n`);
     if (e instanceof HookError) { process.stderr.write(`[spec-lint] the pre-commit check was not installed: ${e.message}\n→ Do: ${e.todo || 'fix the hooks setup as the message says and install again; CI still checks every change'}\n→ Why/how: ${ANCHOR}\n`); return 2; }
     if (e instanceof UsageError) return fail(2, e.message, args.mode === 'init' ? 'see the message; the baseline is recorded once per project' : `use ${USAGE}`);
-    if (e instanceof SurfaceError) return fail(2, `spec lint cannot run: ${e.message}`, 'install the project dependencies (npm ci), or pin @civitas-cerebrum/element-interactions in package.json to a published release');
+    if (e instanceof SurfaceError) return fail(2, `spec lint cannot run: ${e.message}`, e.todo || 'install the project dependencies (npm ci), or pin @civitas-cerebrum/element-interactions in package.json to a published release');
     if (e instanceof BudgetError) return fail(3, `${e.message}`, 'split the file, or raise --budget-ms when the machine is slow');
     if (e instanceof ChangeError) return fail(2, `the change cannot be read: ${e.message}`, 'run inside the git work tree, and name a ref that exists (git fetch it first)');
     if (e && typeof e.status === 'number' && e.stderr !== undefined) return fail(2, `git failed: ${String(e.stderr || e.message).trim().split('\n')[0]}`, 'run inside the git work tree with at least one commit');

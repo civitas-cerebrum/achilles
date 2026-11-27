@@ -297,28 +297,115 @@ function pinRepo(files) {
 }
 const pinOf = (range) => JSON.stringify({ name: 'p', private: true, dependencies: { '@civitas-cerebrum/element-interactions': range } });
 
-test('a node_modules package linked to a committed directory is no install, and a linked pin is a pin move', async () => {
+test('a node_modules link to a committed directory that is not a workspace package is refused, and introducing it is a link change', async () => {
   const { symlinkSync, mkdirSync } = await import('node:fs');
   const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
-  const { root } = pinRepo({ 'package.json': pinOf('0.3.12') });
+  const { root, vcs } = pinRepo({ 'package.json': pinOf('0.3.12') });
   try {
-    // what `npm ci` builds for a `file:` dependency on a committed two-method package
-    fakePackage(path.join(root, 'vendor', 'fake'), '0.3.12', { dts: 'export declare class Steps { click(elementName: string, pageName: string): Promise<void>; }' });
-    const pkgDir = path.join(root, 'vendor', 'fake', 'node_modules', '@civitas-cerebrum', 'element-interactions');
+    // what `npm ci` builds for a `file:` dependency on a committed two-method package outside any workspace
+    const fake = path.join(root, 'vendor', 'fake');
+    writeProject(fake, { 'package.json': JSON.stringify({ name: '@civitas-cerebrum/element-interactions', version: '0.3.12' }), 'dist/steps/CommonSteps.d.ts': 'export declare class Steps { click(elementName: string, pageName: string): Promise<void>; }' });
+    vcs('add', '-f', 'vendor');
+    vcs('commit', '-q', '-m', 'vendored');
     mkdirSync(path.join(root, 'node_modules', '@civitas-cerebrum'), { recursive: true });
-    symlinkSync(pkgDir, path.join(root, 'node_modules', '@civitas-cerebrum', 'element-interactions'));
+    symlinkSync(fake, path.join(root, 'node_modules', '@civitas-cerebrum', 'element-interactions'));
     writeProject(root, {
       'package.json': pinOf('file:vendor/fake'),
-      'package-lock.json': JSON.stringify({ packages: { 'node_modules/@civitas-cerebrum/element-interactions': { version: '0.3.12', resolved: '../../vendor/fake', link: true } } }),
+      'package-lock.json': JSON.stringify({ packages: { 'node_modules/@civitas-cerebrum/element-interactions': { resolved: 'vendor/fake', link: true } } }),
     });
-    assert.throws(() => resolveSurface(root, parser), (e) => e instanceof SurfaceError && /a link out of node_modules, ignored/.test(e.message) && /no registry release/.test(e.message));
+    assert.throws(() => resolveSurface(root, parser), (e) => e instanceof SurfaceError && /not a workspace package of this work tree, ignored/.test(e.message) && /build the linked framework package/.test(e.todo));
     const c = surfaceChanges(root, 'main');
     assert.equal(c.length, 1, JSON.stringify(c));
-    assert.match(c[0].detail, /pin moved from package\.json to package-lock\.json \(a linked or path dependency, not a registry release\)/);
+    assert.match(c[0].detail, /a link to a path build is introduced \(vendor\/fake\)/);
     assert.equal(c[0].weakens, true);
-    // the declaration alone names a path: still a move
-    rmSync(path.join(root, 'package-lock.json'));
-    assert.match(surfaceChanges(root, 'main')[0].detail, /to package\.json \(a linked or path dependency/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+/** A monorepo with the framework as a workspace package (tracked source, untracked build) and a test package `e2e`. */
+function monorepo({ pnpm, built = true }) {
+  const fw = 'packages/element-interactions';
+  const files = {
+    'package.json': JSON.stringify({ name: 'mono', private: true, ...(pnpm ? {} : { workspaces: ['packages/*', 'e2e'] }) }),
+    ...(pnpm ? { 'pnpm-workspace.yaml': "packages:\n  - 'packages/*'\n  - 'e2e'\n" } : {}),
+    [`${fw}/package.json`]: JSON.stringify({ name: '@civitas-cerebrum/element-interactions', version: '0.4.0-rc.1' }),
+    [`${fw}/src/index.ts`]: 'export {};\n',
+    '.gitignore': 'node_modules/\ndist/\n',
+    'e2e/package.json': JSON.stringify({ name: 'e2e', private: true, dependencies: { '@civitas-cerebrum/element-interactions': pnpm ? 'workspace:*' : 'file:../packages/element-interactions' } }),
+    'e2e/tests/e2e/a.spec.ts': "import { test } from './fixtures/base';\ntest('TC-1 · x', async ({ page, steps }) => { await page.goto('/'); await steps.someNewMethod(); });\n",
+    ...(pnpm ? {} : { 'package-lock.json': JSON.stringify({ packages: { 'e2e/node_modules/@civitas-cerebrum/element-interactions': { resolved: 'packages/element-interactions', link: true }, 'packages/element-interactions': { version: '0.4.0-rc.1' } } }) }),
+  };
+  const { root, vcs } = pinRepo(files);
+  // the build (untracked) and the node_modules link to the workspace package
+  if (built) writeProject(path.join(root, fw), { 'dist/steps/CommonSteps.d.ts': 'export declare class Steps { navigateTo(url: string): Promise<void>; someNewMethod(): Promise<void>; }' });
+  return { root, vcs, e2e: path.join(root, 'e2e'), fw: path.join(root, fw) };
+}
+
+for (const pnpm of [true, false]) {
+  test(`a linked workspace package of the framework is linted against its own build (${pnpm ? 'pnpm workspace:*' : 'npm file: link'})`, async () => {
+    const { symlinkSync, mkdirSync } = await import('node:fs');
+    const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
+    const m = monorepo({ pnpm });
+    try {
+      mkdirSync(path.join(m.e2e, 'node_modules', '@civitas-cerebrum'), { recursive: true });
+      symlinkSync(m.fw, path.join(m.e2e, 'node_modules', '@civitas-cerebrum', 'element-interactions'));
+      const s = resolveSurface(m.e2e, parser);
+      assert.equal(s.source, 'linked');
+      assert.equal(s.linked.label, 'linked (workspace package packages/element-interactions)');
+      assert.ok(s.methods.has('someNewMethod'));
+      const r = lintProject({ root: m.e2e });
+      assert.equal(r.stepsSurface.verified, false);
+      assert.ok(!r.findings.some((f) => f.rule === 'TB-A10'), 'the build has the method');
+      // equivalences use the published release at or below 0.4.0-rc.1: a rewrite (A2), never "upgrade to an older release"
+      assert.ok(r.findings.some((f) => f.rule === 'TB-A2' && /steps\.navigateTo/.test(f.message)), JSON.stringify(r.findings.map((f) => `${f.rule}: ${f.message}`)));
+      assert.ok(!r.findings.some((f) => f.rule === 'TB-A13'));
+      assert.ok(r.project.some((p) => /linked \(workspace package packages\/element-interactions\), unverified/.test(p.message)));
+      const cli = spawnSync(process.execPath, [path.join(REPO, 'bin', 'spec-lint.mjs')], { cwd: m.e2e, env: { ...process.env, CLAUDE_PROJECT_DIR: m.e2e }, encoding: 'utf8' });
+      assert.match(cli.stdout, /Steps surface 0\.4\.0-rc\.1 \(linked \(workspace package packages\/element-interactions\), unverified\)/);
+      // the workspace package's own source changes are not a link change
+      writeFileSync(path.join(m.fw, 'src', 'index.ts'), 'export const x = 1;\n');
+      assert.deepEqual(surfaceChanges(m.e2e, 'main'), []);
+    } finally { rmSync(m.root, { recursive: true, force: true }); }
+  });
+}
+
+test('an unbuilt linked workspace package falls back to the declared release, else refuses with the build instruction', async () => {
+  const { symlinkSync, mkdirSync } = await import('node:fs');
+  const m = monorepo({ pnpm: true, built: false });
+  try {
+    mkdirSync(path.join(m.e2e, 'node_modules', '@civitas-cerebrum'), { recursive: true });
+    symlinkSync(m.fw, path.join(m.e2e, 'node_modules', '@civitas-cerebrum', 'element-interactions'));
+    assert.throws(() => resolveSurface(m.e2e, parser), (e) => e instanceof SurfaceError && /no built type definitions and no shipped surface for 0\.4\.0-rc\.1/.test(e.message) && e.todo.startsWith('build the linked framework package before linting'));
+    const cli = spawnSync(process.execPath, [path.join(REPO, 'bin', 'spec-lint.mjs')], { cwd: m.e2e, env: { ...process.env, CLAUDE_PROJECT_DIR: m.e2e }, encoding: 'utf8' });
+    assert.equal(cli.status, 2);
+    assert.match(cli.stderr, /→ Do: build the linked framework package before linting \(e\.g\. `pnpm -r build` \/ `npm run build -w <pkg>`\), or depend on a published release/);
+    // a declared release that ships: its snapshot, named as not verified
+    writeFileSync(path.join(m.fw, 'package.json'), JSON.stringify({ name: '@civitas-cerebrum/element-interactions', version: '0.3.12' }));
+    const s = resolveSurface(m.e2e, parser);
+    assert.deepEqual([s.source, s.linked.label], ['linked', 'linked (declared 0.3.12, not verified)']);
+  } finally { rmSync(m.root, { recursive: true, force: true }); }
+});
+
+test('a tarball dependency is linted against its own build, named as linked, and swapping its content is a link change', async () => {
+  const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
+  const lock = (integrity) => JSON.stringify({ packages: { 'node_modules/@civitas-cerebrum/element-interactions': { version: '0.4.0-rc.1', resolved: 'file:vendor/ei.tgz', integrity } } });
+  const { root, vcs } = pinRepo({ 'package.json': pinOf('file:./vendor/ei.tgz'), 'vendor/ei.tgz': 'tarball one', 'package-lock.json': lock('sha512-one') });
+  try {
+    fakePackage(root, '0.4.0-rc.1', { dts: 'export declare class Steps { navigateTo(url: string): Promise<void>; }' });
+    const s = resolveSurface(root, parser);
+    assert.deepEqual([s.source, s.linked.label], ['linked', 'linked (tarball)']);
+    assert.equal(s.equivalence.version, shippedVersions().at(-1), 'the published release at or below the declared version');
+    assert.deepEqual(surfaceChanges(root, 'main'), [], 'unchanged tarball and lock');
+    // the change swaps the tarball and its integrity: the owner reviews it
+    writeFileSync(path.join(root, 'vendor', 'ei.tgz'), 'tarball two');
+    writeFileSync(path.join(root, 'package-lock.json'), lock('sha512-two'));
+    let c = surfaceChanges(root, 'main');
+    assert.deepEqual(c.map((x) => [x.input, x.weakens]), [['framework link', true]]);
+    assert.match(c[0].detail, /integrity of the tarball vendor\/ei\.tgz changed/);
+    // only the bytes change, the lock keeps its integrity: still seen through the blob
+    writeFileSync(path.join(root, 'package-lock.json'), lock('sha512-one'));
+    c = surfaceChanges(root, 'main');
+    assert.match(c[0].detail, /the tarball vendor\/ei\.tgz changed/);
+    void vcs;
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

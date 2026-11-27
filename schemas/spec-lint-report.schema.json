@@ -17,7 +17,9 @@
       "properties": {
         "package": { "type": "string", "minLength": 1 },
         "version": { "type": "string", "minLength": 1 },
-        "source": { "enum": ["worktree", "workspace", "checkout", "snapshot"], "description": "where the surface came from: the project's node_modules, a workspace root's above it (hoisted), the main checkout's, or the snapshot shipped for the pinned release" }
+        "source": { "enum": ["worktree", "workspace", "checkout", "snapshot", "linked"], "description": "where the surface came from: the project's node_modules, a workspace root's above it (hoisted), the main checkout's, the snapshot shipped for the pinned release, or a linked build (workspace:, file:, link:, a tarball)" },
+        "linked": { "type": "string", "minLength": 1, "description": "a linked build: which one (workspace package, tarball, path, or the declared version when the build has no type definitions)" },
+        "verified": { "const": false, "description": "present for a linked build: the lint cannot prove it matches a published release" }
       }
     },
     "change": {
