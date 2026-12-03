@@ -10,6 +10,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { EngineInterface } from 'claude-code'
 import { resolve } from '../claude-code/hooks/posix'
+import { readReview, type ReviewRecords } from '../claude-code/hooks/compliance-review'
 import {
   BASELINE_REF,
   TOUCHED_WAIT_MS,
@@ -30,6 +31,22 @@ import {
   type LintFinding,
   type LintRun,
 } from '../claude-code/hooks/spec-lint-child'
+
+/** The compliance verdicts reviewers returned to this (orchestrator) process, by absolute path: what the commit gate reads on pi. Gone on a resume. */
+export const reviewRecords: ReviewRecords = {}
+
+/** A reviewer's hand-back: its report read for compliance verdicts, recorded, and the one line to append. */
+export async function recordReview($: EngineInterface, cwd: string, run: string, prompt: string, pid: number | undefined): Promise<string | undefined> {
+  const report = /(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/reports\/[^\s`'")]+\.md)/.exec(prompt)?.[1]
+  if (!report) return undefined
+  const text = await readFile(resolve(cwd, report), 'utf8').catch(() => undefined)
+  if (text === undefined) return undefined
+  const wrote = new Set(pid === undefined ? [] : touchedRows(cwd, run).filter(r => r.pid === pid).map(r => `${r.top}/${r.rel}`))
+  const review = await readReview($, cwd, text, `reviewer-${pid ?? 'unknown'}`, Date.now(), wrote)
+  if (!review) return undefined
+  Object.assign(reviewRecords, review.records)
+  return `Compliance: ${[review.summary, ...review.problems].filter(Boolean).join('; ')}.`
+}
 
 export type TouchedRow = { role: string; pid: number; rel: string; top: string; objectId?: string; kind?: string; base?: string; via: 'write' | 'shell'; at: number }
 

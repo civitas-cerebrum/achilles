@@ -83,6 +83,8 @@ export type AchillesRun = {
   finished?: AchillesFinished[]
   /** Test-code files the run's agents wrote, the latest write per agent and file. */
   touched?: AchillesTouched[]
+  /** The compliance verdicts reviewers returned in this run, by the absolute path of the file: the content reviewed (git object id), the verdict, the failing rule ids, the reviewer and when. Written only from a reviewer's own return. */
+  compliance?: Record<string, { objectId: string; verdict: 'pass' | 'fail'; rules: string[]; by: string; at: number }>
 }
 
 declare module 'claude-code' {

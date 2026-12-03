@@ -1,11 +1,13 @@
 import type { EngineInterface, On, TurnCompleteInput } from 'claude-code'
 
-import { editExpert, editRun, exists, firstLine, isDisabled, note, readText, under, validateDoc, who, type Who } from './context'
+import { editExpert, editRun, exists, firstLine, isDisabled, note, readRuns, readText, under, validateDoc, who, type Who } from './context'
+import { readReview } from './compliance-review'
 
 // Hook 5, return review: when an expert's turn ends with an answer, its report (or its final
 // message, when it named none) is read back against the return contract: the status word, the
 // report file, the schema its brief named, the spill files it cites, the evidence an approval
-// cites, the skill its brief named, and the judge loop's verdict count. Nothing is rewritten;
+// cites, the skill its brief named, the judge loop's verdict count, and a reviewer's compliance
+// verdicts (recorded in the run, by file and content, for the commit gate). Nothing is rewritten;
 // the orchestrator's loop gets one note naming the gaps.
 
 const CONTRACT = 'skills/achilles-orchestrator/references/controller-contract.md'
@@ -56,6 +58,14 @@ export async function reviewReturn($: EngineInterface, w: Who, e: TurnCompleteIn
     if (named.length > 0 && !named.some(s => loaded.some(l => l === s || l.endsWith(`:${s}`)))) gaps.push(`its brief names ${named.join(', ')} and it never loaded ${named.length > 1 ? 'any of them' : 'it'}`)
   }
   if (w.role === 'reviewer') {
+    // The compliance verdicts this reviewer returned, recorded by file and content; never for a file it wrote.
+    const run = (await readRuns($)).find(r => r.id === w.run.id) ?? w.run
+    const wrote = new Set((run.touched ?? []).filter(t => t.agentId === x.agentId).map(t => `${t.top}/${t.rel}`))
+    const review = await readReview($, root, text, x.agentId, await $.clock.now(), wrote).catch(() => undefined)
+    if (review) {
+      if (Object.keys(review.records).length > 0) await editRun($, w.run.id, r => ({ ...r, compliance: { ...(r.compliance ?? {}), ...review.records } }))
+      gaps.push(...review.problems)
+    }
     const verdict = judgeVerdict(text)
     if (verdict) {
       const consecutive = verdict === 'satisfied' ? 0 : (w.run.judge?.consecutive ?? 0) + 1
