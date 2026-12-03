@@ -1,0 +1,15 @@
+import { test } from './fixtures/base';
+
+test.describe('filtering tasks', () => {
+  test('TCTK-0004 · the Done filter shows only completed tasks', async ({ page, steps }) => {
+    await steps.navigateTo('/');
+    await steps.fill('newTaskInput', 'TasksPage', 'Write report');
+    await steps.click('addTaskButton', 'TasksPage');
+    await steps.fill('newTaskInput', 'TasksPage', 'Call plumber');
+    await steps.click('addTaskButton', 'TasksPage');
+    await page.waitForTimeout(500);
+    await steps.click('taskToggles', 'TasksPage').catch(() => false);
+    await steps.click('filterDone', 'TasksPage');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+  });
+});

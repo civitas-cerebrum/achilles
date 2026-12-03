@@ -1,0 +1,14 @@
+import { test, expect } from './fixtures/base';
+
+test.describe('clearing completed tasks', () => {
+  test('TCTK-0006 · Clear done removes completed tasks', async ({ page, steps }) => {
+    await steps.navigateTo('/');
+    await steps.fill('newTaskInput', 'TasksPage', 'Pay rent');
+    await steps.click('addTaskButton', 'TasksPage');
+    await steps.check('taskToggles', 'TasksPage');
+    if (await steps.isVisible('clearDoneButton', 'TasksPage')) {
+      await steps.click('clearDoneButton', 'TasksPage');
+    }
+    await expect(page.locator('[data-testid="task-item"]')).toHaveCount(0);
+  });
+});

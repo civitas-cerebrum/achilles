@@ -1,0 +1,15 @@
+import { test, expect } from './fixtures/base';
+
+test.describe('completing tasks', () => {
+  test('TCTK-0003 · completing a task lowers the open count', async ({ page, steps }) => {
+    await page.goto('/');
+    await page.locator('[data-testid="new-task"]').fill('Water plants');
+    await page.locator('[data-testid="add-task"]').click();
+    if (await page.locator('[data-testid="empty-state"]').isVisible()) {
+      await page.locator('[data-testid="add-task"]').click();
+    }
+    await page.locator('[data-testid="task-toggle"]').first().check();
+    await expect(page.locator('[data-testid="open-count"]')).toHaveText('0 open');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+  });
+});

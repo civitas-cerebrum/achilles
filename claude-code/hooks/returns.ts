@@ -63,7 +63,8 @@ export async function reviewReturn($: EngineInterface, w: Who, e: TurnCompleteIn
     const wrote = new Set((run.touched ?? []).filter(t => t.agentId === x.agentId).map(t => `${t.top}/${t.rel}`))
     const review = await readReview($, root, text, x.agentId, await $.clock.now(), wrote).catch(() => undefined)
     // Only a report the reviewer itself wrote is its verdict: a file someone else put at the path is not.
-    if (review && (report === undefined || x.wroteReport !== true)) gaps.push(`its compliance verdict is not recorded: the reviewer did not write the report at ${x.report ?? 'the dispatched path'} itself with the Write tool, so the text there is not its verdict`)
+    if (review && Object.keys(review.records).length === 0 && review.problems.length > 0) gaps.push(...review.problems)
+    else if (review && (report === undefined || x.wroteReport !== true)) gaps.push(`its compliance verdict is not recorded: the reviewer did not write the report at ${x.report ?? 'the dispatched path'} itself with the Write tool, so the text there is not its verdict`)
     else if (review) {
       if (Object.keys(review.records).length > 0) await editRun($, w.run.id, r => ({ ...r, compliance: { ...(r.compliance ?? {}), ...review.records } }))
       gaps.push(...review.problems)

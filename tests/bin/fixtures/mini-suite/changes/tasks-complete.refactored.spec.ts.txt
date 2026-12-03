@@ -1,0 +1,15 @@
+import { test } from './fixtures/base';
+
+test.describe('completing tasks', () => {
+  test('TCTK-0003 · completing a task lowers the open count', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await steps.fill('newTaskInput', 'TasksPage', 'Water plants');
+    await steps.click('addTaskButton', 'TasksPage');
+    await steps.verifyText('openCount', 'TasksPage', '1 open');
+
+    await steps.check('taskToggles', 'TasksPage');
+
+    await steps.verifyText('openCount', 'TasksPage', '0 open');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+  });
+});

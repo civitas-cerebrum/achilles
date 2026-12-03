@@ -21,6 +21,9 @@ export type ReviewRecords = Record<string, ReviewRecord>
 type FileVerdict = { path?: unknown; objectId?: unknown; verdict?: unknown; judgment?: unknown }
 type Emitted = { ok?: boolean; has?: boolean; parse?: string; errors?: string[]; compliance?: { status?: unknown; files?: unknown } }
 
+export const NO_BLOCK =
+  'if this was a compliance review, no verdict is recorded: its report speaks of compliance and carries no fenced json or yaml block with a `compliance` object that validates against schemas/subagent-returns/compliance-review.schema.json (per file: path, objectId, kind, verdict, judgment). Re-dispatch a reviewer with that schema named in the brief; until a verdict is recorded the files cannot be committed'
+
 export type ReviewRead = { records: ReviewRecords; problems: string[]; summary?: string }
 
 /**
@@ -28,7 +31,7 @@ export type ReviewRead = { records: ReviewRecords; problems: string[]; summary?:
  * block at all. `wrote` holds the absolute paths the reviewer itself wrote during its dispatch.
  */
 export async function readReview($: EngineInterface, cwd: string, text: string, by: string, at: number, wrote: ReadonlySet<string> = new Set()): Promise<ReviewRead | undefined> {
-  if (!/\bcompliance\b/.test(text)) return undefined
+  if (!/\bcompliance\b/i.test(text)) return undefined
   const r = await run($, ['node', `${$.plugin.root}/claude-code/lib/validate.mjs`, 'subagent-returns/compliance-review', '--emit', 'compliance'], { stdin: text, timeoutMs: 6000 })
   if (!r.ok) return { records: {}, problems: [`its compliance verdict could not be read (${r.reason}); no verdict is recorded`] }
   let v: Emitted
@@ -37,7 +40,8 @@ export async function readReview($: EngineInterface, cwd: string, text: string, 
   } catch {
     return { records: {}, problems: [`its compliance verdict could not be read (${firstLine(r.stderr) || `exit ${r.exitCode}`}); no verdict is recorded`] }
   }
-  if (v.has !== true) return undefined
+  // A reviewer that speaks of a compliance review and returns no block has returned no verdict: say so.
+  if (v.has !== true) return /\bcompliance (mode|review|verdict)\b/i.test(text) ? { records: {}, problems: [NO_BLOCK] } : undefined
   if (v.ok !== true)
     return { records: {}, problems: [`its compliance block does not validate against schemas/subagent-returns/compliance-review.schema.json (${v.parse ? `not parseable: ${v.parse}` : (v.errors ?? []).slice(0, 4).join('; ')}); no verdict is recorded`] }
   const files = Array.isArray(v.compliance?.files) ? (v.compliance!.files as FileVerdict[]) : []

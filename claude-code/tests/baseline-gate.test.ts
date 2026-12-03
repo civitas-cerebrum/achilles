@@ -50,7 +50,7 @@ const CASES: Case[] = [
     as: 'orchestrator',
     sim: sim({ findings: [FINDING], staged: [STAGED] }),
     expect: 'deny',
-    messageContains: ['re-dispatch the author', '[TB-F1] tests/e2e/login.spec.ts:12 TCLG-000001', '→ Do: Remove the branch', 'blocking under the test baseline', 'Only the tests this commit touches are charged', 'References:', 'skills/achilles-orchestrator/references/test-baseline.md', 'skills/achilles-orchestrator/references/spec-shape.md'],
+    messageContains: ['re-dispatch the author with the findings below quoted, wait until', '[TB-F1] tests/e2e/login.spec.ts:12 TCLG-000001', '→ Do: Remove the branch', 'blocking under the test baseline', 'Only the tests this commit touches are charged', 'References:', 'skills/achilles-orchestrator/references/test-baseline.md', 'skills/achilles-orchestrator/references/spec-shape.md'],
   },
   { name: 'the same refusal tells an author to fix the tests', input: "git add -A && git commit -m 'test(login): x'", as: 'author', sim: sim({ findings: [FINDING] }), expect: 'deny', messageContains: ['fix the tests below', 'achilles-spec-lint --staged'] },
   { name: 'a lint-clean commit of test code with no compliance review on record is refused', input: "git commit -m 'test(login): x'", as: 'orchestrator', sim: sim({ staged: [STAGED] }), expect: 'deny', messageContains: ['dispatch a fresh reviewer in compliance mode', '- tests/e2e/login.spec.ts', 'Only a reviewer\'s own return is a verdict', 'References:'] },
@@ -128,6 +128,14 @@ const CASES: Case[] = [
   { name: 'a hooks path unset', input: 'git config --unset core.hooksPath', as: 'orchestrator', expect: 'deny', messageContains: ['leave this git setting as it is'], noSim: true },
   { name: 'a hook written through the shell', input: "printf '#!/bin/sh\\ngit add -A\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit", as: 'author', expect: 'deny', messageContains: ['git hooks and git configuration', 'References:'], noSim: true },
   { name: 'a hook copied into place', input: 'cp scripts/hook.sh .git/hooks/pre-commit', as: 'orchestrator', expect: 'deny', messageContains: ['git hooks and git configuration'], noSim: true },
+  { name: 'a hook written by a reader with a redirection', input: "echo 'git add -A' > .git/hooks/pre-commit", as: 'author', expect: 'deny', messageContains: ['git hooks and git configuration'], noSim: true },
+  { name: 'git configuration appended by a reader', input: 'cat /tmp/extra.cfg >> ./.git/config', as: 'orchestrator', expect: 'deny', messageContains: ['git hooks and git configuration'], noSim: true },
+  { name: 'a shell on stdin with an option operand', input: "echo 'git commit -m x' | sh -o errexit", as: 'orchestrator', expect: 'deny', messageContains: ['instead of feeding it to a shell'], noSim: true },
+  { name: 'a busybox shell on stdin', input: "echo 'git commit -m x' | busybox sh", as: 'orchestrator', expect: 'deny', messageContains: ['instead of feeding it to a shell'], noSim: true },
+  { name: 'xargs with git by its path', input: "echo 'commit -m x' | xargs /usr/bin/git", as: 'orchestrator', expect: 'deny', messageContains: ['instead of through `xargs git`'], noSim: true },
+  { name: 'parallel git', input: 'echo commit | parallel git', as: 'orchestrator', expect: 'deny', messageContains: ['instead of through `parallel git`'], noSim: true },
+  { name: 'the new-style config reads and a value that looks like a key pass', input: "git config get core.hooksPath; git config get --all include.path; git config list; git config --bool --default false core.fsmonitor; git config user.name 'alias.x'", as: 'orchestrator', expect: 'allow' },
+  { name: 'the new-style config set', input: 'git config set core.hooksPath .githooks', as: 'orchestrator', expect: 'deny', messageContains: ['leave this git setting as it is'], noSim: true },
   { name: 'reading the settings and the hooks passes', input: 'git config --get core.hooksPath; git config --list; git config user.name; ls .git/hooks; cat .git/config', as: 'orchestrator', expect: 'allow' },
   { name: 'setting an identity passes', input: "git config user.name 'QA Bot' && git config user.email bot@example.invalid", as: 'orchestrator', expect: 'allow' },
   { name: 'a lint that cannot run because the tree moved the framework pin is a refusal, not a note', input: "git commit -m 'test(login): x'", as: 'orchestrator', sim: { ran: false, reason: 'spec lint cannot run: no Steps surface', pinChanged: ['package.json'] }, expect: 'deny', messageContains: ['restore package.json to what HEAD holds', 'cannot go through unchecked', 'References:'] },
@@ -319,6 +327,22 @@ test('compliance review: a verdict is not recorded for other content, for a file
   // and the real thing is recorded
   await review($, h, orchestrator, 'pass', blob, blob)
   expect((await commit()).deny).toBeUndefined()
+})
+
+test('compliance review: a reviewer that reports in prose, with no compliance block, is told that no verdict was recorded', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const blob = fakeBlob('staged')
+  world(h, { sim: sim({ staged: [{ ...STAGED, blob }] }) })
+  const { orchestrator } = await setup($, h)
+  const reviewer = await spawnExpert($, h, 'reviewer', orchestrator, PROMPT)
+  h.procs.unshift(argv => (argv.some(a => a.endsWith('validate.mjs')) && argv.includes('--emit') ? JSON.stringify({ ok: false, has: false, errors: ['/ must have required property handover'] }) : undefined))
+  await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${REPORT}`, content: '# Compliance review (Mode 5)\n\nBoth specs pass: flat, Steps API only. Object ids recorded above.\n', agentId: reviewer } as never)
+  await $.turn.complete(ended(reviewer, 'DONE\nCompliance review: pass.'))
+  const said = notes(session, orchestrator).join('\n')
+  expect(said).toContain('no verdict is recorded')
+  expect(said).toContain('schemas/subagent-returns/compliance-review.schema.json')
+  expect((await $.tool.call({ tool: 'Bash', command: "git commit -m 'test(login): x'", agentId: orchestrator } as never)).deny).toMatch(/no passing compliance review of this content is on record/)
 })
 
 test('compliance review: an author\'s report that carries a compliance block records nothing', async ($, on) => {

@@ -1,0 +1,97 @@
+{
+  "pages": [
+    {
+      "name": "TasksPage",
+      "elements": [
+        {
+          "elementName": "heading",
+          "selector": {
+            "css": "[data-testid='heading']"
+          }
+        },
+        {
+          "elementName": "newTaskInput",
+          "selector": {
+            "css": "[data-testid='new-task']"
+          }
+        },
+        {
+          "elementName": "addTaskButton",
+          "selector": {
+            "css": "[data-testid='add-task']"
+          }
+        },
+        {
+          "elementName": "addError",
+          "selector": {
+            "css": "[data-testid='add-error']"
+          }
+        },
+        {
+          "elementName": "filterAll",
+          "selector": {
+            "css": "[data-testid='filter-all']"
+          }
+        },
+        {
+          "elementName": "filterOpen",
+          "selector": {
+            "css": "[data-testid='filter-open']"
+          }
+        },
+        {
+          "elementName": "filterDone",
+          "selector": {
+            "css": "[data-testid='filter-done']"
+          }
+        },
+        {
+          "elementName": "emptyState",
+          "selector": {
+            "css": "[data-testid='empty-state']"
+          }
+        },
+        {
+          "elementName": "taskItems",
+          "selector": {
+            "css": "[data-testid='task-item']"
+          },
+          "list": true
+        },
+        {
+          "elementName": "taskTitles",
+          "selector": {
+            "css": "[data-testid='task-title']"
+          },
+          "list": true
+        },
+        {
+          "elementName": "taskToggles",
+          "selector": {
+            "css": "[data-testid='task-toggle']"
+          },
+          "list": true
+        },
+        {
+          "elementName": "taskDeleteButtons",
+          "selector": {
+            "css": "[data-testid='task-delete']"
+          },
+          "list": true
+        },
+        {
+          "elementName": "openCount",
+          "selector": {
+            "css": "[data-testid='open-count']"
+          }
+        },
+        {
+          "elementName": "clearDoneButton",
+          "selector": {
+            "css": "[data-testid='clear-done']"
+          }
+        }
+      ]
+    }
+  ]
+}

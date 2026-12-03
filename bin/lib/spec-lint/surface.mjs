@@ -506,8 +506,13 @@ export function resolveSurface(root, parser, { snapshotsDir = SURFACES_DIR, useG
     // a copy installed from a tarball or a path (`file:`): its own build, named as linked
     const l = linkOf();
     if (l && (l.kind === 'tarball' || l.kind === 'path')) return linkedSurface(real, l.kind, l.target);
-    const s = readPackageSurface(parser, dir);
-    if (!s) return null;
+    const installed = readPackageSurface(parser, dir);
+    if (!installed) return null;
+    // An install is files in the working tree that git does not track: whoever can write there can declare any
+    // method. For a published release the shipped surface of that version is the surface; the installed
+    // declarations are used only for a version this package ships no surface for (named `unverified`).
+    const shipped = semver.valid(installed.version) && shippedVersions(snapshotsDir).includes(installed.version);
+    const s = shipped ? { ...readSnapshot(installed.version, snapshotsDir), version: installed.version, privates: installed.privates } : { ...installed, unverified: true };
     // a hoisted install another package of the workspace uses is not the project's when its own range excludes it
     if (hoisted && range && semver.valid(s.version) && !semver.satisfies(s.version, range)) { tried[tried.length - 1] += ` (${s.version}, outside the project's ${range})`; return null; }
     s.privates = { ...s.privates, ...repositoryPrivates(parser, dir) };

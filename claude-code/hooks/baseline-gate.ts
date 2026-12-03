@@ -115,23 +115,59 @@ const SHELL = /^(bash|sh|zsh|dash|ksh)$/
 const HOOK_STATE = /(^|[\s'"=/])\.git\/(hooks(\/|$)|config(\s|['"]|$)|info\/)/
 const GATE_CONFIG = /^(core\.hookspath|core\.worktree|core\.fsmonitor|alias\.|include\.|includeif\.)/i
 
+/** A shell that reads its commands from standard input: no -c and no script operand (`sh`, `sh -s`, `sh -o errexit`, `busybox sh`). */
+function stdinShell(args: readonly string[]): boolean {
+  const a = args[0] === 'busybox' ? args.slice(1) : args
+  if (!SHELL.test(a[0] ?? '')) return false
+  for (let i = 1; i < a.length; i++) {
+    const t = a[i]!
+    if (t === '-o' || t === '+o') i++
+    else if (t === '-s' || t === '--') return true
+    else if (/^-[A-Za-z]*c/.test(t)) return false
+    else if (!t.startsWith('-') && !t.startsWith('+')) return false
+  }
+  return true
+}
+
+/** The key a `git config` call sets, unsets or renames when it is one the commit depends on; undefined for a read or another key. */
+export function configWrite(rest: readonly string[]): string | undefined {
+  const tokens: string[] = []
+  let write = false
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!
+    if (/^--(get|get-all|get-regexp|get-urlmatch|get-color|get-colorbool|list|show-origin|show-scope|name-only)$/.test(a) || a === '-l') return undefined
+    if (/^--(unset|unset-all|add|replace-all|remove-section|rename-section|edit)$/.test(a) || a === '-e') write = true
+    else if (/^(--default|--type|-t|-f|--file|--blob|--comment|--value)$/.test(a)) i++
+    else if (!a.startsWith('-')) tokens.push(a)
+  }
+  if (['get', 'list'].includes(tokens[0] ?? '')) return undefined
+  if (['set', 'unset', 'rename-section', 'remove-section', 'edit'].includes(tokens[0] ?? '')) {
+    write = true
+    tokens.shift()
+  }
+  const key = tokens[0]
+  if (key === undefined || !GATE_CONFIG.test(key.endsWith('.') || /^(alias|include|includeif)$/i.test(key) ? `${key.replace(/\.$/, '')}.` : key)) return undefined
+  return write || tokens.length > 1 ? key : undefined
+}
+
 function judgeMakers(ctx: GateCtx, all: Judged[], v: Verdict) {
   for (const { cmd } of all) {
     const g = gitParts(cmd.args)
     // a shell fed its commands on standard input (a pipe, a heredoc, a file) on a line that speaks of committing
-    if (!g && SHELL.test(cmd.args[0] ?? '') && !cmd.args.slice(1).some(a => !a.startsWith('-') || /^-[A-Za-z]*c/.test(a)) && (OPAQUE_LINE.test(ctx.text) || cmd.heredocs.some(h => OPAQUE_LINE.test(h))))
+    if (!g && stdinShell(cmd.args) && (OPAQUE_LINE.test(ctx.text) || /(^|[^\w./-])(commit|commit-tree|fast-import)\b/.test(ctx.text) && /\bxargs\b|\bgit\b/.test(ctx.text) || cmd.heredocs.some(h => OPAQUE_LINE.test(h))))
       say(v, 'commit with a plain `git commit` instead of feeding it to a shell:', `\`${cmd.args[0]}\` reads its commands from standard input here, where the test-baseline commit gate cannot read them. ${PLAIN}`)
-    if (!g && cmd.args[0] === 'xargs' && cmd.args.includes('git') && !GIT_PURE.has(cmd.args[cmd.args.indexOf('git') + 1] ?? ''))
-      say(v, 'run the git command yourself instead of through `xargs git`:', `what it runs is decided by its input, where the test-baseline commit gate cannot read it. ${PLAIN}`)
+    const viaGit = cmd.args.findIndex((a, i) => i > 0 && /(^|\/)git$/.test(a))
+    if (!g && ['xargs', 'parallel'].includes(cmd.args[0] ?? '') && viaGit > 0 && !GIT_PURE.has(cmd.args[viaGit + 1] ?? ''))
+      say(v, `run the git command yourself instead of through \`${cmd.args[0]} git\`:`, `what it runs is decided by its input, where the test-baseline commit gate cannot read it. ${PLAIN}`)
     // the hooks and settings that decide what a commit records and which checks run are the person's
-    if (cmd.args.length > 0 && !(isReader(cmd.args) && cmd.args[0] !== 'git') && (cmd.writes.some(t => HOOK_STATE.test(` ${t}`)) || (!g && cmd.args.slice(1).some(a => HOOK_STATE.test(` ${a}`)))))
+    if (cmd.writes.some(t => HOOK_STATE.test(` ${t}`)) || (cmd.args.length > 0 && !isReader(cmd.args) && !g && cmd.args.slice(1).some(a => HOOK_STATE.test(` ${a}`))))
       v.deny ??= `leave the repository's git hooks and git configuration as they are, and hand the change back to the person if one is needed: this command writes under \`.git/hooks\`, \`.git/info\` or \`.git/config\`, which decide what a commit records and which checks run.${REFS(BASELINE_REF, COMMIT_REF)}`
     if (g) {
       const r = g.rest
       if (/[$`]/.test(g.sub))
         say(v, 'write the git subcommand out literally:', `\`git ${g.sub}\` is expanded by the shell, so the test-baseline commit gate cannot tell whether it commits. ${PLAIN}`)
-      else if (g.sub === 'config' && !r.some(a => /^--(get|get-all|get-regexp|list|show-origin|show-scope)$/.test(a) || a === '-l') && r.some(a => GATE_CONFIG.test(a)) && (r.filter(a => !a.startsWith('-')).length > 1 || r.some(a => /^--(unset|unset-all|add|replace-all|remove-section|rename-section)$/.test(a))))
-        v.deny ??= `leave this git setting as it is, and hand the change back to the person if one is needed: \`git config ${r.find(a => GATE_CONFIG.test(a))}\` sets a hooks path, a work tree, an alias or an include, which decide what a commit records and which checks run.${REFS(BASELINE_REF, COMMIT_REF)}`
+      else if (g.sub === 'config' && configWrite(r) !== undefined)
+        v.deny ??= `leave this git setting as it is, and hand the change back to the person if one is needed: \`git config ${configWrite(r)}\` sets a hooks path, a work tree, an alias or an include, which decide what a commit records and which checks run.${REFS(BASELINE_REF, COMMIT_REF)}`
       else if (g.configs.some(c => /^(core\.hookspath|core\.fsmonitor)=/i.test(c)) && g.sub !== 'commit')
         v.deny ??= `run the command without \`-c ${g.configs.find(c => /^(core\.hookspath|core\.fsmonitor)=/i.test(c))!.replace(/=.*/, '')}\`: it replaces the hooks the repository runs.${REFS(BASELINE_REF, COMMIT_REF)}`
       else if (g.sub === 'commit-tree' || g.sub === 'fast-import' || g.sub === 'am' || g.sub === 'filter-branch' || g.sub === 'filter-repo' || g.sub === 'replace')
@@ -285,7 +321,7 @@ const MAX_SHOWN = 10
 const findingLine = (f: Extract<Sim, { ran: true }>['findings'][number]) =>
   `- [${f.rule}] ${f.file}${f.line ? `:${f.line}` : ''}${f.test ? ` ${f.test}` : ''}: ${f.message}${f.followedFrom ? ` (reached from ${f.followedFrom})` : ''}${f.do ? `\n  → Do: ${f.do}` : ''}${f.why ? `\n  → Why/how: ${f.why}` : ''}`
 
-const fixer = (role: string) => (role === 'author' ? 'fix the tests below, run `npx achilles-spec-lint --staged` until it is clean' : 're-dispatch the author with the findings below quoted, and commit once `npx achilles-spec-lint --staged` is clean')
+const fixer = (role: string) => (role === 'author' ? 'fix the tests below, run `npx achilles-spec-lint --staged` until it is clean' : 're-dispatch the author with the findings below quoted, wait until `npx achilles-spec-lint --staged` is clean')
 
 export async function judgeBaselineGate($: EngineInterface, ctx: GateCtx, all: Judged[], v: Verdict, records: ReviewRecords | undefined) {
   judgeOwnerFlags(all, v)

@@ -1,0 +1,14 @@
+{
+  "name": "mini-tasks",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "serve": "node app/serve.mjs",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@civitas-cerebrum/element-interactions": "0.4.0",
+    "@playwright/test": "^1.62.0",
+    "typescript": "^5.0.0"
+  }
+}

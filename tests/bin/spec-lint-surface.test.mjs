@@ -447,3 +447,17 @@ test('a new framework release in the shipped table changes nothing for an unchan
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(table, { recursive: true, force: true }); }
 });
 
+
+test('an install of a published release is judged by the shipped surface of that version, not by declarations written into node_modules', () => {
+  const root = tempRoot();
+  try {
+    writeProject(root, {}, { pin: '0.3.12' });
+    // someone who can write to the untracked install declares a method the release never had
+    fakePackage(root, '0.3.12', { dts: DTS.replace('click(elementName: string, pageName: string): Promise<void>;', 'click(elementName: string, pageName: string): Promise<void>;\n  totallyMadeUpMethod(): Promise<void>;') });
+    const s = resolveSurface(root, parser, { useGit: false });
+    assert.equal(s.source, 'worktree');
+    assert.equal(s.version, '0.3.12');
+    assert.ok(!s.methods.has('totallyMadeUpMethod'), 'a declaration added to the install is not part of the surface');
+    assert.ok(s.methods.has('verifyText') && s.methods.has('navigateTo'), 'the published surface of 0.3.12 is used');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
