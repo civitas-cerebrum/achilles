@@ -35,12 +35,17 @@ import {
 /** The compliance verdicts reviewers returned to this (orchestrator) process, by absolute path: what the commit gate reads on pi. Gone on a resume. */
 export const reviewRecords: ReviewRecords = {}
 
+/** The report path a dispatch prompt names: the last `…/reports/<slug>.md` in it (the brief comes first). */
+export const reportPath = (prompt: string) => [...prompt.matchAll(/(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/reports\/[^\s`'")]+\.md)/g)].pop()?.[1]
+
 /** A reviewer's hand-back: its report read for compliance verdicts, recorded, and the one line to append. */
-export async function recordReview($: EngineInterface, cwd: string, run: string, prompt: string, pid: number | undefined): Promise<string | undefined> {
-  const report = /(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/reports\/[^\s`'")]+\.md)/.exec(prompt)?.[1]
+export async function recordReview($: EngineInterface, cwd: string, run: string, prompt: string, pid: number | undefined, before?: string): Promise<string | undefined> {
+  const report = reportPath(prompt)
   if (!report) return undefined
   const text = await readFile(resolve(cwd, report), 'utf8').catch(() => undefined)
   if (text === undefined) return undefined
+  // A report that was already there, unchanged, is not this reviewer's verdict.
+  if (before !== undefined && before === text) return /\bcompliance\b/.test(text) ? `Compliance: no verdict recorded: the report at ${report} was written before this reviewer started and it did not change it.` : undefined
   const wrote = new Set(pid === undefined ? [] : touchedRows(cwd, run).filter(r => r.pid === pid).map(r => `${r.top}/${r.rel}`))
   const review = await readReview($, cwd, text, `reviewer-${pid ?? 'unknown'}`, Date.now(), wrote)
   if (!review) return undefined

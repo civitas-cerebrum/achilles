@@ -18,7 +18,7 @@
 //   { ran: false, reason }                      not a repository, or the check could not run
 //   { ran: true, top, root, merge, findings, baseline, inputs, hooks, staged, summary }
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
 const GIT_TIMEOUT = 15000;
@@ -71,8 +71,14 @@ function main(input) {
     const hooks = [...staged, ...deleted].filter((f) => HOOK_PATHS.test(f));
     if (staged.length === 0 && deleted.length === 0) return out({ ran: true, top, root: top, merge: false, findings: [], baseline: [], inputs: [], hooks: [], staged: [], summary: 'nothing staged' });
 
-    const session = input.root ? String(input.root) : '';
-    const root = session && (session === top || session.startsWith(`${top}/`)) ? session : top;
+    // the session directory as git names it (a path through a symbolic link is the same project)
+    const given = input.root ? String(input.root) : '';
+    let session = given;
+    try { if (given) session = realpathSync(given); } catch { session = given; }
+    const inside = !!session && (session === top || session.startsWith(`${top}/`));
+    const root = inside ? session : top;
+    // paths are reported under the directory the caller named, so its records and these match
+    const shown = inside ? given : top;
     const lintArgs = [String(input.lint), '--pre-commit', '--quiet', '--budget-ms', String(Number(input.budgetMs) || 5000)];
     const lintEnv = { ...env, CLAUDE_PROJECT_DIR: root };
     const r = spawnSync(process.execPath, [...lintArgs, '--json'], { cwd: root, env: lintEnv, encoding: 'utf8', timeout: LINT_TIMEOUT, maxBuffer: 256 * 1024 * 1024 });
@@ -103,7 +109,7 @@ function main(input) {
       .map((f) => ({ rule: f.rule, file: f.file, line: f.line, test: f.test && f.test.id ? f.test.id : undefined, message: f.message, do: f.do, why: f.why, ...(f.followedFrom ? { followedFrom: f.followedFrom } : {}) }));
     const stagedFiles = (report.lint.files || [])
       .filter((f) => f.kind && f.kind !== 'none' && stagedSet.has(rel(f.path)) && !theirs.has(rel(f.path)))
-      .map((f) => ({ abs: path.join(root, f.path), rel: f.path, kind: f.kind, blob: blobs.get(rel(f.path)) || f.blob }));
+      .map((f) => ({ abs: path.join(shown, f.path), rel: f.path, kind: f.kind, blob: blobs.get(rel(f.path)) || f.blob }));
     const b = report.baseline;
     let baseline = [];
     if (b && ((b.violations || []).length > 0 || (b.problems || []).length > 0)) {

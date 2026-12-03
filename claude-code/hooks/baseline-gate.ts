@@ -13,7 +13,8 @@ import type { ReviewRecords } from './compliance-review'
 // index: the line's own staging commands, then -a or the commit's pathspecs; the child lints it as the
 // project's pre-commit check does, with the baseline and the rule inputs of HEAD. A commit the gate cannot
 // read (a command substitution, a write on the same line, an alias, a script that commits) is refused with
-// the plain form to use; a commit object made around `git commit` is refused. When the lint cannot run
+// the plain form to use; a commit object made around `git commit` is refused; so is test code with no
+// passing compliance review of the staged content on record. When the lint cannot run
 // the commit goes through with a note. Nothing here touches run state, so the pi adapter runs it too; the
 // main loop and a person's own commits are never judged.
 
@@ -364,7 +365,5 @@ export async function judgeBaselineGate($: EngineInterface, ctx: GateCtx, all: J
     return
   }
   if (unreviewed.length > 0)
-    v.notes.push(
-      `dispatch a reviewer in compliance mode for these files before the run hands back (the commit itself goes through: the lint found nothing blocking in the tests it touches): no compliance review of this content is on record for ${unreviewed.length === 1 ? 'a test file' : `${unreviewed.length} test files`} in this commit.\n${unreviewed.slice(0, MAX_SHOWN).map(p => `- ${p}`).join('\n')}${unreviewed.length > MAX_SHOWN ? `\n(+${unreviewed.length - MAX_SHOWN} more)` : ''}\nEvery spec and support file a workflow writes or edits gets a compliance verdict of pass on the content committed; an edit after the review makes the file unreviewed again.${REFS(REVIEW_REF)}`,
-    )
+    v.deny = `dispatch a fresh reviewer in compliance mode for these files, then commit once it returns pass: no passing compliance review of this content is on record for ${unreviewed.length === 1 ? 'a test file' : `${unreviewed.length} test files`} in this commit (the lint found nothing blocking; the rules a reader decides are still open).\n${unreviewed.slice(0, MAX_SHOWN).map(p => `- ${p}`).join('\n')}${unreviewed.length > MAX_SHOWN ? `\n(+${unreviewed.length - MAX_SHOWN} more)` : ''}\nA verdict belongs to the content the reviewer read: any edit after the review, and a resumed run on a harness that keeps verdicts in memory, makes the file unreviewed again. Only a reviewer's own return is a verdict. Files that cannot pass stay uncommitted and are named in the hand-back for the person.${REFS(REVIEW_REF, BASELINE_REF)}`
 }

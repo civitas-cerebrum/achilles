@@ -48,11 +48,12 @@ export async function readReview($: EngineInterface, cwd: string, text: string, 
   for (const f of files) {
     if (typeof f.path !== 'string' || typeof f.objectId !== 'string' || (f.verdict !== 'pass' && f.verdict !== 'fail')) continue
     const abs = resolve(cwd, f.path)
-    if (wrote.has(abs)) {
+    const place = await placeInTree($, abs, cwd)
+    // the touched list names a file by its git top-level, which may be the real path behind a link
+    if (wrote.has(abs) || (place && wrote.has(`${place.top}/${place.rel}`))) {
       problems.push(`it reviewed ${f.path}, a file it wrote itself during the review; that verdict is not recorded (a reviewer changes nothing it reviews)`)
       continue
     }
-    const place = await placeInTree($, abs, cwd)
     const now = place ? await objectIdOf($, place.top, place.rel) : undefined
     if (now === undefined) {
       problems.push(`it names ${f.path}, which is not a file in a git work tree; that verdict is not recorded`)

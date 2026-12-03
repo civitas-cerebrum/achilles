@@ -53,7 +53,8 @@ const CASES: Case[] = [
     messageContains: ['re-dispatch the author', '[TB-F1] tests/e2e/login.spec.ts:12 TCLG-000001', '→ Do: Remove the branch', 'blocking under the test baseline', 'Only the tests this commit touches are charged', 'References:', 'skills/achilles-orchestrator/references/test-baseline.md', 'skills/achilles-orchestrator/references/spec-shape.md'],
   },
   { name: 'the same refusal tells an author to fix the tests', input: "git add -A && git commit -m 'test(login): x'", as: 'author', sim: sim({ findings: [FINDING] }), expect: 'deny', messageContains: ['fix the tests below', 'achilles-spec-lint --staged'] },
-  { name: 'a clean commit passes', input: "git commit -m 'test(login): rejects a wrong password'", as: 'orchestrator', expect: 'allow' },
+  { name: 'a lint-clean commit of test code with no compliance review on record is refused', input: "git commit -m 'test(login): x'", as: 'orchestrator', sim: sim({ staged: [STAGED] }), expect: 'deny', messageContains: ['dispatch a fresh reviewer in compliance mode', '- tests/e2e/login.spec.ts', 'Only a reviewer\'s own return is a verdict', 'References:'] },
+  { name: 'a clean commit with no test code passes', input: "git commit -m 'test(login): rejects a wrong password'", as: 'orchestrator', expect: 'allow' },
   { name: 'staging and committing on one line passes when the simulated commit is clean', input: "git add tests/e2e/login.spec.ts && git commit -m 'test(login): x'", as: 'orchestrator', expect: 'allow' },
   { name: 'the main session commits the same content unjudged', input: "git commit -m 'test(login): x'", as: 'main', sim: sim({ findings: [FINDING] }), expect: 'allow', noSim: true },
   { name: 'a dry run is not a commit', input: "git commit --dry-run -m 'x'", as: 'orchestrator', sim: sim({ findings: [FINDING] }), expect: 'allow', noSim: true },
@@ -228,10 +229,12 @@ const block = (verdict: 'pass' | 'fail', objectId: string) => ({
 })
 
 /** A reviewer hands back a compliance verdict on SPEC as it is on disk (`onDisk`), naming `named` as the content it read. */
-async function review($: EngineInterface, h: Harness, orchestrator: string, verdict: 'pass' | 'fail', named: string, onDisk: string, opts: { wrote?: boolean; valid?: boolean } = {}) {
+async function review($: EngineInterface, h: Harness, orchestrator: string, verdict: 'pass' | 'fail', named: string, onDisk: string, opts: { wrote?: boolean; valid?: boolean; planted?: boolean } = {}) {
   const reviewer = await spawnExpert($, h, 'reviewer', orchestrator, PROMPT)
   const b = block(verdict, named)
-  h.write(`${ROOT}/${REPORT}`, `# Review\n\n\`\`\`json\n${JSON.stringify({ handover: { role: 'compliance-reviewer', status: b.status, 'next-action': 'x' }, compliance: b })}\n\`\`\`\n`)
+  const text = `# Review\n\n\`\`\`json\n${JSON.stringify({ handover: { role: 'compliance-reviewer', status: b.status, 'next-action': 'x' }, compliance: b })}\n\`\`\`\n`
+  if (opts.planted) h.write(`${ROOT}/${REPORT}`, text)
+  else await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${REPORT}`, content: text, agentId: reviewer } as never)
   h.procs.unshift(argv => {
     if (argv.some(a => a.endsWith('validate.mjs')) && argv.includes('--emit')) return JSON.stringify(opts.valid === false ? { ok: false, has: true, errors: ['/compliance/files/0/judgment must contain TB-R4'] } : { ok: true, has: true, compliance: b })
     if (argv[0] === 'git' && argv.includes('hash-object')) return `${onDisk}\n`
@@ -243,7 +246,7 @@ async function review($: EngineInterface, h: Harness, orchestrator: string, verd
   return reviewer
 }
 
-test('compliance review: a failed verdict on the staged content refuses the commit; a passed one lets it through without a note; none is a note', async ($, on) => {
+test('compliance review: test code is committed only with a passing review of the staged content on record; a failed one and none are refused', async ($, on) => {
   const h = engine(on)
   const session = mock.session(on)
   const blob = fakeBlob('staged')
@@ -251,13 +254,11 @@ test('compliance review: a failed verdict on the staged content refuses the comm
   const { orchestrator } = await setup($, h)
   const commit = () => $.tool.call({ tool: 'Bash', command: "git commit -m 'test(login): x'", agentId: orchestrator } as never)
 
-  const before = notes(session, orchestrator).length
-  expect((await commit()).deny).toBeUndefined()
-  const unreviewed = notes(session, orchestrator).slice(before).filter(n => n.includes('compliance mode'))
-  expect(unreviewed.length).toBe(1)
-  expect(unreviewed[0]).toContain(`- ${SPEC}`)
-  expect(unreviewed[0]).toContain('the commit itself goes through')
-  expect(unreviewed[0]).toContain('skills/achilles-orchestrator/references/test-composition-standards.md')
+  const none = await commit()
+  expect(none.deny).toContain('dispatch a fresh reviewer in compliance mode')
+  expect(none.deny).toContain(`- ${SPEC}`)
+  expect(none.deny).toContain('References:')
+  expect(none.deny).toContain('skills/achilles-orchestrator/references/test-composition-standards.md')
 
   await review($, h, orchestrator, 'fail', blob, blob)
   const refused = await commit()
@@ -268,10 +269,10 @@ test('compliance review: a failed verdict on the staged content refuses the comm
   await review($, h, orchestrator, 'pass', blob, blob)
   const mark = notes(session, orchestrator).length
   expect((await commit()).deny).toBeUndefined()
-  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode'))).toEqual([])
+  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance'))).toEqual([])
 })
 
-test('compliance review: a verdict is not recorded for other content, for a file the reviewer wrote, or from a return that does not validate', async ($, on) => {
+test('compliance review: a verdict is not recorded for other content, for a file the reviewer wrote, from a return that does not validate, or from a report the reviewer did not write', async ($, on) => {
   const h = engine(on)
   const session = mock.session(on)
   const blob = fakeBlob('staged')
@@ -283,21 +284,25 @@ test('compliance review: a verdict is not recorded for other content, for a file
   // the file changed after the review: a pass for the old content says nothing about the staged one
   await review($, h, orchestrator, 'pass', fakeBlob('older'), blob)
   expect(gaps()).toContain('that verdict is not recorded')
-  let mark = notes(session, orchestrator).length
-  expect((await commit()).deny).toBeUndefined()
-  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode')).length).toBe(1)
+  const unreviewed = /no passing compliance review of this content is on record/
+  expect((await commit()).deny).toMatch(unreviewed)
 
   await review($, h, orchestrator, 'pass', blob, blob, { wrote: true })
   expect(gaps()).toContain('a file it wrote itself during the review')
-  mark = notes(session, orchestrator).length
-  await commit()
-  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode')).length).toBe(1)
+  expect((await commit()).deny).toMatch(unreviewed)
 
   await review($, h, orchestrator, 'pass', blob, blob, { valid: false })
   expect(gaps()).toContain('does not validate against schemas/subagent-returns/compliance-review.schema.json')
-  mark = notes(session, orchestrator).length
-  await commit()
-  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode')).length).toBe(1)
+  expect((await commit()).deny).toMatch(unreviewed)
+
+  // a report someone else put at the reviewer's path is not the reviewer's verdict
+  await review($, h, orchestrator, 'pass', blob, blob, { planted: true })
+  expect(gaps()).toContain('the reviewer did not write the report')
+  expect((await commit()).deny).toMatch(unreviewed)
+
+  // and the real thing is recorded
+  await review($, h, orchestrator, 'pass', blob, blob)
+  expect((await commit()).deny).toBeUndefined()
 })
 
 test('compliance review: an author\'s report that carries a compliance block records nothing', async ($, on) => {
@@ -310,8 +315,7 @@ test('compliance review: an author\'s report that carries a compliance block rec
   const b = block('pass', blob)
   h.write(`${ROOT}/${REPORT}`, `\`\`\`json\n${JSON.stringify({ handover: { role: 'composer', status: 'new-tests-landed', 'next-action': 'x' }, compliance: b })}\n\`\`\`\n`)
   h.procs.unshift(argv => (argv.some(a => a.endsWith('validate.mjs')) && argv.includes('--emit') ? JSON.stringify({ ok: true, has: true, compliance: b }) : argv[0] === 'git' && argv.includes('hash-object') ? `${blob}\n` : undefined))
+  await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${REPORT}`, content: h.files.get(`${ROOT}/${REPORT}`)!, agentId: author } as never)
   await $.turn.complete(ended(author, 'DONE\nWritten and self-reviewed.'))
-  const mark = notes(session, orchestrator).length
-  expect((await $.tool.call({ tool: 'Bash', command: "git commit -m 'test(login): x'", agentId: orchestrator } as never)).deny).toBeUndefined()
-  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode')).length).toBe(1)
+  expect((await $.tool.call({ tool: 'Bash', command: "git commit -m 'test(login): x'", agentId: orchestrator } as never)).deny).toMatch(/no passing compliance review of this content is on record/)
 })

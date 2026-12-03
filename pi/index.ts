@@ -7,12 +7,12 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Type } from '@earendil-works/pi-ai'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { engine, registerGuards } from './guards'
-import { complianceParagraph, recordReview } from './compliance'
+import { complianceParagraph, recordReview, reportPath } from './compliance'
 import { headOf } from '../claude-code/hooks/spec-lint-child'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -191,11 +191,15 @@ export default function (pi: ExtensionAPI) {
         // An author's hand-back is linted against the commit its dispatch started from, so its own commits count.
         const author = expert === 'achilles-author'
         const head = author ? await headOf(engine(ctx.cwd, ROOT), ctx.cwd).catch(() => undefined) : undefined
+        const reviewer = expert === 'achilles-reviewer'
+        const reportAt = reviewer ? reportPath(params.prompt) : undefined
+        let reportBefore: string | undefined
+        if (reportAt) try { reportBefore = readFileSync(resolvePath(ctx.cwd, reportAt), 'utf8') } catch { reportBefore = '' }
         const { text, pid } = await runAgent(expert, params.prompt, ctx, signal)
         // The files the author's process wrote, linted with touched-test semantics: a short paragraph, notes only.
         const compliance = author ? await complianceParagraph(engine(ctx.cwd, ROOT), ctx.cwd, process.env.ACHILLES_RUN ?? 'pi', pid, head).catch(() => undefined) : undefined
         // A reviewer's compliance verdicts are recorded here, in the orchestrator's process, for the commit gate.
-        const review = expert === 'achilles-reviewer' ? await recordReview(engine(ctx.cwd, ROOT), ctx.cwd, process.env.ACHILLES_RUN ?? 'pi', params.prompt, pid).catch(() => undefined) : undefined
+        const review = reviewer ? await recordReview(engine(ctx.cwd, ROOT), ctx.cwd, process.env.ACHILLES_RUN ?? 'pi', params.prompt, pid, reportBefore).catch(() => undefined) : undefined
         const more = compliance ?? review
         return { content: [{ type: 'text', text: more ? `${text}\n\n${more}` : text }], details: undefined }
       },
