@@ -387,10 +387,12 @@ test('an unbuilt linked workspace package falls back to the declared release, el
 
 test('a tarball dependency is linted against its own build, named as linked, and swapping its content is a link change', async () => {
   const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
-  const lock = (integrity) => JSON.stringify({ packages: { 'node_modules/@civitas-cerebrum/element-interactions': { version: '0.4.0-rc.1', resolved: 'file:vendor/ei.tgz', integrity } } });
+  // a pre-release just above the newest shipped release, so "at or below" is that newest release
+  const rc = `${shippedVersions().at(-1).replace(/\d+$/, (d) => String(Number(d) + 1))}-rc.1`;
+  const lock = (integrity) => JSON.stringify({ packages: { 'node_modules/@civitas-cerebrum/element-interactions': { version: rc, resolved: 'file:vendor/ei.tgz', integrity } } });
   const { root, vcs } = pinRepo({ 'package.json': pinOf('file:./vendor/ei.tgz'), 'vendor/ei.tgz': 'tarball one', 'package-lock.json': lock('sha512-one') });
   try {
-    fakePackage(root, '0.4.0-rc.1', { dts: 'export declare class Steps { navigateTo(url: string): Promise<void>; }' });
+    fakePackage(root, rc, { dts: 'export declare class Steps { navigateTo(url: string): Promise<void>; }' });
     const s = resolveSurface(root, parser);
     assert.deepEqual([s.source, s.linked.label], ['linked', 'linked (tarball)']);
     assert.equal(s.equivalence.version, shippedVersions().at(-1), 'the published release at or below the declared version');
@@ -427,7 +429,8 @@ test('a range pin is never "below" a release it may not have installed; a range 
 test('a new framework release in the shipped table changes nothing for an unchanged project with a range pin', async () => {
   const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
   const spec = "import { test } from './fixtures/base';\ntest('TC-1 · x', async ({ page, steps }) => { await page.goto('/'); await steps.click('a', 'P'); await steps.getUrl(); });\n";
-  const { root } = pinRepo({ 'package.json': pinOf('^0.3.0'), 'tests/e2e/a.spec.ts': spec });
+  // a range that admits the newest shipped release and the next patch after it
+  const { root } = pinRepo({ 'package.json': pinOf(`^${shippedVersions().at(-1).replace(/\d+$/, '0')}`), 'tests/e2e/a.spec.ts': spec });
   const table = tempRoot();
   try {
     cpSync(SURFACES_DIR, table, { recursive: true });

@@ -798,19 +798,32 @@
     ],
     "repo": [
       "_driver",
+      "_platform",
+      "allMatches",
+      "attributeMatch",
       "defaultTimeout",
       "findPage",
       "formatSingleSelector",
       "getFormattersForPlatform",
+      "narrowedGetByText",
       "pageData",
+      "pickIndex",
+      "randomMatch",
+      "requirePage",
       "resolveElement",
       "resolveFromSingleSelector",
       "resolveWithFallback",
-      "stripFallback"
+      "stripFallback",
+      "textMatch",
+      "visibleMatch"
     ],
     "element": [
       "defaultTimeout",
-      "ensureAttached"
+      "derive",
+      "describe",
+      "ensureAttached",
+      "lookupSignal",
+      "underLookup"
     ]
   }
 }
