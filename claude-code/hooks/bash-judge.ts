@@ -19,11 +19,13 @@ import { ATTRIBUTION, OUTBOUND_REF, unreachableDeny, unreachableFiles } from './
 import { contentSecret } from './secrets'
 import { commands, gitCall, isReader, nestedCommand, unresolved, type Command } from './shell'
 import { shellWrites } from './shell-writes'
+import { judgeBaselineGate } from './baseline-gate'
 
 // Hook 1, the Bash judge: one parsed-command model, small judges. Denies only what is
 // irreversible or dangerous (a hook or signing bypass, AI attribution on a commit, PR or issue, a
 // force-push, a recursive delete outside the project, a k6 run past the ceilings, a spend-listed
-// spec without its opt-in); advises on commit grammar, shell writes to protected state and the
+// spec without its opt-in, a commit that would record a touched test with a blocking test-baseline
+// finding); advises on commit grammar, shell writes to protected state and the
 // factory verify stamp; rewrites a missing playwright-cli slug. The main loop is never touched.
 
 const REFS = (...paths: string[]) => `\n\nReferences:\n${paths.map(p => `  ${p}`).join('\n')}`
@@ -523,6 +525,8 @@ export async function judgeBash($: EngineInterface, command: string, w: Who): Pr
   }
   judgeProtected(ctx, all, v)
   await judgeSpend($, ctx, all, v)
+  // The test-baseline commit gate (baseline-gate.ts): last, so the cheaper refusals come first.
+  if (v.deny === undefined) await judgeBaselineGate($, { root, home, who: w }, all, v, w.run.compliance)
   if (v.deny === undefined && inserts.length > 0) {
     let out = command
     for (const ins of inserts.sort((a, b) => b.at - a.at)) out = `${out.slice(0, ins.at)}${ins.text}${out.slice(ins.replaceTo ?? ins.at)}`

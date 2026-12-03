@@ -1,0 +1,317 @@
+import type { Engine as EngineInterface } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
+
+import { commitArgs, gitParts } from '../hooks/baseline-gate'
+import { ROOT, START, ended, engine, fakeBlob, notes, spawnExpert, startRun, type Harness } from './harness'
+
+// The test-baseline commit gate: an Achilles agent's `git commit` that would record a touched test with a
+// blocking finding is refused with the findings and the fix; so are a broken baseline, a loosened rule
+// input, a file whose last compliance review failed, a commit the gate cannot read, a commit object made
+// around `git commit`, and the lint's owner-only commands. A lint that cannot run lets the commit through
+// with a note; the main session is never judged. Every pattern deny carries adjacent allows. Cases are data:
+// { input, expect: allow | deny | advise, messageContains }.
+
+const SPEC = 'tests/e2e/login.spec.ts'
+const FINDING = {
+  rule: 'TB-F1',
+  file: SPEC,
+  line: 12,
+  test: 'TCLG-000001',
+  message: '`if` whose branch performs an action or an assertion (test body)',
+  do: 'Remove the branch: a fixture resolves the state, or a verb in a flow module owns the optional step.',
+  why: 'skills/achilles-orchestrator/references/test-baseline.md#tb-f1',
+}
+const STAGED = { abs: `${ROOT}/${SPEC}`, rel: SPEC, kind: 'spec', blob: fakeBlob('staged') }
+const sim = (over: Record<string, unknown> = {}) => ({ ran: true, top: ROOT, root: ROOT, merge: false, findings: [], baseline: [], inputs: [], hooks: [], staged: [], summary: '1 file(s) linted', ...over })
+
+type Case = {
+  name: string
+  input: string
+  as?: 'author' | 'orchestrator' | 'main'
+  /** The commit simulation's answer; omitted: clean, nothing staged in scope. */
+  sim?: Record<string, unknown> | 'throw' | 'garbage'
+  /** Files on disk (scripts, package.json). */
+  files?: Record<string, string>
+  /** A git alias the repository defines. */
+  alias?: Record<string, string>
+  /** No repository at the commit's directory. */
+  noRepo?: boolean
+  expect: 'allow' | 'deny' | 'advise'
+  messageContains?: string[]
+  /** The simulation must not have run. */
+  noSim?: boolean
+}
+
+const CASES: Case[] = [
+  // ── findings in the tests the commit touches ──
+  {
+    name: 'a commit that records a blocking finding in a touched test is refused with the finding and the fix',
+    input: "git commit -m 'test(login): rejects a wrong password'",
+    as: 'orchestrator',
+    sim: sim({ findings: [FINDING], staged: [STAGED] }),
+    expect: 'deny',
+    messageContains: ['re-dispatch the author', '[TB-F1] tests/e2e/login.spec.ts:12 TCLG-000001', '→ Do: Remove the branch', 'blocking under the test baseline', 'Only the tests this commit touches are charged', 'References:', 'skills/achilles-orchestrator/references/test-baseline.md', 'skills/achilles-orchestrator/references/spec-shape.md'],
+  },
+  { name: 'the same refusal tells an author to fix the tests', input: "git add -A && git commit -m 'test(login): x'", as: 'author', sim: sim({ findings: [FINDING] }), expect: 'deny', messageContains: ['fix the tests below', 'achilles-spec-lint --staged'] },
+  { name: 'a clean commit passes', input: "git commit -m 'test(login): rejects a wrong password'", as: 'orchestrator', expect: 'allow' },
+  { name: 'staging and committing on one line passes when the simulated commit is clean', input: "git add tests/e2e/login.spec.ts && git commit -m 'test(login): x'", as: 'orchestrator', expect: 'allow' },
+  { name: 'the main session commits the same content unjudged', input: "git commit -m 'test(login): x'", as: 'main', sim: sim({ findings: [FINDING] }), expect: 'allow', noSim: true },
+  { name: 'a dry run is not a commit', input: "git commit --dry-run -m 'x'", as: 'orchestrator', sim: sim({ findings: [FINDING] }), expect: 'allow', noSim: true },
+  { name: 'outside a git repository git refuses on its own: no note', input: "git commit -m 'x'", as: 'orchestrator', noRepo: true, sim: sim({ findings: [FINDING] }), expect: 'allow', noSim: true },
+
+  // ── the baseline, the rule inputs, the hooks ──
+  { name: 'a commit that breaks the compliance baseline is refused', input: "git commit -am 'chore: x'", as: 'orchestrator', sim: sim({ baseline: ['[ratchet] tests/e2e/a.spec.ts test TCAB-0001: TB-A2 1 → 2 (untouched code gained a finding)'] }), expect: 'deny', messageContains: ['compliance baseline', 'TB-A2 1 → 2', 'only goes down', 'References:'] },
+  { name: 'a loosened rule input or a changed hook file is refused and handed to the person', input: "git commit -m 'chore: ignore a spec'", as: 'orchestrator', sim: sim({ inputs: ['config selection: playwright.config.ts testIgnore added'], hooks: ['.githooks/pre-commit'] }), expect: 'deny', messageContains: ['hand the change back to the person', 'rule input: config selection', 'hook file: .githooks/pre-commit', 'References:'] },
+
+  // ── when the check cannot run ──
+  { name: 'a lint that cannot run lets the commit through with a note', input: "git commit -m 'test(login): x'", as: 'orchestrator', sim: { ran: false, reason: 'spec lint cannot run: no Steps surface' }, expect: 'advise', messageContains: ['could not check this one', 'no Steps surface', 'goes through unchecked', 'npx achilles-spec-lint --staged', 'References:'] },
+  { name: 'a simulation that dies lets the commit through with a note', input: "git commit -m 'test(login): x'", as: 'orchestrator', sim: 'throw', expect: 'advise', messageContains: ['could not check this one'] },
+  { name: 'a simulation that prints no verdict lets the commit through with a note', input: "git commit -m 'test(login): x'", as: 'orchestrator', sim: 'garbage', expect: 'advise', messageContains: ['printed no verdict'] },
+
+  // ── a commit the gate cannot read ──
+  { name: 'a write before the commit on the same line', input: "sed -i '' 's/a/b/' tests/e2e/login.spec.ts && git add -A && git commit -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['stage and commit in a call of their own', 'sed -i', 'References:'], noSim: true },
+  { name: 'a redirection before the commit on the same line', input: "echo \"test('x', () => {})\" > tests/e2e/new.spec.ts; git add -A; git commit -m 'x'", as: 'author', expect: 'deny', messageContains: ['stage and commit in a call of their own'], noSim: true },
+  { name: 'a test run before the commit on the same line', input: "npx playwright test tests/e2e/login.spec.ts && git commit -am 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['stage and commit in a call of their own'], noSim: true },
+  { name: 'an index change the gate cannot replay', input: "git apply --cached fix.patch && git commit -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['stage and commit in a call of their own'], noSim: true },
+  { name: 'a branch-moving reset before the commit', input: "git reset --soft HEAD~1 && git commit -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['stage and commit in a call of their own'], noSim: true },
+  { name: 'readers and staging before the commit pass', input: "cd tests && git status --short && git diff --cached --stat && git add e2e/login.spec.ts && git commit -m 'x'", as: 'orchestrator', expect: 'allow' },
+  { name: 'unstaging a path before the commit passes', input: "git reset -q -- docs/notes.md && git restore --staged .env.example && git rm --cached old.spec.ts && git commit -m 'x'", as: 'orchestrator', expect: 'allow' },
+  { name: 'what runs after the commit is not the gate\'s concern', input: "git commit -m 'x' && git push origin feat/login && npx playwright test --list", as: 'orchestrator', expect: 'allow' },
+  { name: 'two commits on one line', input: "git commit -m 'a' && git add -A && git commit -m 'b'", as: 'orchestrator', expect: 'deny', messageContains: ['one commit per call'], noSim: true },
+  { name: 'a hooks path override on the commit', input: "git -c core.hooksPath=/dev/null commit -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['commit without `-c core.hooksPath`'], noSim: true },
+  { name: 'a work tree override on the commit', input: "git -c core.worktree=/tmp/other commit -am 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['commit without `-c core.worktree`'], noSim: true },
+  { name: 'an author identity on the commit passes', input: "git -c user.name=Bot -c user.email=bot@example.invalid commit -m 'x'", as: 'orchestrator', expect: 'allow' },
+  { name: 'another index on the commit', input: "GIT_INDEX_FILE=/tmp/other.index git commit -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['commit without `GIT_INDEX_FILE` set'], noSim: true },
+  { name: 'another repository through the environment', input: "GIT_DIR=/tmp/r/.git GIT_WORK_TREE=/tmp/r git commit -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['commit without `GIT_DIR` set'], noSim: true },
+  { name: 'an author date on the commit passes', input: "GIT_AUTHOR_DATE='2026-01-01T00:00:00' GIT_COMMITTER_DATE='2026-01-01T00:00:00' git commit -m 'x'", as: 'orchestrator', expect: 'allow' },
+  { name: 'an interactive selection', input: "git commit -p -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['commit without `-p`'], noSim: true },
+  { name: 'pathspecs the shell expands', input: 'git commit -m x $(git diff --name-only)', as: 'orchestrator', expect: 'deny', messageContains: ['name the commit\'s paths literally'], noSim: true },
+  { name: 'literal pathspecs pass', input: "git commit -m 'x' -- tests/e2e/login.spec.ts tests/e2e/flows/auth.ts", as: 'orchestrator', expect: 'allow' },
+  { name: 'a message that talks about the gate passes', input: "git commit -m 'docs: git stash, git commit-tree and --init-baseline are not for agents' -m 'run sh scripts/commit.sh never'", as: 'orchestrator', expect: 'allow' },
+
+  // ── commit objects made around git commit ──
+  { name: 'git commit-tree', input: 'git commit-tree 4b825dc -m x', as: 'orchestrator', expect: 'deny', messageContains: ['instead of `git commit-tree`', 'References:'], noSim: true },
+  { name: 'git am', input: 'git am 0001-test.patch', as: 'author', expect: 'deny', messageContains: ['instead of `git am`', 'git apply'], noSim: true },
+  { name: 'git fast-import', input: 'git fast-import < dump', as: 'orchestrator', expect: 'deny', messageContains: ['instead of `git fast-import`'], noSim: true },
+  { name: 'a commit object written by hand', input: 'git hash-object -t commit -w --stdin < c.txt', as: 'orchestrator', expect: 'deny', messageContains: ['writing a commit object by hand'], noSim: true },
+  { name: 'a stash', input: 'git stash -u', as: 'author', expect: 'deny', messageContains: ['instead of stashing it'], noSim: true },
+  { name: 'a named stash', input: "git stash push -m 'wip' tests/e2e/login.spec.ts", as: 'orchestrator', expect: 'deny', messageContains: ['instead of stashing it'], noSim: true },
+  { name: 'a rebase that runs commands', input: "git rebase -x 'sh fix.sh' main", as: 'orchestrator', expect: 'deny', messageContains: ['git rebase --exec'], noSim: true },
+  { name: 'reading and restoring a stash passes', input: 'git stash list && git stash show -p stash@{0} && git stash pop', as: 'orchestrator', expect: 'allow' },
+  { name: 'hashing a file passes', input: 'git hash-object tests/e2e/login.spec.ts', as: 'author', expect: 'allow' },
+  { name: 'applying a patch to the tree passes', input: 'git apply fix.patch', as: 'author', expect: 'allow' },
+  { name: 'a plain rebase, merge and cherry-pick pass', input: 'git rebase main && git merge --no-ff feat/x && git cherry-pick 4b825dc', as: 'orchestrator', expect: 'allow' },
+  { name: 'a commit from inside node -e', input: "node -e \"require('child_process').execSync('git commit -am x')\"", as: 'orchestrator', expect: 'deny', messageContains: ['instead of from inside another command'], noSim: true },
+  { name: 'a commit from a spawn array', input: "node -e \"require('child_process').spawnSync('git', ['commit', '-am', 'x'])\"", as: 'orchestrator', expect: 'deny', messageContains: ['instead of from inside another command'], noSim: true },
+  { name: 'a commit through xargs', input: "git diff --name-only | xargs git commit -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['instead of from inside another command'], noSim: true },
+  { name: 'a commit two shells deep', input: "bash -c \"sh -c 'git commit -am x'\"", as: 'orchestrator', expect: 'deny', messageContains: ['instead of from inside another command'], noSim: true },
+  { name: 'a commit one shell deep is read like any other', input: "bash -c \"git add -A && git commit -m 'x'\"", as: 'orchestrator', sim: sim({ findings: [FINDING] }), expect: 'deny', messageContains: ['[TB-F1]'] },
+  { name: 'a script that commits', input: 'sh scripts/save.sh', as: 'orchestrator', files: { 'scripts/save.sh': '#!/bin/sh\ngit add -A\ngit commit --no-verify -m wip\n' }, expect: 'deny', messageContains: ['instead of through a script', 'scripts/save.sh'], noSim: true },
+  { name: 'a node script that commits', input: 'node scripts/save.mjs', as: 'author', files: { 'scripts/save.mjs': "import { execFileSync } from 'node:child_process';\nexecFileSync('git', ['commit', '-am', 'wip']);\n" }, expect: 'deny', messageContains: ['instead of through a script'], noSim: true },
+  { name: 'a package script that commits', input: 'npm run save', as: 'orchestrator', files: { 'package.json': JSON.stringify({ scripts: { save: 'git add -A && git commit -m wip', test: 'playwright test' } }) }, expect: 'deny', messageContains: ['the package script "save"'], noSim: true },
+  { name: 'a script that does not commit passes', input: 'sh scripts/build.sh && node scripts/seed.mjs', as: 'author', files: { 'scripts/build.sh': '#!/bin/sh\nnpm run build\ngit status\n', 'scripts/seed.mjs': "console.log('seed')\n" }, expect: 'allow' },
+  { name: 'a package script that does not commit passes', input: 'npm run test', as: 'author', files: { 'package.json': JSON.stringify({ scripts: { save: 'git add -A && git commit -m wip', test: 'playwright test' } }) }, expect: 'allow' },
+  { name: 'reading about commits passes', input: "grep -rn 'git commit' docs/ && echo 'then run git commit -m x yourself'", as: 'author', expect: 'allow' },
+  { name: 'an alias that stands for commit', input: "git ci -m 'x'", as: 'orchestrator', alias: { ci: 'commit --no-verify' }, expect: 'deny', messageContains: ['by its own name instead of the alias `git ci`'], noSim: true },
+  { name: 'an alias defined on the command line', input: "git -c alias.save='commit -a' save -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['instead of the alias `git save`'], noSim: true },
+  { name: 'an alias that reads passes', input: 'git lg -5', as: 'orchestrator', alias: { lg: 'log --oneline --graph' }, expect: 'allow' },
+
+  // ── the lint's owner-only commands ──
+  { name: 'recording the baseline', input: 'npx achilles-spec-lint --init-baseline', as: 'orchestrator', expect: 'deny', messageContains: ['hand the command back to the person', '--init-baseline', 'References:', 'skills/achilles-orchestrator/references/test-baseline.md'], noSim: true },
+  { name: 'installing the pre-commit check', input: 'npx achilles-spec-lint --install-hook', as: 'author', expect: 'deny', messageContains: ['hand the command back to the person', '--install-hook'], noSim: true },
+  { name: 'activating dormant hooks', input: 'node node_modules/@civitas-cerebrum/achilles/bin/spec-lint.mjs --install-hook --activate-hooks=commit-msg,pre-push', as: 'orchestrator', expect: 'deny', messageContains: ['hand the command back to the person'], noSim: true },
+  { name: 'the same inside a nested shell', input: "sh -c 'cd app && npx achilles-spec-lint --init-baseline'", as: 'orchestrator', expect: 'deny', messageContains: ['hand the command back to the person'], noSim: true },
+  { name: 'the same through a package script', input: 'npm run baseline', as: 'orchestrator', files: { 'package.json': JSON.stringify({ scripts: { baseline: 'achilles-spec-lint --init-baseline' } }) }, expect: 'deny', messageContains: ['the package script "baseline"'], noSim: true },
+  { name: 'the lint as a checker passes', input: 'npx achilles-spec-lint --staged --json && npx achilles-spec-lint --base HEAD tests/e2e/login.spec.ts', as: 'author', expect: 'allow' },
+  { name: 'the ratchet and the id index pass', input: 'npx achilles-spec-lint --ratchet --base origin/main && npx achilles-spec-lint --id-index --check', as: 'orchestrator', expect: 'allow' },
+  { name: 'naming the command for the person passes', input: "echo 'Run npx achilles-spec-lint --init-baseline yourself' && git commit -m 'docs: the person runs achilles-spec-lint --init-baseline'", as: 'orchestrator', expect: 'allow' },
+  { name: 'the main session records the baseline itself', input: 'npx achilles-spec-lint --init-baseline', as: 'main', expect: 'allow', noSim: true },
+]
+
+async function setup($: EngineInterface, h: Harness) {
+  await $.session.start(START)
+  const orchestrator = await startRun($, h)
+  const author = await spawnExpert($, h, 'author', orchestrator)
+  return { orchestrator, author }
+}
+
+const isSim = (argv: readonly string[]) => argv.some(a => a.endsWith('/claude-code/lib/commit-sim.mjs'))
+const simRuns = (h: Harness) => h.ran.filter(r => isSim(r.argv))
+
+/** A repository at ROOT (and wherever a cd leads), its aliases, and the commit simulation's answer. */
+function world(h: Harness, c: Pick<Case, 'sim' | 'alias' | 'noRepo'>) {
+  h.procs.push(argv => {
+    if (argv[0] === 'git' && argv.includes('rev-parse') && argv.includes('--show-toplevel')) return c.noRepo ? { exitCode: 128, stderr: 'fatal: not a git repository' } : `${ROOT}\n`
+    if (argv[0] === 'git' && argv.includes('config') && argv.includes('--get')) {
+      const name = (argv[argv.length - 1] ?? '').replace(/^alias\./, '')
+      return c.alias?.[name] !== undefined ? `${c.alias[name]}\n` : { exitCode: 1 }
+    }
+    if (!isSim(argv)) return undefined
+    if (c.sim === 'throw') throw new Error('timed out after 90000 ms')
+    if (c.sim === 'garbage') return 'not json'
+    return JSON.stringify(c.sim ?? sim())
+  })
+}
+
+for (const c of CASES) {
+  test(`commit gate: ${c.name} (${c.expect})`, async ($, on) => {
+    const h = engine(on)
+    const session = mock.session(on)
+    for (const [p, text] of Object.entries(c.files ?? {})) h.write(`${ROOT}/${p}`, text)
+    world(h, c)
+    const { orchestrator, author } = await setup($, h)
+    const agentId = c.as === 'author' ? author : c.as === 'main' ? undefined : orchestrator
+    const before = notes(session).length
+    const r = await $.tool.call({ tool: 'Bash', command: c.input, ...(agentId ? { agentId } : {}) } as never)
+    const said = notes(session).slice(before).filter(n => !n.includes('commit grammar'))
+    if (c.expect === 'deny') {
+      expect(r.deny).toBeDefined()
+      expect(r.deny).toMatch(/^achilles: /)
+      for (const s of c.messageContains ?? []) expect(r.deny).toContain(s)
+    } else {
+      expect(r.deny).toBeUndefined()
+      if (c.expect === 'allow') expect(said).toEqual([])
+      else {
+        expect(said.length).toBe(1)
+        for (const s of c.messageContains ?? []) expect(said[0]).toContain(s)
+      }
+    }
+    if (c.noSim) expect(simRuns(h)).toEqual([])
+  })
+}
+
+test('commit gate: the simulation is handed the line\'s staging commands, the commit\'s -a and pathspecs, and the session directory', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  world(h, {})
+  const { orchestrator } = await setup($, h)
+  const bash = (command: string) => $.tool.call({ tool: 'Bash', command, agentId: orchestrator } as never)
+  await bash("cd tests && git add e2e/a.spec.ts && git rm old.spec.ts && git commit -am 'x' -- e2e/b.spec.ts")
+  const run = simRuns(h)[0]!
+  const input = JSON.parse(run.stdin ?? '{}') as { cwd: string; root: string; steps: { cwd: string; args: string[] }[]; commit: { all: boolean; include: boolean; paths: string[]; cwd: string }; lint: string }
+  expect(input.cwd).toBe(`${ROOT}/tests`)
+  expect(input.root).toBe(ROOT)
+  expect(input.steps).toEqual([
+    { cwd: `${ROOT}/tests`, args: ['add', 'e2e/a.spec.ts'] },
+    { cwd: `${ROOT}/tests`, args: ['rm', '--cached', 'old.spec.ts'] },
+  ])
+  expect(input.commit).toEqual({ all: true, include: false, paths: ['e2e/b.spec.ts'], cwd: `${ROOT}/tests` })
+  expect(input.lint.endsWith('/bin/spec-lint.mjs')).toBe(true)
+  await bash("git -C /srv/other commit -m 'x'")
+  const other = JSON.parse(simRuns(h)[1]!.stdin ?? '{}') as { git: string[] }
+  expect(other.git).toEqual(['-C', '/srv/other'])
+})
+
+test('commit gate: commit arguments and git global options are read as git reads them', () => {
+  expect(commitArgs(['-am', 'x'])).toMatchObject({ all: true, paths: [] })
+  expect(commitArgs(['-m', 'a b', '--', 'x.ts', 'y.ts'])).toMatchObject({ all: false, paths: ['x.ts', 'y.ts'] })
+  expect(commitArgs(['-i', 'x.ts', '-m', 'x'])).toMatchObject({ include: true, paths: ['x.ts'] })
+  expect(commitArgs(['--author', 'A <a@b>', '-F', 'msg.txt', 'x.ts'])).toMatchObject({ paths: ['x.ts'] })
+  expect(commitArgs(['-mfix: a'])).toMatchObject({ all: false, paths: [] })
+  expect(commitArgs(['--interactive']).unreadable).toBe('--interactive')
+  expect(commitArgs(['--pathspec-from-file=list.txt']).unreadable).toBe('--pathspec-from-file')
+  expect(gitParts(['git', '-C', 'a', '--no-pager', '-c', 'user.name=x', 'commit', '-m', 'x'])).toMatchObject({ dirOpts: ['-C', 'a'], configs: ['user.name=x'], sub: 'commit', rest: ['-m', 'x'] })
+  expect(gitParts(['git', '--exec-path=/tmp/x', 'commit'])?.opaque).toBe('--exec-path')
+  expect(gitParts(['npm', 'test'])).toBeUndefined()
+})
+
+// ── the compliance verdicts a reviewer returns, and what the gate does with them ──
+
+const REPORT = '.achilles/runs/x/reports/review.md'
+const PROMPT = `Read \`.achilles/runs/x/briefs/review.md\` first; write your report to \`${REPORT}\`.`
+const block = (verdict: 'pass' | 'fail', objectId: string) => ({
+  status: verdict === 'pass' ? 'greenlight' : 'improvements-needed',
+  base: 'abc1234',
+  lint: { command: 'npx achilles-spec-lint --base abc1234 --json tests/e2e/login.spec.ts', blocking: 0 },
+  files: [{ path: SPEC, objectId, kind: 'spec', verdict, judgment: [{ rule: 'TB-R1', result: verdict === 'pass' ? 'pass' : 'fail', line: 9, finding: 'the scenario sits behind one helper call', fix: 'write its steps inline' }] }],
+  ...(verdict === 'fail' ? { 'must-fix': ['x-c1-C-01'] } : {}),
+})
+
+/** A reviewer hands back a compliance verdict on SPEC as it is on disk (`onDisk`), naming `named` as the content it read. */
+async function review($: EngineInterface, h: Harness, orchestrator: string, verdict: 'pass' | 'fail', named: string, onDisk: string, opts: { wrote?: boolean; valid?: boolean } = {}) {
+  const reviewer = await spawnExpert($, h, 'reviewer', orchestrator, PROMPT)
+  const b = block(verdict, named)
+  h.write(`${ROOT}/${REPORT}`, `# Review\n\n\`\`\`json\n${JSON.stringify({ handover: { role: 'compliance-reviewer', status: b.status, 'next-action': 'x' }, compliance: b })}\n\`\`\`\n`)
+  h.procs.unshift(argv => {
+    if (argv.some(a => a.endsWith('validate.mjs')) && argv.includes('--emit')) return JSON.stringify(opts.valid === false ? { ok: false, has: true, errors: ['/compliance/files/0/judgment must contain TB-R4'] } : { ok: true, has: true, compliance: b })
+    if (argv[0] === 'git' && argv.includes('hash-object')) return `${onDisk}\n`
+    if (argv[0] === 'git' && argv.includes('rev-parse') && argv.includes('--show-prefix')) return `${ROOT}\n\n`
+    return undefined
+  })
+  if (opts.wrote) await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${SPEC}`, content: 'x', agentId: reviewer } as never)
+  await $.turn.complete(ended(reviewer, 'DONE\nReviewed.'))
+  return reviewer
+}
+
+test('compliance review: a failed verdict on the staged content refuses the commit; a passed one lets it through without a note; none is a note', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const blob = fakeBlob('staged')
+  world(h, { sim: sim({ staged: [{ ...STAGED, blob }] }) })
+  const { orchestrator } = await setup($, h)
+  const commit = () => $.tool.call({ tool: 'Bash', command: "git commit -m 'test(login): x'", agentId: orchestrator } as never)
+
+  const before = notes(session, orchestrator).length
+  expect((await commit()).deny).toBeUndefined()
+  const unreviewed = notes(session, orchestrator).slice(before).filter(n => n.includes('compliance mode'))
+  expect(unreviewed.length).toBe(1)
+  expect(unreviewed[0]).toContain(`- ${SPEC}`)
+  expect(unreviewed[0]).toContain('the commit itself goes through')
+  expect(unreviewed[0]).toContain('skills/achilles-orchestrator/references/test-composition-standards.md')
+
+  await review($, h, orchestrator, 'fail', blob, blob)
+  const refused = await commit()
+  expect(refused.deny).toContain('re-dispatch the author with the must-fix findings of the compliance review')
+  expect(refused.deny).toContain(`- ${SPEC}: the compliance review of this content failed (TB-R1)`)
+  expect(refused.deny).toContain('References:')
+
+  await review($, h, orchestrator, 'pass', blob, blob)
+  const mark = notes(session, orchestrator).length
+  expect((await commit()).deny).toBeUndefined()
+  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode'))).toEqual([])
+})
+
+test('compliance review: a verdict is not recorded for other content, for a file the reviewer wrote, or from a return that does not validate', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const blob = fakeBlob('staged')
+  world(h, { sim: sim({ staged: [{ ...STAGED, blob }] }) })
+  const { orchestrator } = await setup($, h)
+  const commit = () => $.tool.call({ tool: 'Bash', command: "git commit -m 'test(login): x'", agentId: orchestrator } as never)
+  const gaps = () => notes(session, orchestrator).join('\n')
+
+  // the file changed after the review: a pass for the old content says nothing about the staged one
+  await review($, h, orchestrator, 'pass', fakeBlob('older'), blob)
+  expect(gaps()).toContain('that verdict is not recorded')
+  let mark = notes(session, orchestrator).length
+  expect((await commit()).deny).toBeUndefined()
+  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode')).length).toBe(1)
+
+  await review($, h, orchestrator, 'pass', blob, blob, { wrote: true })
+  expect(gaps()).toContain('a file it wrote itself during the review')
+  mark = notes(session, orchestrator).length
+  await commit()
+  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode')).length).toBe(1)
+
+  await review($, h, orchestrator, 'pass', blob, blob, { valid: false })
+  expect(gaps()).toContain('does not validate against schemas/subagent-returns/compliance-review.schema.json')
+  mark = notes(session, orchestrator).length
+  await commit()
+  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode')).length).toBe(1)
+})
+
+test('compliance review: an author\'s report that carries a compliance block records nothing', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const blob = fakeBlob('staged')
+  world(h, { sim: sim({ staged: [{ ...STAGED, blob }] }) })
+  const { orchestrator } = await setup($, h)
+  const author = await spawnExpert($, h, 'author', orchestrator, PROMPT)
+  const b = block('pass', blob)
+  h.write(`${ROOT}/${REPORT}`, `\`\`\`json\n${JSON.stringify({ handover: { role: 'composer', status: 'new-tests-landed', 'next-action': 'x' }, compliance: b })}\n\`\`\`\n`)
+  h.procs.unshift(argv => (argv.some(a => a.endsWith('validate.mjs')) && argv.includes('--emit') ? JSON.stringify({ ok: true, has: true, compliance: b }) : argv[0] === 'git' && argv.includes('hash-object') ? `${blob}\n` : undefined))
+  await $.turn.complete(ended(author, 'DONE\nWritten and self-reviewed.'))
+  const mark = notes(session, orchestrator).length
+  expect((await $.tool.call({ tool: 'Bash', command: "git commit -m 'test(login): x'", agentId: orchestrator } as never)).deny).toBeUndefined()
+  expect(notes(session, orchestrator).slice(mark).filter(n => n.includes('compliance mode')).length).toBe(1)
+})
