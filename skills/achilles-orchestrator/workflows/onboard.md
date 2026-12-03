@@ -27,13 +27,15 @@ Cascade: level B skips the files Phase 1 already finds; level C makes Phases 1�
 
 Author brief (scaffold scope: config, `package.json` scripts, `.gitignore`, `tests/e2e/**`): `playwright.config.ts` with the dev-server URL, `retries`, `use.video`/`use.trace: 'retain-on-failure'`, the `html` + `json` + `@civitas-cerebrum/achilles/reporter` reporters, a `webServer` block when the suite should start the app; `tests/e2e/fixtures/base.ts` with the `HELPER SLOT` markers ([`test-optimization.md`](../references/test-optimization.md) §"Placeholder convention"); `tests/e2e/docs/test-data-plan.md` from the template in `test-data-conventions`; `tests/e2e/.gitignore` (`playwright-report/`, `test-results/`, `.last-run.json`, `bug-evidence/`) and `.achilles/`, `.playwright-cli/` in the root `.gitignore`; `"test:repair": "achilles-self-repair"`.
 
-Exit: `npx playwright test --list` lists zero specs without error (you run it); the files exist; you read the config diff for `webServer.command` before the first run. Commit `chore: scaffold e2e suite`.
+Exit: `npx playwright test --list` lists zero specs without error (you run it); the files exist; you read the config diff for `webServer.command` before the first run; the fixtures and setup code passed a compliance review ([`test-composition-standards.md`](../references/test-composition-standards.md) §7). Commit `chore: scaffold e2e suite`.
+
+The compliance baseline and the pre-commit check are the person's to record: an existing suite that has legacy findings gets one line in the hand-back naming the command (`npx achilles-spec-lint --init-baseline`, then `chore(test): compliance baseline`; [`test-baseline.md`](../references/test-baseline.md#baseline-and-ratchet)). No agent runs it.
 
 ## Phase 2: groundwork
 
 Inspector walks the running app (`phase1-<entry>` sessions, one per entry point, in parallel) and returns a page list with purpose and primary elements, the auth model, roles, URL surface, and the test-infrastructure probe tags (`../../journey-mapping/references/test-infrastructure-probe.md`). Author turns the returns into `app-context.md` (with a `## Test Infrastructure` section carrying the tags verbatim), `page-repository.json` (one entry set per discoverable page, evidence notes where live-verified), and `tests/e2e/fixtures/auth.ts` that mints users at runtime.
 
-Exit: the three files exist; `--list` still works. Commit `docs: initial app-context and site map`.
+Exit: the three files exist; `--list` still works; `auth.ts` passed a compliance review ([`test-composition-standards.md`](../references/test-composition-standards.md) §7). Commit `docs: initial app-context and site map`.
 
 ## Phase 3: happy path
 
@@ -57,7 +59,7 @@ Run [hunt-bugs](hunt-bugs.md) in live mode across the map, grouped per that work
 
 You scan `tests/**` and the root `playwright*.config.ts` with the regex table in `secrets-sweep` and build `NAME=value` pairs. Two author dispatches in order: one with scaffold scope writes `.env`, `.env.example`, the `.gitignore` entries and the `dotenv` load in the config, and moves config literals; one with `tests/**` scope loads `secrets-sweep` and rewrites literals to `process.env.<NAME>` using exactly the names you gave. Evidence bundles are not swept (they were redacted at capture).
 
-Exit: your re-scan is clean apart from the reported JSON literals; `.env`, `.env.example`, `.gitignore` in place; `npx playwright test` green (you run it). Commit `chore: extract secrets to .env`.
+Exit: your re-scan is clean apart from the reported JSON literals; `.env`, `.env.example`, `.gitignore` in place; `npx playwright test` green (you run it); the rewritten specs and fixtures passed a compliance review ([`test-composition-standards.md`](../references/test-composition-standards.md) §7). Commit `chore: extract secrets to .env`.
 
 ## Phase 8: report
 
@@ -68,6 +70,7 @@ Doc-writer loading `qa-reporting` (deck mode). Exit: `qa-summary-deck.html` and 
 - Self-credentialing first: no spec hard-codes a username, password or token.
 - One commit per landed deliverable so a partial run resumes.
 - Generic clustering vocabulary in shared docs (browse / transact / account / mutate / errors / auth), no project tokens.
+- Every spec and support file a phase writes or edits passes a compliance review before its commit, and the phase gate checks it ([`test-composition-standards.md`](../references/test-composition-standards.md) §7).
 - Every expert return is schema-shaped ([controller-contract.md](../references/controller-contract.md) §"Worker statuses").
 - A skipped phase or an early stop needs the reviewer's approval of the deviation plus an `approvedDeviations[]` entry with a verbatim authoriser; "session length", "budget" and "auto mode" are not authorisers. Without one, the run hands back `NEEDS_CONTEXT` at the phase boundary.
 

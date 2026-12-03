@@ -1,0 +1,19 @@
+handover:
+  role: compliance-reviewer-checkout
+  cycle: 1
+  status: greenlight
+  next-action: commit
+compliance:
+  status: greenlight
+  base: 4f2a9c1
+  lint:
+    command: npx achilles-spec-lint --base 4f2a9c1 tests/e2e/checkout.spec.ts
+    blocking: 0
+  files:
+    - path: tests/e2e/checkout.spec.ts
+      objectId: 3b18e512dba79e4c8300dd08aeb37f8e728b8dad
+      kind: spec
+      verdict: pass
+      judgment:
+        - { rule: TB-R1, result: pass }
+        - { rule: TB-S1, result: pass }

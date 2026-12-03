@@ -12,6 +12,7 @@ shape that validates against the JSON Schema for its role.
 | section-agent | `section-agent.schema.json` | section-complete, section-deferred, blocked |
 | phase4-prioritise-author | `phase4-prioritise-author.schema.json` | journey-map-authored, blocked |
 | workflow-reviewer | `workflow-reviewer.schema.json` | (verdict: approve, reject, escalate) |
+| compliance-review (reviewer, compliance mode) | `compliance-review.schema.json` | greenlight, improvements-needed (per file: pass, fail); its `compliance` block also rides in a `reviewer-inloop` return of a combined dispatch |
 
 All schemas reference the shared `handover.schema.json` envelope via `$ref`.
 

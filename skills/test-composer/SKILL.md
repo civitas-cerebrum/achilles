@@ -23,7 +23,7 @@ One journey per invocation. Every step, branch and applicable state variation in
 1. **Compose** (Steps 1–3).
 2. **Stabilise** (Step 4) to 3 consecutive greens.
 3. **Optimise** (Step 6a) with [`test-optimization.md`](../achilles-orchestrator/references/test-optimization.md).
-4. **API compliance** (Step 6b): the Stage 4b review.
+4. **API compliance** (Step 6b): the Stage 4b review, the lint first and then the read.
 5. **Judge** (Step 6c): skipped inside a coverage pass, where the Stage B reviewer is the judge.
 6. **Coverage verification + whole-suite gate** (Step 7).
 
@@ -146,9 +146,9 @@ The document is the stakeholder-readable record of what is tested, reveals gaps 
 
 **6a Optimisation**: load [`test-optimization.md`](../achilles-orchestrator/references/test-optimization.md), run its checks over this journey's tests, apply auto-fixes, re-stabilise on regression, emit its §8 return under `stage_4a`.
 
-**6b API compliance**: the Stage 4b checklist in [`stages-protocol.md`](../achilles-orchestrator/references/stages-protocol.md) over this journey's tests only; fix, re-stabilise, and announce the **API Compliance Review** block in the return. A return that reports composed tests without it is incomplete.
+**6b API compliance**: the Stage 4b lint and checklist in [`stages-protocol.md`](../achilles-orchestrator/references/stages-protocol.md) over this journey's tests only; fix, re-stabilise, and announce the **API Compliance Review** block in the return. A return that reports composed tests without it is incomplete.
 
-**6c Judge**: standalone invocations (user request, onboard Phase 3, repair rewrites) end with an independent judge dispatched by the orchestrator ([`test-composition-standards.md`](../achilles-orchestrator/references/test-composition-standards.md) §4); you fix must-fix items, re-run 6a/6b if code changed, and wait for the next judge. Inside a coverage pass the Stage B reviewer is the judge; do not request a second.
+**6c Judge and compliance review**: standalone invocations (user request, onboard Phase 3, repair rewrites) end with an independent reviewer dispatched by the orchestrator, who judges the composition ([`test-composition-standards.md`](../achilles-orchestrator/references/test-composition-standards.md) §4) and reviews every touched file against the test baseline (§7 of the same file); you fix must-fix items, re-run 6a/6b if code changed, and wait for the next judge. Inside a coverage pass the Stage B reviewer is the judge; do not request a second.
 
 ## Step 7: coverage verification + whole-suite gate
 

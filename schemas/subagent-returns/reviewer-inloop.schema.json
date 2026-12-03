@@ -18,7 +18,8 @@
     "missing-scenarios": { "type": "array", "items": { "$ref": "#/$defs/reviewerFinding" } },
     "craft-issues": { "type": "array", "items": { "$ref": "#/$defs/reviewerFinding" } },
     "verification-misses": { "type": "array", "items": { "$ref": "#/$defs/reviewerFinding" } },
-    "summary": { "type": "string" }
+    "summary": { "type": "string" },
+    "compliance": { "$ref": "compliance-review.schema.json#/$defs/compliance" }
   },
   "$defs": {
     "reviewerFinding": {

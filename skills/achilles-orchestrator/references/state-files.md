@@ -29,12 +29,13 @@ Every workflow resumes from a file, never from the conversation. The orchestrato
   "plan": [ { "stage": "Inspect", "status": "completed" }, { "stage": "Author", "status": "in-progress" }, { "stage": "Review", "status": "pending" } ],
   "questions": [ { "n": 1, "question": "…", "answer": null } ],
   "rulings": [ "Ruling: … — … — cost if wrong: …" ],
+  "compliance": [ { "unit": "<scenario, journey or round>", "files": [ { "path": "tests/e2e/checkout.spec.ts", "objectId": "<git object id>", "verdict": "pass" } ], "report": ".achilles/runs/<run-id>/reports/<slug>.md", "cycle": 1, "exempt": [] } ],
   "commits": [ "<sha> <subject>" ],
   "updatedAt": "<ISO-8601>"
 }
 ```
 
-`questions` holds every open `NEEDS_CONTEXT` question; the main session's re-dispatch fills `answer`. A run whose resume file is missing restarts preflight and says so in its hand-back. `plan` lists the workflow's stages in order with a status each (`pending`, `in-progress`, `completed`, `skipped`, `blocked`, `failed`); a run whose workflow writes a pipeline ledger (`onboarding-status.json`, `perf-onboarding-status.json`) leaves it out, since the ledger's phases are its stages. The run directory `.achilles/runs/<run-id>/` holds this file, `briefs/` and `reports/`, and `progress.json`, which the adapter writes from the ledger or the plan, the experts at work and the ones that handed back; no agent writes it. There is no other run-state file.
+`compliance` holds one entry per compliance review of test code the run touched ([`test-composition-standards.md`](test-composition-standards.md) §7), written from the reviewer's return; a touched test file with no `pass` entry for its current content is not committed. `questions` holds every open `NEEDS_CONTEXT` question; the main session's re-dispatch fills `answer`. A run whose resume file is missing restarts preflight and says so in its hand-back. `plan` lists the workflow's stages in order with a status each (`pending`, `in-progress`, `completed`, `skipped`, `blocked`, `failed`); a run whose workflow writes a pipeline ledger (`onboarding-status.json`, `perf-onboarding-status.json`) leaves it out, since the ledger's phases are its stages. The run directory `.achilles/runs/<run-id>/` holds this file, `briefs/` and `reports/`, and `progress.json`, which the adapter writes from the ledger or the plan, the experts at work and the ones that handed back; no agent writes it. There is no other run-state file.
 
 ## Coverage-expansion state
 
@@ -51,6 +52,7 @@ Every workflow resumes from a file, never from the conversation. The orchestrato
   "dispatches": [
     { "journey": "j-<slug>", "stage_a_cycles": 2, "stage_b_cycles": 2,
       "review_status": "greenlight", "final_must_fix": [],
+      "compliance_status": "pass", "compliance_report": ".achilles/runs/<run-id>/reports/<slug>.md",
       "result": "new-tests-landed", "authorizer": null, "batch_id": null }
   ],
   "adversarialTotals": { "probes": 0, "boundaries": 0, "suspected": { "critical": 0, "high": 0, "medium": 0, "low": 0 }, "regressions": 0 },
@@ -69,7 +71,7 @@ Every workflow resumes from a file, never from the conversation. The orchestrato
 - `passes`: one record per pass that has run, keyed `"pass-<N>"` (the bare `"<N>"` is accepted). Each is a non-empty object with `kind` (`compositional` | `adversarial`) and the pass's journey entries as `dispatches[]`, or `dispatched-journeys[]` / `returned-journeys[]`, or both. Phase 5 is complete when pass 1 exists (passes 1-5 and the cross-pass `cleanup` in standard and depth mode) and pass 1's journeys plus `deferredJourneys[]` (top level or in the pass-1 record) cover the journey map's roster.
 
 - `runMode` ∈ `standard | depth`; omitted for breadth. Written on the first write of the run from the mode the brief named.
-- Per dispatch: `stage_a_cycles`, `stage_b_cycles` (1..7), `review_status` ∈ `greenlight | blocked-cycle-stalled | blocked-cycle-exhausted | blocked-dispatch-failure`, `final_must_fix` (finding ids, carried to the next pass's author brief), `result` ∈ `new-tests-landed | covered-exhaustively | blocked | skipped`, `authorizer` non-null only for `skipped`, `batch_id` shared by the members of one grouped dispatch (null once a journey breaks out at cycle 2).
+- Per dispatch: `stage_a_cycles`, `stage_b_cycles` (1..7), `review_status` ∈ `greenlight | blocked-cycle-stalled | blocked-cycle-exhausted | blocked-dispatch-failure`, `final_must_fix` (finding ids, carried to the next pass's author brief), `compliance_status` ∈ `pass | fail | exempt` with `compliance_report` on every dispatch that wrote or edited test code ([`test-composition-standards.md`](test-composition-standards.md) §7), `result` ∈ `new-tests-landed | covered-exhaustively | blocked | skipped`, `authorizer` non-null only for `skipped`, `batch_id` shared by the members of one grouped dispatch (null once a journey breaks out at cycle 2).
 - Gated-skip entry (passes 2 and 3 only): `{ "journey", "gated_skip": true, "result": "covered-exhaustively", "review_status": "greenlight", "triggers_checked": { "map_delta": false, "sibling_ledger_update": false, "must_fix_carry_over": false } }`. All three booleans must be false; any `true` means the journey should have been dispatched.
 - `deferredJourneys[]`: `reason` starts with `blocked-on-app-bug:<id>`, `test-data-prerequisite:<thing>` or `user-authorised:<quote>`, or the entry carries a non-empty `authorizer` quote. `budget-cap`, `session-length`, `auto-mode`, `inferred-pref` are invalid without one.
 - `adversarialSkippedJourneys[]` entries land only at a user-authorised commit before pass 4 and need all four criteria strings.

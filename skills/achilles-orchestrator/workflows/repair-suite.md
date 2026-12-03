@@ -60,7 +60,7 @@ Bug-versus-heal discipline, binding for every author:
 
 After a round, rerun the previously red files three times in suite order with the suite's timeouts. Heals that broke neighbours are reverted and re-enter Stage 2 for that test. Tests still red without an explained classification re-enter Stage 3, up to the round cap (default 2); past it they are `unresolved`, never dropped.
 
-Every spec a heal edited gets the Stage 4b compliance sweep before the round closes.
+Every spec a heal edited gets the Stage 4b compliance sweep (the lint, then the read) inside its author before the round closes. Then one fresh reviewer in compliance mode reviews every spec, verb and fixture the round's heals touched ([`test-composition-standards.md`](../references/test-composition-standards.md) §7), comparing each healed test with its version before the heal: a heal that turned a test green by deleting a check, adding a branch, a retry or a raw call fails the review and goes back to its author. A single-test heal gets the same review on its own. No heal is committed before its file's verdict is `pass`; the verdicts go into the report.
 
 ## Stage 5: quarantine review
 
@@ -70,11 +70,11 @@ Runs whenever `tests/e2e/docs/flake-quarantine.md` has `Status: quarantined` ent
 
 Write `.achilles/self-repair/<run-id>/report.json` (`schemas/self-repair-report.schema.json`) and `report.md`: scope, runtime, outcome totals, per-file per-test outcomes with root cause and fix, bug reports with evidence paths, quarantine review, observations (authors surfacing the same root cause is a signal to record), artifacts index. Every stage transition is also a line in `events.ndjson`.
 
-A fresh reviewer checks the report against the outcomes: every test in scope ends in one of the eight outcomes, `understand` precedes `fix` in every stage log, app-bug evidence bundles are complete, no test was skipped or deleted. Commit heals one spec per commit (`fix(<j-slug>): <cause> — <heal>`), quarantine changes as `docs(quarantine): …`.
+A fresh reviewer checks the report against the outcomes: every test in scope ends in one of the eight outcomes, `understand` precedes `fix` in every stage log, app-bug evidence bundles are complete, no test was skipped or deleted, every healed file has a compliance verdict of `pass`. Commit heals one spec per commit (`fix(<j-slug>): <cause> — <heal>`), quarantine changes as `docs(quarantine): …`.
 
 ## Hand-back
 
-`DONE` when every test is green or explained; `DONE_WITH_CONCERNS` listing `operator-pending` heals (with the proposed change) and stale quarantine entries; `BLOCKED` for infrastructure. Script-mode exit codes: `0` every test green or explained, `2` unresolved tests remain, `1` driver error.
+`DONE` when every test is green or explained and every healed file passed its compliance review; `DONE_WITH_CONCERNS` listing `operator-pending` heals (with the proposed change) and stale quarantine entries; `BLOCKED` for infrastructure. Script-mode exit codes: `0` every test green or explained, `2` unresolved tests remain, `1` driver error.
 
 ## Per-flow presets
 

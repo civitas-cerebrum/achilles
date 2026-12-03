@@ -2,7 +2,7 @@
 
 The one canonical home of every rule that test code written or edited by Achilles follows: specs, support modules, evidence bundles and k6 scripts. Each rule has a short id (`TB-<family><n>`); other files cite it as `test-baseline.md#tb-<id>` and never restate it. The first sentence of a rule is its normative sentence; Achilles' own documentation checks keep cited ids resolvable and keep normative sentences out of other skills.
 
-**Who checks the rules today.** The author checks every touched test against this file in the Stage 4b sweep ([`stages-protocol.md`](stages-protocol.md)); at a composing exit the composition judge (which re-checks a sample) or the Stage B reviewer reads it again from the code and the scenario ([`test-composition-standards.md`](test-composition-standards.md) §4); an incremental heal gets the author's sweep only. **Mechanical** rules are written so a machine can decide them from the code; **judgment** rules need a reader. The lint `achilles-spec-lint` decides the mechanical rules from the code and reports its findings (three lines each, or `--json`); Achilles itself refuses nothing on them yet. A project that records a compliance baseline binds commits through its own pre-commit hook and CI ([Baseline and ratchet](#baseline-and-ratchet)). The rule it cannot decide yet ([TB-G2](#tb-g2)) and every judgment rule are still applied by reading.
+**Who checks the rules.** The author runs the lint on every file it touched and reads every touched test against this file in the Stage 4b sweep ([`stages-protocol.md`](stages-protocol.md)); work with a blocking finding in a touched test is not handed back as done. Then a fresh reviewer in compliance mode runs the lint again and decides the judgment rules from the code and the scenario, for every spec and support file any workflow wrote or edited, before it is committed ([`test-composition-standards.md`](test-composition-standards.md) §7). **Mechanical** rules are written so a machine can decide them from the code; **judgment** rules need a reader. The lint `achilles-spec-lint` decides the mechanical rules from the code and reports its findings (three lines each, or `--json`). A project that records a compliance baseline binds commits through its own pre-commit hook and CI ([Baseline and ratchet](#baseline-and-ratchet)). The rule it cannot decide yet ([TB-G2](#tb-g2)) and every judgment rule are still applied by reading.
 
 ## Contents
 
@@ -15,7 +15,7 @@ The one canonical home of every rule that test code written or edited by Achille
 Every rule carries these fields:
 
 - **Source**: `W` a written Achilles rule, `R` a pattern of the reference project the baseline is derived from, `N` a new mechanical form.
-- **Kind**: `mechanical` (decidable from the code alone) or `judgment` (needs a reader: the author in the sweep, then the judge or reviewer). A rule may have both parts.
+- **Kind**: `mechanical` (decidable from the code alone) or `judgment` (needs a reader: the author in the sweep, then the compliance reviewer). A rule may have both parts.
 - **Severity**: see [Severity](#severity).
 - **Applies to**: `spec`, `support`, `bundle`, `k6` (see [Scope](#scope)).
 - **Detection**: the code shape that breaks the rule, or the question the reader answers.
