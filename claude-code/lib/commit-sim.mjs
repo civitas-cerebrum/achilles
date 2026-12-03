@@ -10,6 +10,7 @@
 //   commit   { all, include, paths, cwd }: -a, -i and the pathspecs of the commit
 //   root     the session directory (the project the lint runs in when the repository holds it)
 //   lint     the path of bin/spec-lint.mjs
+//   timeoutMs  the wait for the lint (default 120 s)
 //
 // The index is copied to a temporary file inside the git directory and every command here runs with
 // GIT_INDEX_FILE pointing at it, so the real index and the working tree are never changed. The lint runs as
@@ -22,7 +23,7 @@ import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync } from 'no
 import path from 'node:path';
 
 const GIT_TIMEOUT = 30000;
-const LINT_TIMEOUT = 120000;
+const LINT_TIMEOUT = 120000; // the default; a caller may pass timeoutMs
 const HOOK_PATHS = /^(\.githooks\/|\.husky\/|lefthook(-local)?\.ya?ml$|\.lefthook(-local)?\.ya?ml$)/;
 
 const out = (o) => { process.stdout.write(JSON.stringify(o)); };
@@ -30,6 +31,7 @@ const first = (s) => String(s || '').split('\n').find((l) => l.trim() !== '')?.t
 
 function main(input) {
   const cwd = String(input.cwd || process.cwd());
+  const lintTimeout = Number(input.timeoutMs) > 0 ? Number(input.timeoutMs) : LINT_TIMEOUT;
   const dirOpts = Array.isArray(input.git) ? input.git.map(String) : [];
   const baseEnv = { ...process.env };
   delete baseEnv.GIT_INDEX_FILE;
@@ -81,7 +83,7 @@ function main(input) {
     const shown = inside ? given : top;
     const lintArgs = [String(input.lint), '--pre-commit', '--quiet', '--budget-ms', String(Number(input.budgetMs) || 5000)];
     const lintEnv = { ...env, CLAUDE_PROJECT_DIR: root };
-    const r = spawnSync(process.execPath, [...lintArgs, '--json'], { cwd: root, env: lintEnv, encoding: 'utf8', timeout: LINT_TIMEOUT, maxBuffer: 256 * 1024 * 1024 });
+    const r = spawnSync(process.execPath, [...lintArgs, '--json'], { cwd: root, env: lintEnv, encoding: 'utf8', timeout: lintTimeout, maxBuffer: 256 * 1024 * 1024 });
     // when the lint cannot run: did the tree move the files that decide its Steps surface away from HEAD?
     const pin = () => {
       const names = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock'];
@@ -90,7 +92,7 @@ function main(input) {
       for (const e of [env, baseEnv]) for (const f of (quiet(['status', '--porcelain', '-z', '--', ...rels], { dir: top, env: e, opts: [] }) || '').split('\0').filter(Boolean)) changed.add(f.slice(3));
       return changed.size ? { pinChanged: [...changed] } : {};
     };
-    if (r.error) return out({ ran: false, reason: r.error.code === 'ETIMEDOUT' ? `the lint did not finish within ${LINT_TIMEOUT / 1000} s` : first(r.error.message) });
+    if (r.error) return out({ ran: false, reason: r.error.code === 'ETIMEDOUT' ? `the lint did not finish within ${lintTimeout / 1000} s` : first(r.error.message) });
     if (r.status !== 0 && r.status !== 1) return out({ ran: false, reason: first(r.stderr).replace(/^\[spec-lint\]\s*/, '') || `the lint ended with exit ${r.status}`, ...pin() });
     let report;
     try { report = JSON.parse(r.stdout); } catch { return out({ ran: false, reason: first(r.stderr) || 'the lint printed no report' }); }
@@ -122,7 +124,7 @@ function main(input) {
     let baseline = [];
     if (b && ((b.violations || []).length > 0 || (b.problems || []).length > 0)) {
       // the lint's own wording of the ratchet and baseline-file lines
-      const t = spawnSync(process.execPath, lintArgs, { cwd: root, env: lintEnv, encoding: 'utf8', timeout: LINT_TIMEOUT, maxBuffer: 64 * 1024 * 1024 });
+      const t = spawnSync(process.execPath, lintArgs, { cwd: root, env: lintEnv, encoding: 'utf8', timeout: lintTimeout, maxBuffer: 64 * 1024 * 1024 });
       baseline = String(t.stderr || '').split(/\n(?=\[)/).filter((l) => /^\[(ratchet|baseline)\]/.test(l) && !/^\[(ratchet|baseline)\] note:/.test(l)).map((l) => l.trim()).slice(0, 12);
       if (baseline.length === 0) baseline = [`${(b.violations || []).length} ratchet violation(s) and ${(b.problems || []).length} baseline-file problem(s): run \`npx achilles-spec-lint --pre-commit\` for the lines`];
     }

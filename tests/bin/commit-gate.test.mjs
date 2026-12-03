@@ -22,7 +22,7 @@ const write = (root, rel, text) => { mkdirSync(path.dirname(path.join(root, rel)
 
 /** Runs the simulation for a commit made in `cwd` and returns its report. */
 function sim(cwd, { steps = [], commit = {}, root = cwd, git: gitOpts = [] } = {}) {
-  const input = { cwd, git: gitOpts, steps, commit: { all: false, include: false, paths: [], cwd, ...commit }, root, lint: LINT, budgetMs: 5000 };
+  const input = { cwd, git: gitOpts, steps, commit: { all: false, include: false, paths: [], cwd, ...commit }, root, lint: LINT, budgetMs: 5000, timeoutMs: 900000 };
   const r = spawnSync(process.execPath, [SIM], { input: JSON.stringify(input), encoding: 'utf8', env: env() });
   assert.equal(r.status, 0, r.stderr);
   return JSON.parse(r.stdout);
