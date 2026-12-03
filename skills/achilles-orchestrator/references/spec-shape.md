@@ -90,7 +90,7 @@ A test body holds the scenario and nothing else. Everything else has one place:
 |---|---|---|
 | A click, a fill, a navigation, a wait, a check | a `steps.*` call in the test body, element by repository name | [TB-A1](test-baseline.md#tb-a1) to [TB-A5](test-baseline.md#tb-a5) |
 | A chore two or more tests of this file repeat (sign in and open the cart) | a helper in the spec file, not exported, with no outcome assertion | [TB-S2](test-baseline.md#tb-s2), [TB-S2a](test-baseline.md#tb-s2a) |
-| A chore two or more spec files repeat, or one that needs a branch, a bounded retry or a poll | a verb: an exported function taking `steps` first, in a flow module under `flows/` | [TB-R2](test-baseline.md#tb-r2), [TB-X1](test-baseline.md#tb-x1), [TB-X4](test-baseline.md#tb-x4) |
+| A chore two or more spec files repeat, or a chore around the scenario (reaching the start state, dismissing optional chrome) that needs a branch, a bounded retry or a poll | a verb: an exported function taking `steps` first, in a flow module under `flows/` | [TB-R2](test-baseline.md#tb-r2), [TB-X1](test-baseline.md#tb-x1), [TB-X4](test-baseline.md#tb-x4) |
 | State the test starts from (a signed-in session, a seeded record, a second browser context) and its teardown | a fixture in the fixtures module, or a hook that arranges and never checks the outcome | [TB-X1](test-baseline.md#tb-x1), [TB-S9](test-baseline.md#tb-s9) |
 | Test data | built inside the test or a hook on every attempt; durable identities from the environment | [TB-D4](test-baseline.md#tb-d4), [TB-D2](test-baseline.md#tb-d2) |
 | A selector | an entry of the page repository, never a string in the test | [TB-A5](test-baseline.md#tb-a5) |
@@ -114,7 +114,22 @@ The moment a test seems to need one of these, the scenario is telling you someth
 | A helper call that hides the steps of the scenario (`await completeCheckout(steps)` as the whole test) | Write the scenario's own steps inline, in order; only the chore before the scenario starts is a verb ([TB-R1](test-baseline.md#tb-r1)) |
 | The check moved into the helper so the test is "short" | The check comes back into the test body ([TB-R3](test-baseline.md#tb-r3), [TB-S2a](test-baseline.md#tb-s2a)) |
 
+| The action under test behaves in one of two ways depending on the build or a defect, so the test would branch on which it sees | Assert the one correct behaviour. While the application shows the other, the test is red and tagged `@known-defect` with its pointer; it is never a verb that takes whichever path it finds ([TB-R2](test-baseline.md#tb-r2), [TB-I4](test-baseline.md#tb-i4)) |
+| The same block of checks pasted into several tests | A list step where the API has one (`verifyAllPresent`), or a file-local helper for the chore; the outcome check itself stays in each test ([TB-S2](test-baseline.md#tb-s2), [TB-S2a](test-baseline.md#tb-s2a)) |
+| `expect.poll` or `toPass` around several steps | A condition wait on the one thing awaited; a `toPass` body holds a single read and its expectation, never actions or a branch ([TB-F4](test-baseline.md#tb-f4)) |
+
 Moving a banned construct out of the test body into a helper, a fixture or another file does not clear it: the helper's body is held to the same flow rules ([TB-S2](test-baseline.md#tb-s2)), a driver binding may not leave the spec ([TB-A11](test-baseline.md#tb-a11)), and support code is checked too ([TB-A12](test-baseline.md#tb-a12), [TB-X1](test-baseline.md#tb-x1)).
+
+## How a readable test looks
+
+Beyond the rules, the tests the baseline was derived from share a look, and a new test takes it:
+
+- Short: one behaviour, usually under thirty lines. A test that also measures something else (a render budget, a second journey) is two tests.
+- Blank lines separate arrange, act and check, so the action under test stands out.
+- Routes, messages and repeated values are named constants from one module, not literals scattered through the tests.
+- A list of similar checks is one list step where the API has one; one assertion style for one kind of check (a status is always checked the same way).
+- A comment says why, where the reason is not obvious from the step; it never restates the step.
+- Verbs and helpers live where the suite already keeps them; a new directory for one function is not opened.
 
 ## The readability check
 

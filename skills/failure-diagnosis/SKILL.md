@@ -294,7 +294,7 @@ If any run in the stability check fails, the fix is incomplete. Do not commit. R
 
 ## Exit gate
 
-**Every spec a heal edited gets the Stage 4b compliance sweep before the return**, announced with the **API Compliance Review** block ([`stages-protocol.md`](../achilles-orchestrator/references/stages-protocol.md) §"Stage 4b is every mode's exit gate"). A fix that reintroduces raw Playwright, drops a test id or leaves a tautology made the suite worse while turning it green.
+**No heal is committed before a fresh reviewer's compliance review of the files it touched returned `pass`** ([`test-composition-standards.md`](../achilles-orchestrator/references/test-composition-standards.md) §7); the orchestrator dispatches it after your return. **Every spec a heal edited gets the Stage 4b compliance sweep before the return**, announced with the **API Compliance Review** block ([`stages-protocol.md`](../achilles-orchestrator/references/stages-protocol.md) §"Stage 4b is every mode's exit gate"). A fix that reintroduces raw Playwright, drops a test id or leaves a tautology made the suite worse while turning it green.
 
 ## Integration
 

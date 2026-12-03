@@ -109,6 +109,8 @@ Cycles are contiguous `1..N`, at most 5, at least one `discovery` and exactly on
 
 ## Pipeline ledgers
 
+A phase that wrote or edited test code carries `"compliance": { "status": "pass" | "fail" | "exempt", "report": "<path>", "files": <n> }` on its row ([`test-composition-standards.md`](test-composition-standards.md) §7), written by the orchestrator from the compliance reviewer's return and separate from the phase gate's verdict fields.
+
 `tests/e2e/docs/onboarding-status.json` and `tests/perf/docs/perf-onboarding-status.json` follow `schemas/onboarding-status.schema.json` and `schemas/perf-onboarding-status.schema.json`. One row per phase with `status` (`pending → in-progress → completed`, or `skipped` with an `approvedDeviations[]` entry whose `authorizer` is a verbatim quote), `reviewerVerdict` (`pending | approved | rejected | escalated-to-user`), `reviewerCycles` (0..3), `handoverEnvelope` (the closing expert's envelope, required for `approved`), and `runMode` with its `modeAuthorizer`. The pipeline `status` says `complete`; a phase says `completed`. The third rejection is `escalated-to-user` and the pipeline `status` becomes `blocked`.
 
 ## Quarantine ledger
