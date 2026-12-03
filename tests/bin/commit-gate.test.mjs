@@ -130,6 +130,17 @@ test('a directory that is no git repository, and a lint that cannot run, are rep
   assert.equal(r.ran, false);
   assert.notEqual(r.reason, 'not-a-repository');
   assert.ok(r.reason.length > 0);
+  assert.equal(r.pinChanged, undefined, 'the pin is as HEAD holds it: nothing to restore');
+
+  // a lint that stops running because the working tree dropped the framework pin names the file
+  const pinned = repo();
+  write(pinned, 'tests/e2e/b.spec.ts', `${HEAD}${BAD_TEST}`);
+  git(pinned, 'add', 'tests/e2e/b.spec.ts');
+  rmSync(path.join(pinned, 'node_modules'), { recursive: true, force: true });
+  write(pinned, 'package.json', JSON.stringify({ name: 'p', private: true }));
+  const forced = sim(pinned);
+  if (forced.ran) assert.ok(rules(forced).includes('TB-A2'), 'the lint still ran: the finding is reported');
+  else assert.deepEqual(forced.pinChanged, ['package.json']);
   assert.deepEqual(leftovers(root), []);
 });
 

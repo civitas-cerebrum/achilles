@@ -21,8 +21,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import path from 'node:path';
 
-const GIT_TIMEOUT = 15000;
-const LINT_TIMEOUT = 45000;
+const GIT_TIMEOUT = 30000;
+const LINT_TIMEOUT = 120000;
 const HOOK_PATHS = /^(\.githooks\/|\.husky\/|lefthook(-local)?\.ya?ml$|\.lefthook(-local)?\.ya?ml$)/;
 
 const out = (o) => { process.stdout.write(JSON.stringify(o)); };
@@ -82,12 +82,20 @@ function main(input) {
     const lintArgs = [String(input.lint), '--pre-commit', '--quiet', '--budget-ms', String(Number(input.budgetMs) || 5000)];
     const lintEnv = { ...env, CLAUDE_PROJECT_DIR: root };
     const r = spawnSync(process.execPath, [...lintArgs, '--json'], { cwd: root, env: lintEnv, encoding: 'utf8', timeout: LINT_TIMEOUT, maxBuffer: 256 * 1024 * 1024 });
+    // when the lint cannot run: did the tree move the files that decide its Steps surface away from HEAD?
+    const pin = () => {
+      const names = ['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock'];
+      const rels = [...new Set([root, top].flatMap((d) => names.map((n) => path.relative(top, path.join(d, n)).split(path.sep).join('/'))))];
+      const changed = new Set();
+      for (const e of [env, baseEnv]) for (const f of (quiet(['status', '--porcelain', '-z', '--', ...rels], { dir: top, env: e, opts: [] }) || '').split('\0').filter(Boolean)) changed.add(f.slice(3));
+      return changed.size ? { pinChanged: [...changed] } : {};
+    };
     if (r.error) return out({ ran: false, reason: r.error.code === 'ETIMEDOUT' ? `the lint did not finish within ${LINT_TIMEOUT / 1000} s` : first(r.error.message) });
-    if (r.status !== 0 && r.status !== 1) return out({ ran: false, reason: first(r.stderr).replace(/^\[spec-lint\]\s*/, '') || `the lint ended with exit ${r.status}` });
+    if (r.status !== 0 && r.status !== 1) return out({ ran: false, reason: first(r.stderr).replace(/^\[spec-lint\]\s*/, '') || `the lint ended with exit ${r.status}`, ...pin() });
     let report;
     try { report = JSON.parse(r.stdout); } catch { return out({ ran: false, reason: first(r.stderr) || 'the lint printed no report' }); }
     if (!report || report.mode !== 'pre-commit') return out({ ran: false, reason: 'the lint printed no pre-commit report' });
-    if (report.ranAs === 'fail-open' || !report.lint) return out({ ran: false, reason: first(report.why) || 'the lint could not run' });
+    if (report.ranAs === 'fail-open' || !report.lint) return out({ ran: false, reason: first(report.why) || 'the lint could not run', ...pin() });
 
     const rel = (file) => path.relative(top, path.join(root, file)).split(path.sep).join('/');
     const blobs = new Map();

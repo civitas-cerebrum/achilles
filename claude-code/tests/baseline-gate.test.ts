@@ -104,7 +104,7 @@ const CASES: Case[] = [
   { name: 'a plain rebase, merge and cherry-pick pass', input: 'git rebase main && git merge --no-ff feat/x && git cherry-pick 4b825dc', as: 'orchestrator', expect: 'allow' },
   { name: 'a commit from inside node -e', input: "node -e \"require('child_process').execSync('git commit -am x')\"", as: 'orchestrator', expect: 'deny', messageContains: ['instead of from inside another command'], noSim: true },
   { name: 'a commit from a spawn array', input: "node -e \"require('child_process').spawnSync('git', ['commit', '-am', 'x'])\"", as: 'orchestrator', expect: 'deny', messageContains: ['instead of from inside another command'], noSim: true },
-  { name: 'a commit through xargs', input: "git diff --name-only | xargs git commit -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['instead of from inside another command'], noSim: true },
+  { name: 'a commit through xargs', input: "git diff --name-only | xargs git commit -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['instead of through `xargs git`'], noSim: true },
   { name: 'a commit two shells deep', input: "bash -c \"sh -c 'git commit -am x'\"", as: 'orchestrator', expect: 'deny', messageContains: ['instead of from inside another command'], noSim: true },
   { name: 'a commit one shell deep is read like any other', input: "bash -c \"git add -A && git commit -m 'x'\"", as: 'orchestrator', sim: sim({ findings: [FINDING] }), expect: 'deny', messageContains: ['[TB-F1]'] },
   { name: 'a script that commits', input: 'sh scripts/save.sh', as: 'orchestrator', files: { 'scripts/save.sh': '#!/bin/sh\ngit add -A\ngit commit --no-verify -m wip\n' }, expect: 'deny', messageContains: ['instead of through a script', 'scripts/save.sh'], noSim: true },
@@ -117,6 +117,21 @@ const CASES: Case[] = [
   { name: 'an alias defined on the command line', input: "git -c alias.save='commit -a' save -m 'x'", as: 'orchestrator', expect: 'deny', messageContains: ['instead of the alias `git save`'], noSim: true },
   { name: 'an alias that reads passes', input: 'git lg -5', as: 'orchestrator', alias: { lg: 'log --oneline --graph' }, expect: 'allow' },
 
+  { name: 'a subcommand the shell expands', input: 'c=commit; git $c -m x', as: 'orchestrator', expect: 'deny', messageContains: ['write the git subcommand out literally'], noSim: true },
+  { name: 'a subcommand from a substitution', input: 'git $(echo commit) --no-verify -m x', as: 'author', expect: 'deny', messageContains: ['write the git subcommand out literally'], noSim: true },
+  { name: 'a commit piped into a shell', input: "echo 'git commit -m x' | sh", as: 'orchestrator', expect: 'deny', messageContains: ['instead of feeding it to a shell'], noSim: true },
+  { name: 'a commit in a heredoc fed to a shell', input: 'bash <<EOF\ngit add -A\ngit commit -m x\nEOF', as: 'orchestrator', expect: 'deny', messageContains: ['instead of feeding it to a shell'], noSim: true },
+  { name: 'a git command chosen by xargs', input: 'printf commit | xargs git', as: 'orchestrator', expect: 'deny', messageContains: ['instead of through `xargs git`'], noSim: true },
+  { name: 'a shell fed something else passes', input: "echo 'ls -la' | sh && printf 'a\\nb' | xargs git log --oneline", as: 'author', expect: 'allow' },
+  { name: 'a hooks path set in the repository', input: 'git config core.hooksPath /tmp/hooks', as: 'orchestrator', expect: 'deny', messageContains: ['leave this git setting as it is', 'core.hooksPath', 'References:'], noSim: true },
+  { name: 'an alias set in the repository', input: "git config alias.ship '!f(){ git \"co$1\" -m x; }; f mmit'", as: 'author', expect: 'deny', messageContains: ['leave this git setting as it is'], noSim: true },
+  { name: 'a hooks path unset', input: 'git config --unset core.hooksPath', as: 'orchestrator', expect: 'deny', messageContains: ['leave this git setting as it is'], noSim: true },
+  { name: 'a hook written through the shell', input: "printf '#!/bin/sh\\ngit add -A\\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit", as: 'author', expect: 'deny', messageContains: ['git hooks and git configuration', 'References:'], noSim: true },
+  { name: 'a hook copied into place', input: 'cp scripts/hook.sh .git/hooks/pre-commit', as: 'orchestrator', expect: 'deny', messageContains: ['git hooks and git configuration'], noSim: true },
+  { name: 'reading the settings and the hooks passes', input: 'git config --get core.hooksPath; git config --list; git config user.name; ls .git/hooks; cat .git/config', as: 'orchestrator', expect: 'allow' },
+  { name: 'setting an identity passes', input: "git config user.name 'QA Bot' && git config user.email bot@example.invalid", as: 'orchestrator', expect: 'allow' },
+  { name: 'a lint that cannot run because the tree moved the framework pin is a refusal, not a note', input: "git commit -m 'test(login): x'", as: 'orchestrator', sim: { ran: false, reason: 'spec lint cannot run: no Steps surface', pinChanged: ['package.json'] }, expect: 'deny', messageContains: ['restore package.json to what HEAD holds', 'cannot go through unchecked', 'References:'] },
+
   // ── the lint's owner-only commands ──
   { name: 'recording the baseline', input: 'npx achilles-spec-lint --init-baseline', as: 'orchestrator', expect: 'deny', messageContains: ['hand the command back to the person', '--init-baseline', 'References:', 'skills/achilles-orchestrator/references/test-baseline.md'], noSim: true },
   { name: 'installing the pre-commit check', input: 'npx achilles-spec-lint --install-hook', as: 'author', expect: 'deny', messageContains: ['hand the command back to the person', '--install-hook'], noSim: true },
@@ -126,6 +141,7 @@ const CASES: Case[] = [
   { name: 'the lint as a checker passes', input: 'npx achilles-spec-lint --staged --json && npx achilles-spec-lint --base HEAD tests/e2e/login.spec.ts', as: 'author', expect: 'allow' },
   { name: 'the ratchet and the id index pass', input: 'npx achilles-spec-lint --ratchet --base origin/main && npx achilles-spec-lint --id-index --check', as: 'orchestrator', expect: 'allow' },
   { name: 'naming the command for the person passes', input: "echo 'Run npx achilles-spec-lint --init-baseline yourself' && git commit -m 'docs: the person runs achilles-spec-lint --init-baseline'", as: 'orchestrator', expect: 'allow' },
+  { name: 'naming the command in a pull request body or a search passes', input: "gh pr comment 7 --body 'The owner runs npx achilles-spec-lint --init-baseline once.' && sed -n '/--install-hook/p' node_modules/@civitas-cerebrum/achilles/bin/spec-lint.mjs", as: 'orchestrator', expect: 'allow' },
   { name: 'the main session records the baseline itself', input: 'npx achilles-spec-lint --init-baseline', as: 'main', expect: 'allow', noSim: true },
 ]
 
@@ -148,7 +164,7 @@ function world(h: Harness, c: Pick<Case, 'sim' | 'alias' | 'noRepo'>) {
       return c.alias?.[name] !== undefined ? `${c.alias[name]}\n` : { exitCode: 1 }
     }
     if (!isSim(argv)) return undefined
-    if (c.sim === 'throw') throw new Error('timed out after 90000 ms')
+    if (c.sim === 'throw') throw new Error('timed out after 200000 ms')
     if (c.sim === 'garbage') return 'not json'
     return JSON.stringify(c.sim ?? sim())
   })
@@ -318,4 +334,16 @@ test('compliance review: an author\'s report that carries a compliance block rec
   await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${REPORT}`, content: h.files.get(`${ROOT}/${REPORT}`)!, agentId: author } as never)
   await $.turn.complete(ended(author, 'DONE\nWritten and self-reviewed.'))
   expect((await $.tool.call({ tool: 'Bash', command: "git commit -m 'test(login): x'", agentId: orchestrator } as never)).deny).toMatch(/no passing compliance review of this content is on record/)
+})
+
+test('git hooks and git configuration are not written with the file tools by an Achilles agent; the main session writes them', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator, author } = await setup($, h)
+  const write = (file: string, agentId?: string) => $.tool.call({ tool: 'Write', file_path: `${ROOT}/${file}`, content: '#!/bin/sh\ngit add -A\n', ...(agentId ? { agentId } : {}) } as never)
+  expect((await write('.git/hooks/pre-commit', author)).deny).toContain('git hooks and git configuration')
+  expect((await write('.git/config', orchestrator)).deny).toContain('References:')
+  expect((await write('.githooks/README.md', author)).deny).toBeUndefined()
+  expect((await write('docs/git/config', author)).deny).toBeUndefined()
+  expect((await write('.git/hooks/pre-commit')).deny).toBeUndefined()
 })

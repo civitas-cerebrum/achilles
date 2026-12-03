@@ -526,7 +526,7 @@ export async function judgeBash($: EngineInterface, command: string, w: Who): Pr
   judgeProtected(ctx, all, v)
   await judgeSpend($, ctx, all, v)
   // The test-baseline commit gate (baseline-gate.ts): last, so the cheaper refusals come first.
-  if (v.deny === undefined) await judgeBaselineGate($, { root, home, who: w }, all, v, w.run.compliance)
+  if (v.deny === undefined) await judgeBaselineGate($, { root, home, who: w, text: command }, all, v, w.run.compliance)
   if (v.deny === undefined && inserts.length > 0) {
     let out = command
     for (const ins of inserts.sort((a, b) => b.at - a.at)) out = `${out.slice(0, ins.at)}${ins.text}${out.slice(ins.replaceTo ?? ins.at)}`

@@ -24,7 +24,7 @@ const COMMIT_REF = 'skills/achilles-orchestrator/references/commit-conventions.m
 const REFS = (...paths: string[]) => `\n\nReferences:\n${paths.map(p => `  ${p}`).join('\n')}`
 
 export type Judged = { cmd: Command; nested: boolean; dir: string }
-export type GateCtx = { root: string; home: string; who: Who }
+export type GateCtx = { root: string; home: string; who: Who; text: string }
 type Verdict = { deny?: string; notes: string[] }
 
 type Git = { dirOpts: string[]; configs: string[]; opaque: string | undefined; sub: string; rest: string[] }
@@ -80,7 +80,8 @@ function messageArgs(args: readonly string[]): Set<number> {
 
 function judgeOwnerFlags(all: Judged[], v: Verdict) {
   for (const { cmd } of all) {
-    if (isReader(cmd.args) && cmd.args[0] !== 'git') continue
+    // readers, and commands that only carry text about the lint (a PR body, a pattern), run nothing
+    if ((isReader(cmd.args) && cmd.args[0] !== 'git') || ['gh', 'sed', 'awk'].includes(cmd.args[0] ?? '')) continue
     const inert = messageArgs(cmd.args)
     const words = cmd.args.filter((_, i) => !inert.has(i))
     const text = words.join(' ')
@@ -110,12 +111,30 @@ const say = (v: Verdict, lead: string, why: string) => {
   v.deny ??= `${lead} ${why}${REFS(BASELINE_REF, COMMIT_REF)}`
 }
 
-function judgeMakers(all: Judged[], v: Verdict) {
+const SHELL = /^(bash|sh|zsh|dash|ksh)$/
+const HOOK_STATE = /(^|[\s'"=/])\.git\/(hooks(\/|$)|config(\s|['"]|$)|info\/)/
+const GATE_CONFIG = /^(core\.hookspath|core\.worktree|core\.fsmonitor|alias\.|include\.|includeif\.)/i
+
+function judgeMakers(ctx: GateCtx, all: Judged[], v: Verdict) {
   for (const { cmd } of all) {
     const g = gitParts(cmd.args)
+    // a shell fed its commands on standard input (a pipe, a heredoc, a file) on a line that speaks of committing
+    if (!g && SHELL.test(cmd.args[0] ?? '') && !cmd.args.slice(1).some(a => !a.startsWith('-') || /^-[A-Za-z]*c/.test(a)) && (OPAQUE_LINE.test(ctx.text) || cmd.heredocs.some(h => OPAQUE_LINE.test(h))))
+      say(v, 'commit with a plain `git commit` instead of feeding it to a shell:', `\`${cmd.args[0]}\` reads its commands from standard input here, where the test-baseline commit gate cannot read them. ${PLAIN}`)
+    if (!g && cmd.args[0] === 'xargs' && cmd.args.includes('git') && !GIT_PURE.has(cmd.args[cmd.args.indexOf('git') + 1] ?? ''))
+      say(v, 'run the git command yourself instead of through `xargs git`:', `what it runs is decided by its input, where the test-baseline commit gate cannot read it. ${PLAIN}`)
+    // the hooks and settings that decide what a commit records and which checks run are the person's
+    if (cmd.args.length > 0 && !(isReader(cmd.args) && cmd.args[0] !== 'git') && (cmd.writes.some(t => HOOK_STATE.test(` ${t}`)) || (!g && cmd.args.slice(1).some(a => HOOK_STATE.test(` ${a}`)))))
+      v.deny ??= `leave the repository's git hooks and git configuration as they are, and hand the change back to the person if one is needed: this command writes under \`.git/hooks\`, \`.git/info\` or \`.git/config\`, which decide what a commit records and which checks run.${REFS(BASELINE_REF, COMMIT_REF)}`
     if (g) {
       const r = g.rest
-      if (g.sub === 'commit-tree' || g.sub === 'fast-import' || g.sub === 'am' || g.sub === 'filter-branch' || g.sub === 'filter-repo' || g.sub === 'replace')
+      if (/[$`]/.test(g.sub))
+        say(v, 'write the git subcommand out literally:', `\`git ${g.sub}\` is expanded by the shell, so the test-baseline commit gate cannot tell whether it commits. ${PLAIN}`)
+      else if (g.sub === 'config' && !r.some(a => /^--(get|get-all|get-regexp|list|show-origin|show-scope)$/.test(a) || a === '-l') && r.some(a => GATE_CONFIG.test(a)) && (r.filter(a => !a.startsWith('-')).length > 1 || r.some(a => /^--(unset|unset-all|add|replace-all|remove-section|rename-section)$/.test(a))))
+        v.deny ??= `leave this git setting as it is, and hand the change back to the person if one is needed: \`git config ${r.find(a => GATE_CONFIG.test(a))}\` sets a hooks path, a work tree, an alias or an include, which decide what a commit records and which checks run.${REFS(BASELINE_REF, COMMIT_REF)}`
+      else if (g.configs.some(c => /^(core\.hookspath|core\.fsmonitor)=/i.test(c)) && g.sub !== 'commit')
+        v.deny ??= `run the command without \`-c ${g.configs.find(c => /^(core\.hookspath|core\.fsmonitor)=/i.test(c))!.replace(/=.*/, '')}\`: it replaces the hooks the repository runs.${REFS(BASELINE_REF, COMMIT_REF)}`
+      else if (g.sub === 'commit-tree' || g.sub === 'fast-import' || g.sub === 'am' || g.sub === 'filter-branch' || g.sub === 'filter-repo' || g.sub === 'replace')
         say(v, `commit through \`git commit\` instead of \`git ${g.sub}\`:`, `it writes commit objects that the test-baseline commit gate never sees (a patch is applied with \`git apply\`, then committed). ${PLAIN}`)
       else if (g.sub === 'hash-object' && r.includes('-w') && r.some((a, i) => a === '-tcommit' || (a === '-t' && r[i + 1] === 'commit')))
         say(v, 'commit through `git commit` instead of writing a commit object by hand:', `\`git hash-object -t commit -w\` writes one that the test-baseline commit gate never sees. ${PLAIN}`)
@@ -248,7 +267,7 @@ function before(j: Judged): { step?: { cwd: string; args: string[] } } | { bad: 
 }
 
 type Sim =
-  | { ran: false; reason: string }
+  | { ran: false; reason: string; pinChanged?: string[] }
   | {
       ran: true
       top: string
@@ -271,7 +290,7 @@ const fixer = (role: string) => (role === 'author' ? 'fix the tests below, run `
 export async function judgeBaselineGate($: EngineInterface, ctx: GateCtx, all: Judged[], v: Verdict, records: ReviewRecords | undefined) {
   judgeOwnerFlags(all, v)
   if (v.deny !== undefined) return
-  judgeMakers(all, v)
+  judgeMakers(ctx, all, v)
   if (v.deny !== undefined) return
   for (const j of all) {
     const name = await committingScript($, ctx, j)
@@ -321,7 +340,7 @@ export async function judgeBaselineGate($: EngineInterface, ctx: GateCtx, all: J
   }
 
   const input = { cwd: j.dir, git: g.dirOpts, steps, commit: { all: args.all, include: args.include, paths: args.paths, cwd: j.dir }, root: ctx.root, lint: `${$.plugin.root}/bin/spec-lint.mjs`, budgetMs: 5000 }
-  const ran = await run($, ['node', `${$.plugin.root}/claude-code/lib/commit-sim.mjs`], { cwd: isAbsolute(j.dir) ? j.dir : ctx.root, stdin: JSON.stringify(input), timeoutMs: 90000 })
+  const ran = await run($, ['node', `${$.plugin.root}/claude-code/lib/commit-sim.mjs`], { cwd: isAbsolute(j.dir) ? j.dir : ctx.root, stdin: JSON.stringify(input), timeoutMs: 200000 })
   let sim: Sim
   try {
     sim = ran.ok && ran.exitCode === 0 ? (JSON.parse(ran.stdout) as Sim) : { ran: false, reason: ran.ok ? `the check ended with exit ${ran.exitCode}` : ran.reason }
@@ -331,6 +350,11 @@ export async function judgeBaselineGate($: EngineInterface, ctx: GateCtx, all: J
   }
   if (!sim.ran) {
     if (sim.reason === 'not-a-repository') return
+    // a lint that stopped running because the change itself moved the framework pin is not a reason to let the change through
+    if (Array.isArray(sim.pinChanged) && sim.pinChanged.length > 0) {
+      v.deny = `restore ${sim.pinChanged.join(', ')} to what HEAD holds (or commit that dependency change on its own, with no test code), then commit again: the test-baseline lint cannot run on this tree (${sim.reason.slice(0, 160)}), and the files that decide its Steps surface differ from HEAD, so the commit cannot go through unchecked.${REFS(BASELINE_REF)}`
+      return
+    }
     v.notes.push(`run \`npx achilles-spec-lint --staged\` yourself before the next commit: the test-baseline commit gate could not check this one (${sim.reason.slice(0, 200)}), so it goes through unchecked. The project's own pre-commit check and CI still apply.${REFS(BASELINE_REF)}`)
     return
   }

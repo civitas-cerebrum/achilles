@@ -79,6 +79,7 @@ export function registerGuards(pi: ExtensionAPI, role: string, pluginRoot: strin
     }
     if ((e.toolName === 'write' || e.toolName === 'edit') && typeof input.path === 'string') {
       const { abs, rel } = placeFile(ctx.cwd, input.path)
+      if (/(^|\/)\.git\/(hooks\/|config$|info\/)/.test(abs)) return { block: true, reason: "achilles: leave the repository's git hooks and git configuration as they are, and hand the change back to the person if one is needed: files under `.git/hooks`, `.git/info` and `.git/config` decide what a commit records and which checks run." }
       try {
         const landed = e.toolName === 'write' ? (input.content ?? '') : await edited(abs, input.edits ?? [])
         const settle = landed === undefined ? undefined : await writeRecorder($, ctx.cwd, runId, short, abs, landed)
