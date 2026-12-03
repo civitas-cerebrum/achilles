@@ -140,6 +140,7 @@ The judge asks whether this is the right test. The compliance review asks whethe
 | onboard Phase 7, `secrets-sweep` | rewritten literals in specs and fixtures | a standalone compliance reviewer over the rewritten files, before the sweep commit | the pipeline ledger, the phase row's `compliance` object |
 | `contract-testing`, `database-testing`, `agents-vs-agents` | API, database and AI specs | combined with their judge, or with the calling flow's | where the calling workflow records it |
 | `performance-testing` | k6 scripts and libraries | the perf phase-gate brief adds compliance mode (the k6 rules) | the perf ledger, the phase row's `compliance` object |
+| the platform pipeline (`platform-testing`): its scaffold, compose and review phases | fixtures, platform specs, verbs | the phase gate's brief adds compliance mode over the code files the phase wrote, before the phase's commit | the platform ledger, the phase row's `compliance` object |
 | `test-data-conventions` data modules | data and fixture modules | with the calling workflow's review | where the calling workflow records it |
 | `evidence-capture` | a bundle's `spec.ts` | none: a bundle is not suite code; graduation goes through author-scenario | n/a |
 | inspector and reproducer scripts | `tests/e2e/inspect/**` | none: throwaway, never committed ([TB-S8](test-baseline.md#tb-s8)) | n/a |

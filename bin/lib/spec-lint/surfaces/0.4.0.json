@@ -1,0 +1,962 @@
+{
+  "package": "@civitas-cerebrum/element-interactions",
+  "version": "0.4.0",
+  "source": "npm",
+  "methods": [
+    "acceptAlert",
+    "activateApp",
+    "apiDelete",
+    "apiGet",
+    "apiHead",
+    "apiPatch",
+    "apiPost",
+    "apiPut",
+    "backOrForward",
+    "backgroundApp",
+    "check",
+    "cleanEmails",
+    "clearInput",
+    "clearLocalStorage",
+    "clearSessionStorage",
+    "click",
+    "clickIfPresent",
+    "clickListedElement",
+    "clickNth",
+    "clickRandom",
+    "closeDbConnections",
+    "closeTab",
+    "dismissAlert",
+    "dispatchEvent",
+    "doubleClick",
+    "dragAndDrop",
+    "dragAndDropListedElement",
+    "dropFiles",
+    "evaluateScript",
+    "expect",
+    "expectNoRequest",
+    "fill",
+    "fillForm",
+    "forPage",
+    "getAll",
+    "getAttribute",
+    "getBoundingBox",
+    "getContexts",
+    "getCount",
+    "getCssProperty",
+    "getCurrentPath",
+    "getHtml",
+    "getInputValue",
+    "getListedElementData",
+    "getLocalStorage",
+    "getLocalStorageKeys",
+    "getPageHtml",
+    "getPageSource",
+    "getPageText",
+    "getSessionStorage",
+    "getSessionStorageKeys",
+    "getTabCount",
+    "getText",
+    "getUrl",
+    "getWindowProperty",
+    "hideKeyboard",
+    "hover",
+    "installApp",
+    "isPresent",
+    "isVisible",
+    "launchApp",
+    "longPress",
+    "markEmail",
+    "navigateTo",
+    "on",
+    "openDeepLink",
+    "pace",
+    "pinch",
+    "pressBack",
+    "pressKey",
+    "pressKeys",
+    "receiveAllEmails",
+    "receiveEmail",
+    "refresh",
+    "removeApp",
+    "removeLocalStorage",
+    "removeSessionStorage",
+    "repeat",
+    "requestDelete",
+    "requestGet",
+    "requestHead",
+    "requestPatch",
+    "requestPost",
+    "requestPut",
+    "resetApp",
+    "retryUntil",
+    "rightClick",
+    "screenshot",
+    "scrollIntoView",
+    "scrollUntilFound",
+    "selectDropdown",
+    "selectMultiple",
+    "sendEmail",
+    "setLocalStorage",
+    "setOrientation",
+    "setPermission",
+    "setSessionStorage",
+    "setSliderValue",
+    "setViewport",
+    "setWindowProperty",
+    "sqlDelete",
+    "sqlExecute",
+    "sqlInsert",
+    "sqlPing",
+    "sqlQuery",
+    "sqlScript",
+    "sqlSelect",
+    "sqlTransaction",
+    "sqlUpdate",
+    "swipe",
+    "swipeScreen",
+    "switchContext",
+    "switchToNewTab",
+    "tapAt",
+    "terminateApp",
+    "typeSequentially",
+    "uncheck",
+    "uploadFile",
+    "verifyAbsence",
+    "verifyAllPresent",
+    "verifyApiHeader",
+    "verifyApiStatus",
+    "verifyAppInForeground",
+    "verifyAttribute",
+    "verifyContext",
+    "verifyCount",
+    "verifyCssProperty",
+    "verifyHtml",
+    "verifyHtmlContains",
+    "verifyHtmlMatches",
+    "verifyImages",
+    "verifyInputValue",
+    "verifyKeyboardShown",
+    "verifyListOrder",
+    "verifyListedElement",
+    "verifyLocalStorage",
+    "verifyOrder",
+    "verifyOrientation",
+    "verifyPageContainsText",
+    "verifyPageHtml",
+    "verifyPageHtmlContains",
+    "verifyPageHtmlMatches",
+    "verifyPageNotContainsText",
+    "verifyPageTitle",
+    "verifyPresence",
+    "verifyRequestHeader",
+    "verifyRequestOk",
+    "verifyRequestStatus",
+    "verifySessionStorage",
+    "verifySqlColumn",
+    "verifySqlContains",
+    "verifySqlEmpty",
+    "verifySqlNotEmpty",
+    "verifySqlRowCount",
+    "verifySqlValue",
+    "verifyState",
+    "verifyTabCount",
+    "verifyText",
+    "verifyTextContains",
+    "verifyUrlContains",
+    "verifyVisualMatch",
+    "verifyWindowProperty",
+    "waitAndClick",
+    "waitForLoadState",
+    "waitForNetworkIdle",
+    "waitForResponse",
+    "waitForState",
+    "waitForUrl",
+    "zoom"
+  ],
+  "properties": [
+    "platform"
+  ],
+  "params": {
+    "acceptAlert": [],
+    "activateApp": [
+      "appId"
+    ],
+    "apiDelete": [
+      "pathOrProvider",
+      "pathOrOptions",
+      "maybeOptions"
+    ],
+    "apiGet": [
+      "pathOrProvider",
+      "pathOrOptions",
+      "maybeOptions"
+    ],
+    "apiHead": [
+      "pathOrProvider",
+      "maybePath"
+    ],
+    "apiPatch": [
+      "pathOrProvider",
+      "bodyOrPath",
+      "optionsOrBody",
+      "maybeOptions"
+    ],
+    "apiPost": [
+      "pathOrProvider",
+      "bodyOrPath",
+      "optionsOrBody",
+      "maybeOptions"
+    ],
+    "apiPut": [
+      "pathOrProvider",
+      "bodyOrPath",
+      "optionsOrBody",
+      "maybeOptions"
+    ],
+    "backOrForward": [
+      "direction"
+    ],
+    "backgroundApp": [
+      "seconds"
+    ],
+    "check": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "cleanEmails": [
+      "options"
+    ],
+    "clearInput": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "clearLocalStorage": [],
+    "clearSessionStorage": [],
+    "click": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "clickIfPresent": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "clickListedElement": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "clickNth": [
+      "elementName",
+      "pageName",
+      "index"
+    ],
+    "clickRandom": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "closeDbConnections": [],
+    "closeTab": [
+      "targetPage"
+    ],
+    "dismissAlert": [],
+    "dispatchEvent": [
+      "elementName",
+      "pageName",
+      "type",
+      "eventInit",
+      "options"
+    ],
+    "doubleClick": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "dragAndDrop": [
+      "elementName",
+      "pageName",
+      "dragOptions",
+      "options"
+    ],
+    "dragAndDropListedElement": [
+      "elementName",
+      "pageName",
+      "elementText",
+      "dragOptions"
+    ],
+    "dropFiles": [
+      "elementName",
+      "pageName",
+      "filenames",
+      "options"
+    ],
+    "evaluateScript": [
+      "fn",
+      "arg"
+    ],
+    "expect": [
+      "elementName",
+      "pageName"
+    ],
+    "expectNoRequest": [
+      "urlPattern",
+      "action",
+      "options"
+    ],
+    "fill": [
+      "elementName",
+      "pageName",
+      "text",
+      "options"
+    ],
+    "fillForm": [
+      "pageName",
+      "fields"
+    ],
+    "forPage": [
+      "page"
+    ],
+    "getAll": [
+      "elementName",
+      "pageName",
+      "getAllOptions",
+      "options"
+    ],
+    "getAttribute": [
+      "elementName",
+      "pageName",
+      "attributeName",
+      "options"
+    ],
+    "getBoundingBox": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "getContexts": [],
+    "getCount": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "getCssProperty": [
+      "elementName",
+      "pageName",
+      "property",
+      "options"
+    ],
+    "getCurrentPath": [],
+    "getHtml": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "getInputValue": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "getListedElementData": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "getLocalStorage": [
+      "key"
+    ],
+    "getLocalStorageKeys": [],
+    "getPageHtml": [
+      "options"
+    ],
+    "getPageSource": [],
+    "getPageText": [],
+    "getSessionStorage": [
+      "key"
+    ],
+    "getSessionStorageKeys": [],
+    "getTabCount": [],
+    "getText": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "getUrl": [],
+    "getWindowProperty": [
+      "path"
+    ],
+    "hideKeyboard": [
+      "options"
+    ],
+    "hover": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "installApp": [
+      "appPath"
+    ],
+    "isPresent": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "isVisible": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "launchApp": [
+      "appId"
+    ],
+    "longPress": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "markEmail": [
+      "action",
+      "options"
+    ],
+    "navigateTo": [
+      "url",
+      "options"
+    ],
+    "on": [
+      "elementName",
+      "pageName"
+    ],
+    "openDeepLink": [
+      "url",
+      "appId"
+    ],
+    "pace": [
+      "ms"
+    ],
+    "pinch": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "pressBack": [],
+    "pressKey": [
+      "key"
+    ],
+    "pressKeys": [
+      "keys"
+    ],
+    "receiveAllEmails": [
+      "options"
+    ],
+    "receiveEmail": [
+      "options"
+    ],
+    "refresh": [],
+    "removeApp": [
+      "appId"
+    ],
+    "removeLocalStorage": [
+      "key"
+    ],
+    "removeSessionStorage": [
+      "key"
+    ],
+    "repeat": [
+      "action",
+      "times",
+      "options"
+    ],
+    "requestDelete": [
+      "url",
+      "opts"
+    ],
+    "requestGet": [
+      "url",
+      "opts"
+    ],
+    "requestHead": [
+      "url",
+      "opts"
+    ],
+    "requestPatch": [
+      "url",
+      "opts"
+    ],
+    "requestPost": [
+      "url",
+      "opts"
+    ],
+    "requestPut": [
+      "url",
+      "opts"
+    ],
+    "resetApp": [],
+    "retryUntil": [
+      "action",
+      "verification",
+      "maxRetries",
+      "delayMs"
+    ],
+    "rightClick": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "screenshot": [
+      "elementNameOrOptions",
+      "pageName",
+      "options"
+    ],
+    "scrollIntoView": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "scrollUntilFound": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "selectDropdown": [
+      "elementName",
+      "pageName",
+      "dropdownOptions",
+      "options"
+    ],
+    "selectMultiple": [
+      "elementName",
+      "pageName",
+      "values",
+      "options"
+    ],
+    "sendEmail": [
+      "options"
+    ],
+    "setLocalStorage": [
+      "key",
+      "value"
+    ],
+    "setOrientation": [
+      "orientation"
+    ],
+    "setPermission": [
+      "permission",
+      "state"
+    ],
+    "setSessionStorage": [
+      "key",
+      "value"
+    ],
+    "setSliderValue": [
+      "elementName",
+      "pageName",
+      "value",
+      "options"
+    ],
+    "setViewport": [
+      "width",
+      "height"
+    ],
+    "setWindowProperty": [
+      "path",
+      "value"
+    ],
+    "sqlDelete": [
+      "table",
+      "provider"
+    ],
+    "sqlExecute": [
+      "sqlOrProvider",
+      "sql",
+      "params"
+    ],
+    "sqlInsert": [
+      "table",
+      "provider"
+    ],
+    "sqlPing": [
+      "provider"
+    ],
+    "sqlQuery": [
+      "sqlOrProvider",
+      "sql",
+      "params"
+    ],
+    "sqlScript": [
+      "sqlTextOrProvider",
+      "maybeSqlText"
+    ],
+    "sqlSelect": [
+      "table",
+      "provider"
+    ],
+    "sqlTransaction": [
+      "fnOrProvider",
+      "fn"
+    ],
+    "sqlUpdate": [
+      "table",
+      "provider"
+    ],
+    "swipe": [
+      "elementName",
+      "pageName",
+      "direction",
+      "options"
+    ],
+    "swipeScreen": [
+      "direction",
+      "options"
+    ],
+    "switchContext": [
+      "name"
+    ],
+    "switchToNewTab": [
+      "action"
+    ],
+    "tapAt": [
+      "x",
+      "y"
+    ],
+    "terminateApp": [
+      "appId"
+    ],
+    "typeSequentially": [
+      "elementName",
+      "pageName",
+      "text",
+      "delay",
+      "options"
+    ],
+    "uncheck": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "uploadFile": [
+      "elementName",
+      "pageName",
+      "filePath",
+      "options"
+    ],
+    "verifyAbsence": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "verifyAllPresent": [
+      "targets"
+    ],
+    "verifyApiHeader": [
+      "response",
+      "headerName",
+      "expectedValue"
+    ],
+    "verifyApiStatus": [
+      "response",
+      "expectedStatus"
+    ],
+    "verifyAppInForeground": [
+      "appId",
+      "options"
+    ],
+    "verifyAttribute": [
+      "elementName",
+      "pageName",
+      "attributeName",
+      "expectedValue",
+      "options"
+    ],
+    "verifyContext": [
+      "name",
+      "options"
+    ],
+    "verifyCount": [
+      "elementName",
+      "pageName",
+      "countOptions",
+      "options"
+    ],
+    "verifyCssProperty": [
+      "elementName",
+      "pageName",
+      "property",
+      "expectedValue",
+      "options"
+    ],
+    "verifyHtml": [
+      "elementName",
+      "pageName",
+      "expected",
+      "htmlOptions",
+      "options"
+    ],
+    "verifyHtmlContains": [
+      "elementName",
+      "pageName",
+      "substring",
+      "htmlOptions",
+      "options"
+    ],
+    "verifyHtmlMatches": [
+      "elementName",
+      "pageName",
+      "regex",
+      "htmlOptions",
+      "options"
+    ],
+    "verifyImages": [
+      "elementName",
+      "pageName",
+      "scroll",
+      "options"
+    ],
+    "verifyInputValue": [
+      "elementName",
+      "pageName",
+      "expectedValue",
+      "options"
+    ],
+    "verifyKeyboardShown": [
+      "options"
+    ],
+    "verifyListOrder": [
+      "elementName",
+      "pageName",
+      "direction",
+      "options"
+    ],
+    "verifyListedElement": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "verifyLocalStorage": [
+      "key",
+      "options"
+    ],
+    "verifyOrder": [
+      "elementName",
+      "pageName",
+      "expectedTexts",
+      "options"
+    ],
+    "verifyOrientation": [
+      "orientation",
+      "options"
+    ],
+    "verifyPageContainsText": [
+      "text",
+      "options"
+    ],
+    "verifyPageHtml": [
+      "expected",
+      "options"
+    ],
+    "verifyPageHtmlContains": [
+      "substring",
+      "options"
+    ],
+    "verifyPageHtmlMatches": [
+      "regex",
+      "options"
+    ],
+    "verifyPageNotContainsText": [
+      "text",
+      "options"
+    ],
+    "verifyPageTitle": [
+      "title",
+      "options"
+    ],
+    "verifyPresence": [
+      "elementName",
+      "pageName",
+      "options"
+    ],
+    "verifyRequestHeader": [
+      "res",
+      "name",
+      "value"
+    ],
+    "verifyRequestOk": [
+      "res"
+    ],
+    "verifyRequestStatus": [
+      "res",
+      "code"
+    ],
+    "verifySessionStorage": [
+      "key",
+      "options"
+    ],
+    "verifySqlColumn": [
+      "result",
+      "column",
+      "expected"
+    ],
+    "verifySqlContains": [
+      "result",
+      "partialRow"
+    ],
+    "verifySqlEmpty": [
+      "result"
+    ],
+    "verifySqlNotEmpty": [
+      "result"
+    ],
+    "verifySqlRowCount": [
+      "result",
+      "expected"
+    ],
+    "verifySqlValue": [
+      "result",
+      "rowIndex",
+      "column",
+      "expected"
+    ],
+    "verifyState": [
+      "elementName",
+      "pageName",
+      "state",
+      "timeout"
+    ],
+    "verifyTabCount": [
+      "expectedCount"
+    ],
+    "verifyText": [
+      "elementName",
+      "pageName",
+      "expectedText",
+      "verifyOptions",
+      "options"
+    ],
+    "verifyTextContains": [
+      "elementName",
+      "pageName",
+      "expectedText",
+      "options"
+    ],
+    "verifyUrlContains": [
+      "text"
+    ],
+    "verifyVisualMatch": [
+      "snapshotName",
+      "options"
+    ],
+    "verifyWindowProperty": [
+      "path",
+      "options"
+    ],
+    "waitAndClick": [
+      "elementName",
+      "pageName",
+      "state",
+      "options"
+    ],
+    "waitForLoadState": [
+      "state",
+      "options"
+    ],
+    "waitForNetworkIdle": [
+      "options"
+    ],
+    "waitForResponse": [
+      "urlPattern",
+      "action"
+    ],
+    "waitForState": [
+      "elementName",
+      "pageName",
+      "state",
+      "options"
+    ],
+    "waitForUrl": [
+      "url",
+      "action",
+      "options"
+    ],
+    "zoom": [
+      "elementName",
+      "pageName",
+      "options"
+    ]
+  },
+  "privates": {
+    "steps": [
+      "actionWithStrategy",
+      "apiClients",
+      "bindBuilder",
+      "dbClients",
+      "dbConfigs",
+      "dbConnectTimeoutMs",
+      "device",
+      "deviceVerifyOptions",
+      "email",
+      "extract",
+      "factory",
+      "gestures",
+      "getAllElement",
+      "getApiClient",
+      "getDbClient",
+      "getElement",
+      "interact",
+      "interceptionRetry",
+      "navigate",
+      "page",
+      "pageIndependentOptions",
+      "repo",
+      "request",
+      "requireDeviceStep",
+      "requireListMatch",
+      "requirePlatform",
+      "requireWeb",
+      "resolveApiArgs",
+      "resolveApiArgsWithBody",
+      "resolveSqlArgs",
+      "resolveVisualMaskLocators",
+      "stepAppId",
+      "timeout",
+      "toAllResolutionOptions",
+      "toResolutionOptions",
+      "utils",
+      "verify",
+      "verifyStorage",
+      "webPage",
+      "webRequest"
+    ],
+    "interactions": [],
+    "repo": [
+      "_driver",
+      "_platform",
+      "allMatches",
+      "attributeMatch",
+      "defaultTimeout",
+      "findPage",
+      "formatSingleSelector",
+      "getFormattersForPlatform",
+      "narrowedGetByText",
+      "pageData",
+      "pickIndex",
+      "randomMatch",
+      "requirePage",
+      "resolveElement",
+      "resolveFromSingleSelector",
+      "resolveWithFallback",
+      "stripFallback",
+      "textMatch",
+      "visibleMatch"
+    ],
+    "element": [
+      "defaultTimeout",
+      "derive",
+      "describe",
+      "ensureAttached",
+      "lookupSignal",
+      "underLookup"
+    ]
+  }
+}
