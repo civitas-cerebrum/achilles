@@ -4,6 +4,7 @@ import { judgeBash } from './bash-judge'
 import { contentSecret } from './secrets'
 import { capabilityLiteral, capabilityNote } from './capabilities'
 import { within } from './posix'
+import { recordShellWrites } from './compliance-notes'
 import { editExpert, factoryRules, isDisabled, note, placeFile, ruleOf, threeLine, who, writtenText } from './context'
 
 // The Bash judge, the secrets screen and the capability-literal screen on Claude Code's tool.call,
@@ -36,7 +37,10 @@ export function registerBashJudge(on: On) {
     // A wdio inspection session holds a device: its name is kept so the expert's turn end closes it.
     if (w.expert && wdio.some(s => !(w.expert!.wdio ?? []).includes(s))) await editExpert($, w.run.id, w.expert.agentId, x => ({ ...x, wdio: [...new Set([...(x.wdio ?? []), ...wdio])] }))
     for (const n of notes) await note($, e.agentId, n)
-    return next(v.command === e.command ? e : { ...e, command: v.command })
+    const ran = await next(v.command === e.command ? e : { ...e, command: v.command })
+    // Record only: the test files the command wrote join the run's touched list.
+    if ((v.writes ?? []).length > 0 && ran.deny === undefined && e.agentId !== undefined) await recordShellWrites($, w, e.agentId, v.writes!).catch(() => undefined)
+    return ran
   }).catch(($, e, next) => (next.called ? next(e) : { deny: 'achilles: its Bash judge failed, so the call is refused.' }))
 
   // The factory rule secrets.none: a credential or PII shape never lands in a committed file. Hook 1 owns this deny.
