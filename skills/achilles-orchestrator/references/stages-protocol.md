@@ -63,7 +63,7 @@ Entries that cannot be seen live (source-only, user-supplied, behind an interact
 1. Read `tests/fixtures/base.ts` (or `tests/e2e/fixtures/base.ts`) and `playwright.config.ts`; create or repair only what is missing or broken. Read `../../test-data-conventions/SKILL.md` and `tests/e2e/docs/test-data-plan.md`; create the plan from the skill's template when it is missing.
 2. Add the proposed entries to `page-repository.json` with `"provisional": true`, run `npx achilles-selector-evidence --page <Page> --element <element> …` for each (count 1, or ≥ 1 for `"list": true`; it writes `<Page>.<element>.md` + `.png`), and drop the flag in the same change ([`selector-evidence.md`](selector-evidence.md)). An entry the tool refuses or cannot reach stays flagged and is named in the return.
 3. Read [`api-reference.md`](api-reference.md) in full; never write `steps.*` calls from memory.
-4. Write the test to [`test-baseline.md`](test-baseline.md): the Steps API only ([TB-A1](test-baseline.md#tb-a1) to [TB-A4](test-baseline.md#tb-a4)), repository names only ([TB-A5](test-baseline.md#tb-a5)), a stable id at the head of every title ([TB-I1](test-baseline.md#tb-i1)), a timeout budget only where a test needs more than the default ([TB-W1](test-baseline.md#tb-w1), [TB-W2](test-baseline.md#tb-w2)).
+4. Write the test to [`test-baseline.md`](test-baseline.md) in the flat shape of [`spec-shape.md`](spec-shape.md) (its §"Where things go" and §"When the scenario seems to need more" answer every case where a branch, a loop, a helper or a raw call seems needed): the Steps API only ([TB-A1](test-baseline.md#tb-a1) to [TB-A4](test-baseline.md#tb-a4)), repository names only ([TB-A5](test-baseline.md#tb-a5)), a stable id at the head of every title ([TB-I1](test-baseline.md#tb-i1)), a timeout budget only where a test needs more than the default ([TB-W1](test-baseline.md#tb-w1), [TB-W2](test-baseline.md#tb-w2)).
 5. **Every test proves the action's effect, causally**: the oracle is present and tied to the action ([TB-R4](test-baseline.md#tb-r4)), and it would fail if the action had silently done nothing ([TB-R5](test-baseline.md#tb-r5), which lists the tautologies to catch).
 6. Run `npx playwright test <spec>`.
 7. On failure, follow `failure-diagnosis` (evidence floor first: trace, DOM at failure, console; classify; heal or report). New selectors go through Stage 2 again. App bugs are returned as `app-bug` with evidence and the test left as written.
@@ -77,7 +77,18 @@ Load [`test-optimization.md`](test-optimization.md) and run its checks over ever
 
 ## Stage 4b: API compliance review
 
-Runs every time Stage 4a returns clean, per spec, before moving on. Load the API reference again and check every touched test against [`test-baseline.md`](test-baseline.md) (only the touched test must be clean). Checklist:
+Runs every time Stage 4a returns clean, per spec, before moving on. Two parts, in this order: the lint, then the read.
+
+**The lint.** Run `npx achilles-spec-lint --base <the commit your dispatch started from> <every spec and support file you wrote or edited>` (`--staged` once the files are staged). It marks each finding touched or legacy; only the touched test must be clean ([`test-baseline.md`](test-baseline.md#severity)).
+
+- The work is not done while the lint reports a blocking finding in a test, describe scope or file scope you touched. Rewrite the test to the flat shape ([`spec-shape.md`](spec-shape.md) §"When the scenario seems to need more") and run the lint again, then the test.
+- A finding is cleared by changing the test. Moving the same code into a helper, a fixture, a page object or another file is the same finding under another rule, and a waiver is for a real framework gap with its register row and nothing else ([Waivers](test-baseline.md#waivers)).
+- Advisory findings in what you touched are read, fixed where the rule's judgment part applies, and named in the return with the reason when one stays.
+- Legacy findings in tests you did not touch are reported in the return, not fixed in this change.
+- When the lint cannot run (no Steps surface, no git work tree, a time budget), the return says so with the lint's own message and its status is `DONE_WITH_CONCERNS`; a sweep is never reported clean without the lint.
+- Run the lint only as a checker. Recording a baseline, installing the pre-commit check and switching hooks on (`--init-baseline`, `--install-hook`, `--activate-hooks`) are the person's commands, never an agent's.
+
+**The read.** The lint decides the mechanical rules; the rules a reader decides are yours to check next, and the compliance reviewer checks them again ([`test-composition-standards.md`](test-composition-standards.md) §7). Load the API reference again, run the readability check of [`spec-shape.md`](spec-shape.md) §"The readability check" on every touched test, and go through the checklist:
 
 1. **Signatures, imports, option shapes**: [TB-A7](test-baseline.md#tb-a7), [TB-A8](test-baseline.md#tb-a8), [TB-A10](test-baseline.md#tb-a10).
 2. **Repository names** (including `child: { pageName, elementName }`): [TB-A5](test-baseline.md#tb-a5), [TB-A6](test-baseline.md#tb-a6).
@@ -89,7 +100,7 @@ Runs every time Stage 4a returns clean, per spec, before moving on. Load the API
 8. **Timeouts**: [TB-W1](test-baseline.md#tb-w1). Strip an override without a recorded reason and re-run; a timeout failure means the need is real: revert that call and add the `// perf:` or `// slow:` comment.
 9. **Support files the change touched**: [TB-X1](test-baseline.md#tb-x1) to [TB-X4](test-baseline.md#tb-x4).
 
-Report the review in the return under the heading **API Compliance Review** (files reviewed; per issue the rule id (`TB-…`), the file:line, what is wrong, the correct usage; or "All API calls match the documented signatures"). Fix every issue, investigate why it was written (a misread signature propagates into the next scenario), re-run, confirm green.
+Report the review in the return under the heading **API Compliance Review** (the lint command you ran and its summary line, verbatim; files reviewed; per issue the rule id (`TB-…`), the file:line, what is wrong, the correct usage; or "All API calls match the documented signatures"). Fix every issue, investigate why it was written (a misread signature propagates into the next scenario), re-run, confirm green.
 
 ## Stage 4c: composition judge
 
@@ -109,5 +120,6 @@ Any mode that writes or edits test code runs the Stage 4b sweep over what it tou
 | `evidence-capture` | on graduation into a durable spec (a bundle is not test code) |
 | repair-suite, `failure-diagnosis` | over every spec a heal edited; a fix that reintroduces raw Playwright or a tautology made the suite worse while turning it green |
 | `contract-testing`, `database-testing`, `agents-vs-agents` | over the specs they add |
+| onboard Phases 1 and 2, `secrets-sweep`, `test-data-conventions`, `performance-testing` | over the fixtures, setup, data modules, rewritten specs and k6 scripts they write (the lint part applies to every code file under the spec roots) |
 
 Modes that write tests as a means to something else (reproducing a bug, healing a red, closing a ticket) are exactly the ones that skip the sweep, because their own goal reads as met the moment the test passes; and tests are written by copying the last one, so one unswept file propagates its mistakes. Announce the sweep with the **API Compliance Review** heading so the evidence is unambiguous.
