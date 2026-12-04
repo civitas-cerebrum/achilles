@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://civitas-cerebrum.github.io/achilles/schemas/evidence-video.schema.json",
   "title": "Evidence video storyboard",
-  "description": "One captioned reproduction video, played by `npx achilles-video <storyboard.json>` (bin/evidence-video.mjs): an off-camera login, one caption per step, an evidence page built from what the run captured, and a closing card with the expected and the actual result. Skill: skills/evidence-capture/references/evidence-video.md.",
+  "description": "One captioned reproduction video, played by `npx achilles-video <storyboard.json>` (cli/evidence-video.mjs): an off-camera login, one caption per step, an evidence page built from what the run captured, and a closing card with the expected and the actual result. Skill: skills/evidence-capture/references/evidence-video.md.",
   "type": "object",
   "additionalProperties": false,
   "required": [

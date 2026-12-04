@@ -96,7 +96,7 @@ An Achilles agent's `git commit` is checked before it runs, by the Bash judge (`
 
 ## Switches and files
 
-Switches the shipped code reads (the `opt-in-surfaces` lint compares this table against `claude-code/`, `bin/`, `scripts/` and `reporter/`):
+Switches the shipped code reads (the `opt-in-surfaces` lint compares this table against `claude-code/`, `cli/`, `scripts/` and `reporter/`):
 
 | Switch | Effect |
 |---|---|

@@ -4,9 +4,9 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_ENUMS, lintScenarioText, normalise } from '../../bin/scenario-lint.mjs';
+import { DEFAULT_ENUMS, lintScenarioText, normalise } from '../../cli/scenario-lint.mjs';
 
-const CLI = new URL('../../bin/scenario-lint.mjs', import.meta.url).pathname;
+const CLI = new URL('../../cli/scenario-lint.mjs', import.meta.url).pathname;
 const RULES = { rules: { 'specs.shape': { titleIdPattern: '^TC-\\d{4} — ' } } };
 const GOOD = `#### TC-0001 — Guest checkout with one item
 

@@ -154,7 +154,7 @@ validateStandaloneFixtures('schemas/evidence-video.schema.json', 'schemas/eviden
 validateStandaloneFixtures('schemas/spec-lint-report.schema.json', 'schemas/spec-lint-report.fixtures');
 validateStandaloneFixtures('schemas/compliance-baseline.schema.json', 'schemas/compliance-baseline.fixtures');
 
-// The factory-rules schema is the per-project rule-file contract (bin/ reads it),
+// The factory-rules schema is the per-project rule-file contract (cli/ reads it),
 // so it has its own block. Its floors and closed
 // rule objects are how a project can add to a rule but not weaken it. The
 // shipped example is the valid fixture; each fixture is a patch over it

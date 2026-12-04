@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import { exists, firstLine, run } from './io'
 import { dirname, relTo } from './posix'
 
-// The test-baseline lint (bin/spec-lint.mjs) as a node child, for the write-time notes: one write in
+// The test-baseline lint (cli/spec-lint.mjs) as a node child, for the write-time notes: one write in
 // write mode (findings new in "after"), named paths, or the touched tests of the working tree against
 // HEAD. No run state, so the pi adapter uses it too. A child that cannot run, crashes or runs past its
 // budget is a value the caller turns into a one-line note; nothing here refuses anything.
@@ -70,7 +70,7 @@ export async function objectIdOf($: EngineInterface, top: string, rel: string): 
 export const unfinished = (reason: string) => (/^timed out\b/.test(reason) ? `it ${reason}` : `it did not finish (${reason})`)
 
 async function child($: EngineInterface, top: string, args: string[], stdin?: string, timeoutMs = WAIT_MS): Promise<LintRun> {
-  const r = await run($, ['node', `${$.plugin.root}/bin/spec-lint.mjs`, ...args, '--json', '--quiet', '--budget-ms', String(FILE_BUDGET_MS)], {
+  const r = await run($, ['node', `${$.plugin.root}/cli/spec-lint.mjs`, ...args, '--json', '--quiet', '--budget-ms', String(FILE_BUDGET_MS)], {
     cwd: top,
     env: { CLAUDE_PROJECT_DIR: top },
     timeoutMs,

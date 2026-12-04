@@ -9,7 +9,7 @@
 //            (args is the git argv after `git`); they are replayed on a temporary index
 //   commit   { all, include, paths, cwd }: -a, -i and the pathspecs of the commit
 //   root     the session directory (the project the lint runs in when the repository holds it)
-//   lint     the path of bin/spec-lint.mjs
+//   lint     the path of cli/spec-lint.mjs
 //   timeoutMs  the wait for the lint (default 120 s)
 //
 // The index is copied to a temporary file inside the git directory and every command here runs with

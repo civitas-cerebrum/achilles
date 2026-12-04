@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/self-repair-report.schema.json",
   "title": "Self-repair session report (v1)",
-  "description": "Final report written by a self-repair run at .achilles/self-repair/<run-id>/report.json — by bin/self-repair.mjs in script mode, or by the orchestrator in interactive mode. report.md is the human rendering of this same data.",
+  "description": "Final report written by a self-repair run at .achilles/self-repair/<run-id>/report.json — by cli/self-repair.mjs in script mode, or by the orchestrator in interactive mode. report.md is the human rendering of this same data.",
   "type": "object",
   "additionalProperties": true,
   "required": ["version", "run-id", "mode", "started-at", "finished-at", "scope", "baseline", "rounds", "totals", "files", "artifacts"],

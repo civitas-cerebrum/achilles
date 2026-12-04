@@ -94,7 +94,7 @@ test('adding exports did not make the shipped directories unreachable', () => {
     '@civitas-cerebrum/achilles/package.json',
     '@civitas-cerebrum/achilles/skills/achilles-orchestrator/SKILL.md',
     '@civitas-cerebrum/achilles/schemas/onboarding-status.schema.json',
-    '@civitas-cerebrum/achilles/bin/show.mjs',
+    '@civitas-cerebrum/achilles/cli/show.mjs',
   ];
   for (const specifier of subpaths) {
     const probe = spawnSync(process.execPath, ['-e',

@@ -7,7 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const CLI = new URL('../../bin/selector-evidence.mjs', import.meta.url).pathname;
+const CLI = new URL('../../cli/selector-evidence.mjs', import.meta.url).pathname;
 const FIX = new URL('./fixtures/platform-evidence/', import.meta.url).pathname;
 const NOTE_FIELDS = ['selector', 'platform', 'capabilities', 'screen', 'resolved count', 'class', 'accessibility id', 'id', 'label', 'source snippet', 'screenshot', 'source'];
 // A valid PNG signature is all the tool checks; the bytes after it are never decoded.

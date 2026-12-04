@@ -6,9 +6,9 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { checkStoryboard, pick, substituter } from '../../bin/evidence-video.mjs';
+import { checkStoryboard, pick, substituter } from '../../cli/evidence-video.mjs';
 
-const CLI = new URL('../../bin/evidence-video.mjs', import.meta.url).pathname;
+const CLI = new URL('../../cli/evidence-video.mjs', import.meta.url).pathname;
 const base = { name: 'demo', title: 'Demo', baseURL: 'http://127.0.0.1:1', steps: [{ caption: 'Open the page', goto: '/' }], closing: { expected: 'e', actual: 'a' } };
 
 test('a valid storyboard passes; two actions in one step, a secret in a caption and dangling references are refused', () => {

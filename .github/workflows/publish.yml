@@ -41,6 +41,9 @@ jobs:
       - name: 📦  Tarball contents
         run: node scripts/check-pack.mjs
 
+      # --ignore-scripts skips prepack, so the forwarder old pre-commit hooks call is written here.
+      - name: Write the bin/ forwarder for hooks installed by 0.2.1 and earlier
+        run: node scripts/pack-compat.mjs write && node scripts/pack-compat.mjs check
       # --ignore-scripts: prepack would re-run the suites.
       - name: 🚀  Publish
         run: npm publish --ignore-scripts --access public --provenance

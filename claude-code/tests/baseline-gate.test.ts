@@ -167,13 +167,13 @@ const CASES: Case[] = [
   // ── the lint's owner-only commands ──
   { name: 'recording the baseline', input: 'npx achilles-spec-lint --init-baseline', as: 'orchestrator', expect: 'deny', messageContains: ['hand the command back to the person', '--init-baseline', 'References:', 'skills/achilles-orchestrator/references/test-baseline.md'], noSim: true },
   { name: 'installing the pre-commit check', input: 'npx achilles-spec-lint --install-hook', as: 'author', expect: 'deny', messageContains: ['hand the command back to the person', '--install-hook'], noSim: true },
-  { name: 'activating dormant hooks', input: 'node node_modules/@civitas-cerebrum/achilles/bin/spec-lint.mjs --install-hook --activate-hooks=commit-msg,pre-push', as: 'orchestrator', expect: 'deny', messageContains: ['hand the command back to the person'], noSim: true },
+  { name: 'activating dormant hooks', input: 'node node_modules/@civitas-cerebrum/achilles/cli/spec-lint.mjs --install-hook --activate-hooks=commit-msg,pre-push', as: 'orchestrator', expect: 'deny', messageContains: ['hand the command back to the person'], noSim: true },
   { name: 'the same inside a nested shell', input: "sh -c 'cd app && npx achilles-spec-lint --init-baseline'", as: 'orchestrator', expect: 'deny', messageContains: ['hand the command back to the person'], noSim: true },
   { name: 'the same through a package script', input: 'npm run baseline', as: 'orchestrator', files: { 'package.json': JSON.stringify({ scripts: { baseline: 'achilles-spec-lint --init-baseline' } }) }, expect: 'deny', messageContains: ['the package script "baseline"'], noSim: true },
   { name: 'the lint as a checker passes', input: 'npx achilles-spec-lint --staged --json && npx achilles-spec-lint --base HEAD tests/e2e/login.spec.ts', as: 'author', expect: 'allow' },
   { name: 'the ratchet and the id index pass', input: 'npx achilles-spec-lint --ratchet --base origin/main && npx achilles-spec-lint --id-index --check', as: 'orchestrator', expect: 'allow' },
   { name: 'naming the command for the person passes', input: "echo 'Run npx achilles-spec-lint --init-baseline yourself' && git commit -m 'docs: the person runs achilles-spec-lint --init-baseline'", as: 'orchestrator', expect: 'allow' },
-  { name: 'naming the command in a pull request body or a search passes', input: "gh pr comment 7 --body 'The owner runs npx achilles-spec-lint --init-baseline once.' && sed -n '/--install-hook/p' node_modules/@civitas-cerebrum/achilles/bin/spec-lint.mjs", as: 'orchestrator', expect: 'allow' },
+  { name: 'naming the command in a pull request body or a search passes', input: "gh pr comment 7 --body 'The owner runs npx achilles-spec-lint --init-baseline once.' && sed -n '/--install-hook/p' node_modules/@civitas-cerebrum/achilles/cli/spec-lint.mjs", as: 'orchestrator', expect: 'allow' },
   { name: 'the main session records the baseline itself', input: 'npx achilles-spec-lint --init-baseline', as: 'main', expect: 'allow', noSim: true },
 ]
 
@@ -245,7 +245,7 @@ test('commit gate: the simulation is handed the line\'s staging commands, the co
     { cwd: `${ROOT}/tests`, args: ['rm', '--cached', 'old.spec.ts'] },
   ])
   expect(input.commit).toEqual({ all: true, include: false, paths: ['e2e/b.spec.ts'], cwd: `${ROOT}/tests` })
-  expect(input.lint.endsWith('/bin/spec-lint.mjs')).toBe(true)
+  expect(input.lint.endsWith('/cli/spec-lint.mjs')).toBe(true)
   await bash("git -C /srv/other commit -m 'x'")
   const other = JSON.parse(simRuns(h)[1]!.stdin ?? '{}') as { git: string[] }
   expect(other.git).toEqual(['-C', '/srv/other'])

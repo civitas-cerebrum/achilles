@@ -11,26 +11,29 @@
     "schemas:lint": "node scripts/compile-schemas.mjs && node scripts/validate-schema-fixtures.mjs",
     "test": "node scripts/run-suites.mjs",
     "check:pack": "node scripts/check-pack.mjs",
-    "prepack": "npm run check:pack && npm test",
+    "prepack": "npm run check:pack && npm test && node scripts/pack-compat.mjs write",
+    "postpack": "node scripts/pack-compat.mjs clean",
     "build:equivalents": "node scripts/build-equivalents.mjs"
   },
   "bin": {
-    "achilles-self-repair": "bin/self-repair.mjs",
-    "achilles-show": "bin/show.mjs",
-    "achilles-mutate": "bin/mutate.mjs",
-    "achilles-scenario-lint": "bin/scenario-lint.mjs",
-    "achilles-selector-evidence": "bin/selector-evidence.mjs",
-    "achilles-video": "bin/evidence-video.mjs",
-    "achilles-spec-lint": "bin/spec-lint.mjs"
+    "achilles-self-repair": "cli/self-repair.mjs",
+    "achilles-show": "cli/show.mjs",
+    "achilles-mutate": "cli/mutate.mjs",
+    "achilles-scenario-lint": "cli/scenario-lint.mjs",
+    "achilles-selector-evidence": "cli/selector-evidence.mjs",
+    "achilles-video": "cli/evidence-video.mjs",
+    "achilles-spec-lint": "cli/spec-lint.mjs"
   },
   "exports": {
     "./reporter": "./reporter/index.js",
     "./package.json": "./package.json",
+    "./cli/*": "./cli/*",
     "./bin/*": "./bin/*",
     "./skills/*": "./skills/*",
     "./schemas/*": "./schemas/*"
   },
   "files": [
+    "cli",
     "bin",
     "skills",
     "agents",

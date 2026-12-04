@@ -8,7 +8,7 @@ import path from 'node:path';
 import { makeAjv } from '../../scripts/lib/ajv.mjs';
 import { REPO, tempRoot, writeProject } from './spec-lint-helpers.mjs';
 
-const BIN = path.join(REPO, 'bin', 'spec-lint.mjs');
+const BIN = path.join(REPO, 'cli', 'spec-lint.mjs');
 const run = (root, args = []) => spawnSync(process.execPath, [BIN, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
 const validate = makeAjv().compile(JSON.parse(readFileSync(path.join(REPO, 'schemas', 'spec-lint-report.schema.json'), 'utf8')));
 

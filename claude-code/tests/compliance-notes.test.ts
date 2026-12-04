@@ -122,7 +122,7 @@ async function setup($: EngineInterface, h: Harness) {
   return { orchestrator, author }
 }
 
-const lintRuns = (h: Harness) => h.ran.filter(r => r.argv.some(a => a.endsWith('/bin/spec-lint.mjs')))
+const lintRuns = (h: Harness) => h.ran.filter(r => r.argv.some(a => a.endsWith('/cli/spec-lint.mjs')))
 
 for (const c of CASES) {
   test(`write-time note: ${c.name}`, async ($, on) => {
@@ -132,7 +132,7 @@ for (const c of CASES) {
     if (c.before !== undefined) h.write(`${ROOT}/${c.file}`, c.before)
     if (c.lint)
       h.procs.push(argv => {
-        if (!argv.some(a => a.endsWith('/bin/spec-lint.mjs'))) return undefined
+        if (!argv.some(a => a.endsWith('/cli/spec-lint.mjs'))) return undefined
         const r = c.lint!(c.findings ?? [])
         if (r === 'throw') throw new Error('timed out after 8000 ms')
         return r
@@ -192,7 +192,7 @@ test('the same could-not-run reason is said once per agent and work tree; a new 
   const touched = watchRuns(on)
   const session = mock.session(on)
   let code = 2
-  h.procs.push(argv => (argv.some(a => a.endsWith('/bin/spec-lint.mjs')) ? { exitCode: code, stderr: `[spec-lint] reason ${code}` } : undefined))
+  h.procs.push(argv => (argv.some(a => a.endsWith('/cli/spec-lint.mjs')) ? { exitCode: code, stderr: `[spec-lint] reason ${code}` } : undefined))
   const { author } = await setup($, h)
   for (const f of ['a', 'b']) await $.tool.call({ tool: 'Write', file_path: `${ROOT}/tests/e2e/once-${f}.spec.ts`, content: 'x', agentId: author } as never)
   expect(notes(session, author).filter(n => n.includes('could not check')).length).toBe(1)
@@ -302,7 +302,7 @@ for (const c of TURN) {
     const { orchestrator, author } = await setup($, h)
     if (c.wrote) await $.tool.call({ tool: 'Write', file_path: `${ROOT}/${SPEC}`, content: 'x', agentId: author } as never)
     h.procs.push(argv => {
-      if (!argv.some(a => a.endsWith('/bin/spec-lint.mjs')) || !argv.includes('--base')) return undefined
+      if (!argv.some(a => a.endsWith('/cli/spec-lint.mjs')) || !argv.includes('--base')) return undefined
       return c.lint === 'throw' ? undefined : (c.lint ?? { exitCode: 1, stdout: report(SPEC, c.findings) })
     })
     const before = notes(session, orchestrator).length

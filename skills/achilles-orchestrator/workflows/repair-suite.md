@@ -1,6 +1,6 @@
 # Workflow: repair-suite
 
-Restore a suite to a verified green state. One pipeline, three front doors: a single failing test, an in-session batch repair, and the unattended `npm run test:repair` (`achilles-self-repair`, a standalone CLI that runs the same stages from `bin/self-repair.mjs` for harnesses without an orchestrator; under the orchestrator, repair workers are author dispatches through the Agent tool). The atomic heal-or-classify work is always an author loading [`../../failure-diagnosis/SKILL.md`](../../failure-diagnosis/SKILL.md) with its worker pipeline (`../../failure-diagnosis/references/worker-pipeline.md`).
+Restore a suite to a verified green state. One pipeline, three front doors: a single failing test, an in-session batch repair, and the unattended `npm run test:repair` (`achilles-self-repair`, a standalone CLI that runs the same stages from `cli/self-repair.mjs` for harnesses without an orchestrator; under the orchestrator, repair workers are author dispatches through the Agent tool). The atomic heal-or-classify work is always an author loading [`../../failure-diagnosis/SKILL.md`](../../failure-diagnosis/SKILL.md) with its worker pipeline (`../../failure-diagnosis/references/worker-pipeline.md`).
 
 ## Routing inside the workflow
 

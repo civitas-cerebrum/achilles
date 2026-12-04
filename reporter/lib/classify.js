@@ -10,7 +10,7 @@
 const OUTCOMES = { PASSED: 'passed', FAILED: 'failed', FLAKY: 'flaky', SKIPPED: 'skipped', EXPECTED_FAILURE: 'expectedFailure' };
 
 // @known-defect detection. The canonical definition is KNOWN_DEFECT_RE in
-// bin/self-repair.mjs — the reporter is CommonJS and the driver is ESM, so
+// cli/self-repair.mjs — the reporter is CommonJS and the driver is ESM, so
 // the regex source cannot be shared; this is a mirror, keep the two in sync.
 // Semantics match Playwright's own --grep: the tag counts anywhere in the
 // title path, plus the reporter's `tags` array for the `{ tag: … }` form.

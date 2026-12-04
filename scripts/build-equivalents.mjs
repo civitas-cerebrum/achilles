@@ -8,9 +8,9 @@
 //   3. The public Steps surface of dist/steps/CommonSteps.d.ts (methods with their parameter names, properties,
 //      private names), the private names of the ElementInteractions facade, and the private names of
 //      ElementRepository and WebElement from the element-repository release that release depends on (the
-//      highest published match of its range) go to bin/lib/spec-lint/surfaces/<v>.json.
+//      highest published match of its range) go to cli/lib/spec-lint/surfaces/<v>.json.
 //   4. scripts/equivalents.source.json (raw method -> Steps method, hand-curated) is joined with the
-//      surfaces into bin/lib/spec-lint/equivalents.json: each target gets the first release that has it.
+//      surfaces into cli/lib/spec-lint/equivalents.json: each target gets the first release that has it.
 //
 // Releases without a Steps class are skipped and listed. Exit 0 on success, 1 on any failure.
 import { execFileSync } from 'node:child_process';
@@ -18,12 +18,12 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parserFor } from '../bin/lib/spec-lint/ast.mjs';
-import { readPackageSurface, repositoryPrivatesAt, PACKAGE, SURFACES_DIR } from '../bin/lib/spec-lint/surface.mjs';
-import { maxSatisfying } from '../bin/lib/spec-lint/semver.mjs';
+import { parserFor } from '../cli/lib/spec-lint/ast.mjs';
+import { readPackageSurface, repositoryPrivatesAt, PACKAGE, SURFACES_DIR } from '../cli/lib/spec-lint/surface.mjs';
+import { maxSatisfying } from '../cli/lib/spec-lint/semver.mjs';
 
 const REPO_PACKAGE = '@civitas-cerebrum/element-repository';
-import { deriveEquivalents, EQUIVALENTS_FILE } from '../bin/lib/spec-lint/equivalents.mjs';
+import { deriveEquivalents, EQUIVALENTS_FILE } from '../cli/lib/spec-lint/equivalents.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE = path.join(ROOT, 'scripts', 'equivalents.source.json');

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_EVIDENCE_DIR, NOTE_REFUSED, validateNote } from '../../bin/lib/evidence-note.mjs';
+import { DEFAULT_EVIDENCE_DIR, NOTE_REFUSED, validateNote } from '../../cli/lib/evidence-note.mjs';
 import { CASES } from '../../claude-code/tests/factory-cases.mjs';
 
 const note = (over = {}) => ({ key: 'Login.submit', selector: 'button[type=submit]', source: 'tool', context: 'region-1', ...over });

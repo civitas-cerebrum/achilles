@@ -3,7 +3,7 @@
 //   node tests/bin/mini-suite.build.mjs <empty directory>
 // Code files are stored with a `.txt` suffix and `gitignore` without its dot; both are restored here.
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { cpSync, mkdirSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -31,7 +31,9 @@ export function applyChange(root, name, rel) {
   cpSync(path.join(MINI, 'changes', `${name}.spec.ts.txt`), path.join(root, rel));
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// compared by real path: a script reached through a symbolic link is still this script
+const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+const isMain = !!process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url));
 if (isMain) {
   const root = process.argv[2];
   if (!root) { console.error('usage: node tests/bin/mini-suite.build.mjs <empty directory>'); process.exit(2); }

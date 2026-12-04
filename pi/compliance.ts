@@ -54,12 +54,27 @@ export function skillPreamble(cwd: string, pluginRoot: string, prompt: string, s
 }
 
 /** The report path a dispatch prompt names: the last `…/reports/<slug>.md` in it (the brief comes first). */
-export const reportPath = (prompt: string) => [...prompt.matchAll(/(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/reports\/[^\s`'")]+\.md)/g)].pop()?.[1]
+const REPORT_PATH = /(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/reports\/[^\s`'")]+\.md)/g
+export function reportPath(prompt: string, cwd?: string): string | undefined {
+  const named = [...prompt.matchAll(REPORT_PATH)].pop()?.[1]
+  if (named !== undefined || cwd === undefined) return named
+  // the prompt names only the brief: the report is the one the brief names, else the brief's own slug under reports/
+  const brief = [...prompt.matchAll(/(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/briefs\/[^\s`'")]+\.md)/g)][0]?.[1]
+  if (brief === undefined) return undefined
+  let text = ''
+  try {
+    text = readFileSync(resolve(cwd, brief), 'utf8')
+  } catch {
+    return undefined
+  }
+  return [...text.matchAll(REPORT_PATH)].pop()?.[1] ?? brief.replace(/\/briefs\/([^/]+\.md)$/, '/reports/$1')
+}
 
 /** A reviewer's hand-back: its report read for compliance verdicts, recorded, and the one line to append. */
 export async function recordReview($: EngineInterface, cwd: string, run: string, prompt: string, pid: number | undefined, before?: string): Promise<string | undefined> {
-  const report = reportPath(prompt)
-  if (!report) return undefined
+  const report = reportPath(prompt, cwd)
+  // a reviewer whose dispatch names no report leaves nothing to record: say so, or the commit is refused later with no hint why
+  if (!report) return 'Compliance: no verdict recorded: the dispatch prompt names no report path (.achilles/runs/<run>/reports/<slug>.md), so a compliance verdict in this reviewer\'s report cannot be read. Dispatch with the brief path and the report path in the prompt.'
   const text = await readFile(resolve(cwd, report), 'utf8').catch(() => undefined)
   if (text === undefined) return undefined
   // A report that was already there, unchanged, is not this reviewer's verdict.

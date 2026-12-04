@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync } from 'node:fs';
-import { lintProject } from '../../bin/lib/spec-lint/engine.mjs';
+import { lintProject } from '../../cli/lib/spec-lint/engine.mjs';
 import { tempRoot, writeProject } from './spec-lint-helpers.mjs';
-import { inputsOnDisk, compareInputs } from '../../bin/lib/spec-lint/inputs.mjs';
+import { inputsOnDisk, compareInputs } from '../../cli/lib/spec-lint/inputs.mjs';
 
 const SPEC = "import { test } from './fixtures/base';\ntest('TC-1 · x', async ({ steps }) => { await steps.navigateTo('/'); });\n";
 const RAW_SPEC = "import { test } from './fixtures/base';\ntest('TC-2 · x', async ({ page }) => { await page.goto('/'); });\n";
