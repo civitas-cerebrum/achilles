@@ -82,7 +82,7 @@ class AchillesReporter {
           file: this.root ? path.relative(this.root, test.location.file).split(path.sep).join('/') : test.location.file,
           project: (test.parent && test.parent.project && test.parent.project()) ? test.parent.project().name : '',
           expectedStatus: test.expectedStatus,
-          // Tag or title token, same semantics as bin/self-repair.mjs.
+          // Tag or title token, same semantics as cli/self-repair.mjs.
           knownDefect: isKnownDefect(test.titlePath(), test.tags),
           attempts: [],
           ms: 0,

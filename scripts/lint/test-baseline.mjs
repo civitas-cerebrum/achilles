@@ -11,7 +11,7 @@ import { walk } from './util.mjs';
 //      words) appears in no other file under skills/, compared after
 //      normalising case, punctuation, backticks and whitespace;
 //   c) every rule whose Kind is mechanical (in whole or in part) has an engine
-//      rule in achilles-spec-lint (bin/lib/spec-lint/rules/*.mjs) and a fixture
+//      rule in achilles-spec-lint (cli/lib/spec-lint/rules/*.mjs) and a fixture
 //      directory tests/bin/fixtures/spec-lint/<id>/, except the DEFERRED ones;
 //      every engine rule is a rule of the rulebook.
 export const BASELINE = 'skills/achilles-orchestrator/references/test-baseline.md';
@@ -154,7 +154,7 @@ export function baselineFindings(root = '.') {
   return findings;
 }
 
-export const ENGINE_RULES_DIR = 'bin/lib/spec-lint/rules';
+export const ENGINE_RULES_DIR = 'cli/lib/spec-lint/rules';
 export const FIXTURES_DIR = 'tests/bin/fixtures/spec-lint';
 // Mechanical rules the engine does not detect itself, and why.
 export const DEFERRED = {

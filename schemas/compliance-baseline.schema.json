@@ -8,7 +8,7 @@
   "required": ["version", "ruleset", "engine", "createdFrom", "idPattern", "totals", "files"],
   "properties": {
     "version": { "const": 1 },
-    "ruleset": { "type": "string", "pattern": "^tb-[0-9]+$", "description": "the ruleset the counts were recorded under (bin/lib/spec-lint/rulesets.mjs)" },
+    "ruleset": { "type": "string", "pattern": "^tb-[0-9]+$", "description": "the ruleset the counts were recorded under (cli/lib/spec-lint/rulesets.mjs)" },
     "engine": { "type": "string", "minLength": 1, "description": "the Achilles version that last wrote the file" },
     "createdFrom": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "the commit the baseline was recorded from" },
     "idPattern": { "type": "string", "minLength": 1, "description": "the suite's pinned test-id pattern (a regular expression with the id in group 1), or \"house-default\"" },

@@ -8,12 +8,12 @@ import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, sta
 import path from 'node:path';
 import { makeAjv } from '../../scripts/lib/ajv.mjs';
 import { REPO, tempRoot, writeProject } from './spec-lint-helpers.mjs';
-import { ratchet, updateBaseline, checkCopy, recount, inferIdPattern, parseBaseline, serialize } from '../../bin/lib/spec-lint/baseline.mjs';
-import { RULESETS, CURRENT_RULESET, promotedBetween, validateRulesets } from '../../bin/lib/spec-lint/rulesets.mjs';
-import { implementedRules, lintProject } from '../../bin/lib/spec-lint/engine.mjs';
-import { hookScript, MARKER, SHARED_LINE } from '../../bin/lib/spec-lint/hooks.mjs';
+import { ratchet, updateBaseline, checkCopy, recount, inferIdPattern, parseBaseline, serialize } from '../../cli/lib/spec-lint/baseline.mjs';
+import { RULESETS, CURRENT_RULESET, promotedBetween, validateRulesets } from '../../cli/lib/spec-lint/rulesets.mjs';
+import { implementedRules, lintProject } from '../../cli/lib/spec-lint/engine.mjs';
+import { hookScript, MARKER, SHARED_LINE } from '../../cli/lib/spec-lint/hooks.mjs';
 
-const BIN = path.join(REPO, 'bin', 'spec-lint.mjs');
+const BIN = path.join(REPO, 'cli', 'spec-lint.mjs');
 const BASELINE = 'tests/compliance-baseline.json';
 const validateBaseline = makeAjv().compile(JSON.parse(readFileSync(path.join(REPO, 'schemas', 'compliance-baseline.schema.json'), 'utf8')));
 // every git and lint call runs with a throwaway HOME and global configuration, and no system configuration:

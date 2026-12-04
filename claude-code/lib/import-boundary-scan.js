@@ -543,7 +543,7 @@ function main() {
   process.stdout.write(JSON.stringify({ scope: scope === 'config-ext' ? 'config' : scope, offenders: [...new Set(offenders)].slice(0, 50) }));
 }
 
-// The parser chain is shared with the spec lint (bin/lib/spec-lint/engine.mjs).
+// The parser chain is shared with the spec lint (cli/lib/spec-lint/engine.mjs).
 module.exports = { loadParser };
 
 if (require.main === module) {

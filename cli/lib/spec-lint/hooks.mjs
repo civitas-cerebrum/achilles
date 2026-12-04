@@ -58,7 +58,11 @@ case "\${GIT_DIR:-}" in ''|/*) ;; *) GIT_DIR="$(pwd)/$GIT_DIR"; export GIT_DIR ;
 lint=""
 d="$dir"
 while :; do
-  if [ -f "$d/node_modules/${PKG}/bin/spec-lint.mjs" ]; then lint="$d/node_modules/${PKG}/bin/spec-lint.mjs"; break; fi
+  # cli/ since the commands moved there; bin/ is where 0.2.1 and earlier kept the lint
+  for f in "$d/node_modules/${PKG}/cli/spec-lint.mjs" "$d/node_modules/${PKG}/bin/spec-lint.mjs"; do
+    if [ -f "$f" ]; then lint="$f"; break; fi
+  done
+  [ -n "$lint" ] && break
   [ "$d" = "$top" ] && break
   case "$d" in "$top"/*) d="$(dirname "$d")" ;; *) break ;; esac
 done

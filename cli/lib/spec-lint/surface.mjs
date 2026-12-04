@@ -7,7 +7,7 @@
 //                skipped when the project's own package.json declares a range that install does not satisfy
 //   3. checkout  the main checkout's node_modules (the parent of `git rev-parse --git-common-dir`), for a
 //                linked worktree that has no node_modules of its own, with the same walk up
-//   4. snapshot  bin/lib/spec-lint/surfaces/<version>.json shipped with this package, for the version the
+//   4. snapshot  cli/lib/spec-lint/surfaces/<version>.json shipped with this package, for the version the
 //                project pins: its own package-lock.json, else its own package.json range (a workspace lock
 //                file above it narrows that range to the installed release; the highest shipped match
 //                otherwise); a project that declares nothing takes the lock file, else the declaring

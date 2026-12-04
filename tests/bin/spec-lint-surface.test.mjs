@@ -5,11 +5,11 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { resolveSurface, classMembers, SurfaceError, shippedVersions, SURFACES_DIR } from '../../bin/lib/spec-lint/surface.mjs';
-import { checkShippedTables, EQUIVALENTS_FILE } from '../../bin/lib/spec-lint/equivalents.mjs';
-import { parserFor, parseDts } from '../../bin/lib/spec-lint/ast.mjs';
-import * as semver from '../../bin/lib/spec-lint/semver.mjs';
-import { lintProject } from '../../bin/lib/spec-lint/engine.mjs';
+import { resolveSurface, classMembers, SurfaceError, shippedVersions, SURFACES_DIR } from '../../cli/lib/spec-lint/surface.mjs';
+import { checkShippedTables, EQUIVALENTS_FILE } from '../../cli/lib/spec-lint/equivalents.mjs';
+import { parserFor, parseDts } from '../../cli/lib/spec-lint/ast.mjs';
+import * as semver from '../../cli/lib/spec-lint/semver.mjs';
+import { lintProject } from '../../cli/lib/spec-lint/engine.mjs';
 import { REPO, tempRoot, writeProject } from './spec-lint-helpers.mjs';
 
 const parser = parserFor(REPO);
@@ -198,7 +198,7 @@ test('the walk stops at the work tree\'s top level, and no declaration anywhere 
     execFileSync('git', ['init', '-q'], { cwd: top, stdio: 'ignore' });
     const app = path.join(top, 'packages', 'app');
     assert.throws(() => resolveSurface(app, parser), (e) => e instanceof SurfaceError && /snapshot: no @civitas-cerebrum\/element-interactions dependency in package\.json, nor in a workspace directory above it/.test(e.message));
-    const r = spawnSync(process.execPath, [path.join(REPO, 'bin', 'spec-lint.mjs')], { cwd: app, env: { ...process.env, CLAUDE_PROJECT_DIR: app }, encoding: 'utf8' });
+    const r = spawnSync(process.execPath, [path.join(REPO, 'cli', 'spec-lint.mjs')], { cwd: app, env: { ...process.env, CLAUDE_PROJECT_DIR: app }, encoding: 'utf8' });
     assert.equal(r.status, 2, r.stderr);
     assert.match(r.stderr, /spec lint cannot run: no Steps surface/);
   } finally { rmSync(outer, { recursive: true, force: true }); }
@@ -299,7 +299,7 @@ const pinOf = (range) => JSON.stringify({ name: 'p', private: true, dependencies
 
 test('a node_modules link to a committed directory that is not a workspace package is refused, and introducing it is a link change', async () => {
   const { symlinkSync, mkdirSync } = await import('node:fs');
-  const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
+  const { surfaceChanges } = await import('../../cli/lib/spec-lint/commands.mjs');
   const { root, vcs } = pinRepo({ 'package.json': pinOf('0.3.12') });
   try {
     // what `npm ci` builds for a `file:` dependency on a committed two-method package outside any workspace
@@ -343,7 +343,7 @@ function monorepo({ pnpm, built = true }) {
 for (const pnpm of [true, false]) {
   test(`a linked workspace package of the framework is linted against its own build (${pnpm ? 'pnpm workspace:*' : 'npm file: link'})`, async () => {
     const { symlinkSync, mkdirSync } = await import('node:fs');
-    const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
+    const { surfaceChanges } = await import('../../cli/lib/spec-lint/commands.mjs');
     const m = monorepo({ pnpm });
     try {
       mkdirSync(path.join(m.e2e, 'node_modules', '@civitas-cerebrum'), { recursive: true });
@@ -359,7 +359,7 @@ for (const pnpm of [true, false]) {
       assert.ok(r.findings.some((f) => f.rule === 'TB-A2' && /steps\.navigateTo/.test(f.message)), JSON.stringify(r.findings.map((f) => `${f.rule}: ${f.message}`)));
       assert.ok(!r.findings.some((f) => f.rule === 'TB-A13'));
       assert.ok(r.project.some((p) => /linked \(workspace package packages\/element-interactions\), unverified/.test(p.message)));
-      const cli = spawnSync(process.execPath, [path.join(REPO, 'bin', 'spec-lint.mjs')], { cwd: m.e2e, env: { ...process.env, CLAUDE_PROJECT_DIR: m.e2e }, encoding: 'utf8' });
+      const cli = spawnSync(process.execPath, [path.join(REPO, 'cli', 'spec-lint.mjs')], { cwd: m.e2e, env: { ...process.env, CLAUDE_PROJECT_DIR: m.e2e }, encoding: 'utf8' });
       assert.match(cli.stdout, /Steps surface 0\.4\.0-rc\.1 \(linked \(workspace package packages\/element-interactions\), unverified\)/);
       // the workspace package's own source changes are not a link change
       writeFileSync(path.join(m.fw, 'src', 'index.ts'), 'export const x = 1;\n');
@@ -375,7 +375,7 @@ test('an unbuilt linked workspace package falls back to the declared release, el
     mkdirSync(path.join(m.e2e, 'node_modules', '@civitas-cerebrum'), { recursive: true });
     symlinkSync(m.fw, path.join(m.e2e, 'node_modules', '@civitas-cerebrum', 'element-interactions'));
     assert.throws(() => resolveSurface(m.e2e, parser), (e) => e instanceof SurfaceError && /no built type definitions and no shipped surface for 0\.4\.0-rc\.1/.test(e.message) && e.todo.startsWith('build the linked framework package before linting'));
-    const cli = spawnSync(process.execPath, [path.join(REPO, 'bin', 'spec-lint.mjs')], { cwd: m.e2e, env: { ...process.env, CLAUDE_PROJECT_DIR: m.e2e }, encoding: 'utf8' });
+    const cli = spawnSync(process.execPath, [path.join(REPO, 'cli', 'spec-lint.mjs')], { cwd: m.e2e, env: { ...process.env, CLAUDE_PROJECT_DIR: m.e2e }, encoding: 'utf8' });
     assert.equal(cli.status, 2);
     assert.match(cli.stderr, /→ Do: build the linked framework package before linting \(e\.g\. `pnpm -r build` \/ `npm run build -w <pkg>`\), or depend on a published release/);
     // a declared release that ships: its snapshot, named as not verified
@@ -386,7 +386,7 @@ test('an unbuilt linked workspace package falls back to the declared release, el
 });
 
 test('a tarball dependency is linted against its own build, named as linked, and swapping its content is a link change', async () => {
-  const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
+  const { surfaceChanges } = await import('../../cli/lib/spec-lint/commands.mjs');
   // a pre-release just above the newest shipped release, so "at or below" is that newest release
   const rc = `${shippedVersions().at(-1).replace(/\d+$/, (d) => String(Number(d) + 1))}-rc.1`;
   const lock = (integrity) => JSON.stringify({ packages: { 'node_modules/@civitas-cerebrum/element-interactions': { version: rc, resolved: 'file:vendor/ei.tgz', integrity } } });
@@ -412,7 +412,7 @@ test('a tarball dependency is linted against its own build, named as linked, and
 });
 
 test('a range pin is never "below" a release it may not have installed; a range change weakens only when it admits lower releases', async () => {
-  const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
+  const { surfaceChanges } = await import('../../cli/lib/spec-lint/commands.mjs');
   const { root } = pinRepo({ 'package.json': pinOf('^0.3.0') });
   try {
     fakePackage(root, '0.3.11');
@@ -427,7 +427,7 @@ test('a range pin is never "below" a release it may not have installed; a range 
 });
 
 test('a new framework release in the shipped table changes nothing for an unchanged project with a range pin', async () => {
-  const { surfaceChanges } = await import('../../bin/lib/spec-lint/commands.mjs');
+  const { surfaceChanges } = await import('../../cli/lib/spec-lint/commands.mjs');
   const spec = "import { test } from './fixtures/base';\ntest('TC-1 · x', async ({ page, steps }) => { await page.goto('/'); await steps.click('a', 'P'); await steps.getUrl(); });\n";
   // a range that admits the newest shipped release and the next patch after it
   const { root } = pinRepo({ 'package.json': pinOf(`^${shippedVersions().at(-1).replace(/\d+$/, '0')}`), 'tests/e2e/a.spec.ts': spec });

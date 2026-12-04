@@ -1,5 +1,5 @@
 // Check 16: every "since" label of the Steps API reference names the release that first shipped its methods,
-// read from the published surfaces the spec lint ships (bin/lib/spec-lint/surfaces/<version>.json, built from
+// read from the published surfaces the spec lint ships (cli/lib/spec-lint/surfaces/<version>.json, built from
 // the published releases), never from an installed copy or the documentation itself.
 //
 // A since label is `<major>.<minor>.<patch>+`. Its methods:
@@ -16,7 +16,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const API_REFERENCE = 'skills/achilles-orchestrator/references/api-reference.md';
-export const SURFACES = 'bin/lib/spec-lint/surfaces';
+export const SURFACES = 'cli/lib/spec-lint/surfaces';
 const LABEL = /\b(\d+\.\d+\.\d+)\+/g;
 const CALL = /\bsteps\.([A-Za-z_$][\w$]*)\s*\(/g;
 const TICK = /`([A-Za-z_$][\w$]*)(?:\([^`]*\))?`/g;

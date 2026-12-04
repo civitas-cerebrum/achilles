@@ -42,3 +42,5 @@ tests/e2e/.selector-development/
 docs/superpowers/
 .superpowers/
 test-results/
+# the pack-time forwarder for hooks installed by 0.2.1 and earlier (scripts/pack-compat.mjs)
+/bin/

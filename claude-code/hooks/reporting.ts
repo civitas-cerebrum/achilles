@@ -15,7 +15,7 @@ export async function playwrightRun($: EngineInterface, command: string, root: s
   for (const c of commands(command).commands) {
     const a = c.args
     const npmScript = (a[0] === 'npm' || a[0] === 'pnpm' || a[0] === 'yarn') && (a[1] === 'run' || a[1] === 'test') ? scripts[a[1] === 'run' ? (a[2] ?? '') : 'test'] : undefined
-    const isRun = (a[0] === 'playwright' && a[1] === 'test') || a[0] === 'achilles-self-repair' || (a[0] === 'node' && (a[1] ?? '').endsWith('bin/self-repair.mjs')) || (npmScript !== undefined && /playwright test|achilles-self-repair/.test(npmScript))
+    const isRun = (a[0] === 'playwright' && a[1] === 'test') || a[0] === 'achilles-self-repair' || (a[0] === 'node' && (a[1] ?? '').endsWith('cli/self-repair.mjs')) || (npmScript !== undefined && /playwright test|achilles-self-repair/.test(npmScript))
     if (!isRun) continue
     const out = a.find(x => x.startsWith('--output='))?.slice(9) ?? (a.includes('--output') ? a[a.indexOf('--output') + 1] : undefined)
     const json = c.assign.find(x => x.startsWith('PLAYWRIGHT_JSON_OUTPUT_NAME='))?.slice('PLAYWRIGHT_JSON_OUTPUT_NAME='.length)

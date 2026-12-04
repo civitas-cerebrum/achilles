@@ -7,9 +7,9 @@ import { readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { makeAjv } from '../../scripts/lib/ajv.mjs';
 import { REPO, tempRoot, writeProject } from './spec-lint-helpers.mjs';
-import { parseDiff } from '../../bin/lib/spec-lint/touched.mjs';
+import { parseDiff } from '../../cli/lib/spec-lint/touched.mjs';
 
-const BIN = path.join(REPO, 'bin', 'spec-lint.mjs');
+const BIN = path.join(REPO, 'cli', 'spec-lint.mjs');
 const validate = makeAjv().compile(JSON.parse(readFileSync(path.join(REPO, 'schemas', 'spec-lint-report.schema.json'), 'utf8')));
 const GIT_ENV = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_NOSYSTEM: '1', HOME: '/nonexistent' };
 const git = (root, ...a) => { const r = spawnSync('git', ['-C', root, ...a], { encoding: 'utf8', env: { ...process.env, ...GIT_ENV } }); assert.equal(r.status, 0, r.stderr); return r.stdout; };

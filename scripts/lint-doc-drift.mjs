@@ -15,7 +15,7 @@
 //  15 test-baseline       TB rule anchors and citations resolve; no skill restates a rule's normative sentence;
 //                         every mechanical rule has an achilles-spec-lint rule and fixtures
 //  16 since-labels        every "<version>+" label of the Steps API reference names the first published release
-//                         of its Steps methods (the shipped surfaces under bin/lib/spec-lint/surfaces/)
+//                         of its Steps methods (the shipped surfaces under cli/lib/spec-lint/surfaces/)
 //
 // Checks 3, 4, 7, 9 and 13 (hook manifest, role map, mandate ledger, activation
 // list, factory manifest) left with the bash hook runtime and the role kernel

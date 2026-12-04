@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const CLI = new URL('../../bin/selector-evidence.mjs', import.meta.url).pathname;
+const CLI = new URL('../../cli/selector-evidence.mjs', import.meta.url).pathname;
 
 test('the repository default comes from rules["selectors.evidence"].repository', () => {
   const d = mkdtempSync(join(tmpdir(), 'se-'));

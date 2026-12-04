@@ -29,7 +29,7 @@ index. Repeated elements carry `"list": true`. A candidate that matches two thin
 
 ## The tool
 
-`bin/selector-evidence.mjs` (bin `achilles-selector-evidence`):
+`cli/selector-evidence.mjs` (bin `achilles-selector-evidence`):
 
 ```
 npx achilles-selector-evidence --page <Page> --element <element> \

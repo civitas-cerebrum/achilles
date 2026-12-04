@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { lintProject, implementedRules } from '../../bin/lib/spec-lint/engine.mjs';
+import { lintProject, implementedRules } from '../../cli/lib/spec-lint/engine.mjs';
 import { FIXTURES, materialise, tempRoot } from './spec-lint-helpers.mjs';
 
 const CORPUS = path.join(FIXTURES, 'corpus');

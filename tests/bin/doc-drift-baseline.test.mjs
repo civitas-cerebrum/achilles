@@ -176,13 +176,13 @@ test('engine coverage: a mechanical rule needs an engine rule and a fixture dire
   assert.deepEqual(ruleKinds(book).map((r) => `${r.id} ${r.kind}`), ['TB-A1 mechanical', 'TB-G2 mechanical', 'TB-R1 judgment', 'TB-F2 mechanical and judgment']);
   const root = tree({
     [BASELINE]: book,
-    'bin/lib/spec-lint/rules/a.mjs': "export const RULES = [\n  { id: 'TB-A1', title: 'x' },\n  { id: 'TB-Z9', title: 'not in the book' },\n];\n",
+    'cli/lib/spec-lint/rules/a.mjs': "export const RULES = [\n  { id: 'TB-A1', title: 'x' },\n  { id: 'TB-Z9', title: 'not in the book' },\n];\n",
     'tests/bin/fixtures/spec-lint/TB-A1/ok-1.txt': 'x\n',
   });
   assert.deepEqual(engineCoverage(root), [
-    `${BASELINE}: TB-F2 is mechanical (mechanical and judgment) but no rule family under bin/lib/spec-lint/rules/ implements it`,
+    `${BASELINE}: TB-F2 is mechanical (mechanical and judgment) but no rule family under cli/lib/spec-lint/rules/ implements it`,
     'TB-F2 has no fixture directory tests/bin/fixtures/spec-lint/TB-F2/',
-    'bin/lib/spec-lint/rules: TB-Z9 is not a rule of skills/achilles-orchestrator/references/test-baseline.md',
+    'cli/lib/spec-lint/rules: TB-Z9 is not a rule of skills/achilles-orchestrator/references/test-baseline.md',
   ]);
 });
 

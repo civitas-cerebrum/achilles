@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { lintProject } from '../../bin/lib/spec-lint/engine.mjs';
+import { lintProject } from '../../cli/lib/spec-lint/engine.mjs';
 import { FIXTURES, REPO, loadFixture, compare, tempRoot, writeProject } from './spec-lint-helpers.mjs';
 import { ruleKinds, DEFERRED } from '../../scripts/lint/test-baseline.mjs';
 import { rmSync } from 'node:fs';
@@ -73,8 +73,8 @@ test('a register row\'s waiver cap counts every in-scope file, also when only so
 });
 
 test('every member call on a driver binding gets exactly one classification', async () => {
-  const { classifyRaw } = await import('../../bin/lib/spec-lint/rules/framework.mjs');
-  const { loadEquivalents } = await import('../../bin/lib/spec-lint/equivalents.mjs');
+  const { classifyRaw } = await import('../../cli/lib/spec-lint/rules/framework.mjs');
+  const { loadEquivalents } = await import('../../cli/lib/spec-lint/equivalents.mjs');
   const KNOWN = new Set(['locator', 'chain', 'accessor', 'sleep', 'eval', 'noeq', 'http', 'equiv', 'unlisted', 'computed']);
   const eq = loadEquivalents();
   const methods = new Set([...Object.keys(eq.methods), ...Object.keys(eq.http), ...eq.evaluate.methods, ...eq.noEquivalent.flatMap((e) => e.methods), 'locator', 'getByRole', 'first', 'context', 'waitForTimeout', 'emulateMedia', 'tap', 'fetch']);

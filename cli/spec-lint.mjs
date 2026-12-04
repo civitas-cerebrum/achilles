@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// bin/spec-lint.mjs — the test-code lint of the test baseline (skills/achilles-orchestrator/references/test-baseline.md).
+// cli/spec-lint.mjs — the test-code lint of the test baseline (skills/achilles-orchestrator/references/test-baseline.md).
 //
 //   achilles-spec-lint [paths…] [--json] [--quiet] [--budget-ms <n>]
 //                      [--staged | --base <ref>] [--suite] [--stdin] [--id-index [--check]]
 //
 // Lints every in-scope spec and support file of the project (or only the given paths) against the mechanical
-// rules the engine implements (bin/lib/spec-lint/rules/*.mjs). The project root is $CLAUDE_PROJECT_DIR, else
+// rules the engine implements (cli/lib/spec-lint/rules/*.mjs). The project root is $CLAUDE_PROJECT_DIR, else
 // the current directory; path arguments resolve against it. The Steps surface comes from the worktree's
 // node_modules, else a workspace root's above it (hoisted), else the main checkout's, else the snapshot shipped
 // for the pinned framework version (the project's own pin, else its workspace root's).

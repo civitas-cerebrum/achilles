@@ -1,5 +1,5 @@
 #!/bin/bash
-# Tests for the @known-defect no-rerun contract in bin/self-repair.mjs.
+# Tests for the @known-defect no-rerun contract in cli/self-repair.mjs.
 #
 # Not a hook — the rule is enforced in the repair driver itself, and this is
 # the repo's only test runner, so the contract is pinned here rather than left
@@ -8,7 +8,7 @@
 # reports, plus the report rendering.
 #
 # Canonical rule: skills/achilles-protocol/references/test-identity.md §2.
-DRIVER="$(cd "$HOOK_DIR/.." && pwd)/bin/self-repair.mjs"
+DRIVER="$(cd "$HOOK_DIR/.." && pwd)/cli/self-repair.mjs"
 
 tmp_into TMP_KD /tmp/self-repair-known-defect-XXXXXX
 

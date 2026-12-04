@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bin/scenario-lint.mjs — the scenario-block lint (rule specs.shape; skill requirement-intake).
+// cli/scenario-lint.mjs — the scenario-block lint (rule specs.shape; skill requirement-intake).
 //
 //   achilles-scenario-lint [files…] [--id <ID>] [--quiet] [--json]
 //

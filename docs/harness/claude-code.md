@@ -69,7 +69,7 @@ The [test baseline](../../skills/achilles-orchestrator/references/test-baseline.
 
 ## Switches and files
 
-Switches the shipped code reads (the `opt-in-surfaces` lint compares this table against `claude-code/`, `bin/`, `scripts/` and `reporter/`):
+Switches the shipped code reads (the `opt-in-surfaces` lint compares this table against `claude-code/`, `cli/`, `scripts/` and `reporter/`):
 
 | Switch | Effect |
 |---|---|
