@@ -340,6 +340,59 @@ test('refactor suite: prove refuses each way a spec can fail, and never leaves a
   git(root, 'checkout', '--', '.');
 });
 
+test('refactor suite: restore puts a given-up spec back with everything its rounds left behind, and refuses a committed one', () => {
+  const root = project();
+  addEntries(root);
+  mkdirSync(path.join(root, 'tests/e2e/flows'), { recursive: true });
+  writeFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), readFileSync(path.join(FIXTURE, 'refactored/tests/e2e/flows/tasks.ts.txt')));
+  git(root, 'add', '-A', 'tests');
+  git(root, 'commit', '-q', '-m', 'layer');
+  const legacy = readFileSync(path.join(root, E('complete')), 'utf8');
+  const layer = readFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), 'utf8');
+  // the round: a hidden branch in a new verb file, the shared module loosened, the spec staged
+  const bad = refactorOne(root, 'complete', 2, { edit: () => { overlay(root, 'bad/hidden-branch'); writeFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), `${layer}\n// loosened\n`); git(root, 'add', E('complete')); } });
+  assert.equal(bad.prove.status, 1);
+  assert.match(bad.prove.json.failures.join('\n'), /touched other files/);
+  assert.equal(existsSync(path.join(root, 'tests/e2e/flows/complete.ts')), true);
+  const wrong = check(root, ['restore', E('complete'), '--pin', `${R}/pins/tasks-delete.json`]);
+  assert.equal(wrong.status, 2);
+  const back = check(root, ['restore', E('complete'), '--pin', bad.pin, '--json']);
+  assert.equal(back.status, 0, back.err);
+  assert.deepEqual(back.json.removed, ['tests/e2e/flows/complete.ts']);
+  assert.deepEqual(back.json.restored.sort(), ['tests/e2e/flows/tasks.ts', E('complete')].sort());
+  assert.equal(readFileSync(path.join(root, E('complete')), 'utf8'), legacy);
+  assert.equal(readFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), 'utf8'), layer);
+  assert.equal(existsSync(path.join(root, 'tests/e2e/flows/complete.ts')), false);
+  assert.equal(git(root, 'status', '--porcelain'), '');
+  // the next spec is proved in a tree the failed one no longer touches
+  const next = refactorOne(root, 'filter', 3);
+  assert.equal(next.prove.status, 0, JSON.stringify(next.prove.json && next.prove.json.failures));
+  commitSpec(root, 'filter');
+  // a spec that was committed is not restored: it is reverted
+  const late = check(root, ['restore', E('filter'), '--pin', next.pin]);
+  assert.equal(late.status, 1);
+  assert.match(late.err, /committed since/);
+});
+
+test('refactor suite: a seeded run that fails before its check is run once more; one that keeps failing there is not a proof', () => {
+  const root = project();
+  addEntries(root);
+  mkdirSync(path.join(root, 'tests/e2e/flows'), { recursive: true });
+  writeFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), readFileSync(path.join(FIXTURE, 'refactored/tests/e2e/flows/tasks.ts.txt')));
+  git(root, 'add', '-A', 'tests');
+  git(root, 'commit', '-q', '-m', 'layer');
+  const once = refactorOne(root, 'filter', 2, { extra: { FAKE_RUNNER_STUMBLE: 'once' } });
+  assert.equal(once.prove.status, 0, JSON.stringify(once.prove.json && once.prove.json.failures));
+  const rows = once.prove.json.seeded.tests.flatMap((t) => t.checks.filter((c) => c.result !== 'not-seeded'));
+  assert.equal(rows.filter((c) => c.retried).length, 1);
+  assert.ok(rows.every((c) => c.result === 'bites'));
+  git(root, 'checkout', '--', '.');
+  const always = refactorOne(root, 'duplicate', 3, { extra: { FAKE_RUNNER_STUMBLE: 'always' } });
+  assert.equal(always.prove.status, 1);
+  assert.match(always.prove.json.failures.join('\n'), /red-elsewhere/);
+  assert.equal(readFileSync(path.join(root, E('duplicate')), 'utf8'), readFileSync(path.join(FIXTURE, `refactored/${E('duplicate')}.txt`), 'utf8'));
+});
+
 test('refactor suite: a check that cannot fail is found by the seeded run', () => {
   const root = project();
   addEntries(root);

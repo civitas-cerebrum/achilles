@@ -77,17 +77,23 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
       for (const c of checks.filter((x) => !x.bite)) row.checks.push({ text: c.text, line: c.line, result: 'not-seeded', what: c.via.length ? `the check is in ${c.via.join(' → ')}` : c.guards.length ? `the check runs under ${c.guards.join(', ')}` : 'the expectation is not a literal in the test body' });
       if (!seedable.length) { row.reason = checks.length ? 'no check of the test compares with a literal written in the test body' : 'the test has no check'; continue; }
       for (const c of max > 0 ? seedable.slice(-max) : seedable) {
-        writeFileSync(abs, original.slice(0, c.bite.start) + c.bite.text + original.slice(c.bite.end));
-        let run;
-        try { run = runSpec({ root, runner, target: `${rel}:${t.line}`, timeoutMs }); } finally { restore(); }
-        const res = run.tests.find((x) => x.title === t.title && x.line === t.line) || run.tests.find((x) => x.title === t.title) || run.tests[0];
-        let result; let detail = null;
-        if (!res) { result = 'no-result'; detail = run.error || 'the run reported no test'; }
-        else if (res.status === 'passed') result = 'survives';
-        else if (res.status === 'skipped') { result = 'no-result'; detail = 'the test was skipped'; }
-        else if (!res.errorLines.length || res.errorLines.some((l) => l >= c.line && l <= (c.endLine || c.line))) result = 'bites';
-        else { result = 'red-elsewhere'; detail = `the run failed at line ${res.errorLines.join(', ')}, not at the seeded check on line ${c.line}`; }
-        row.checks.push({ text: c.text, line: c.line, result, what: c.bite.what, ...(detail ? { detail } : {}) });
+        const seedOnce = () => {
+          writeFileSync(abs, original.slice(0, c.bite.start) + c.bite.text + original.slice(c.bite.end));
+          let run;
+          try { run = runSpec({ root, runner, target: `${rel}:${t.line}`, timeoutMs }); } finally { restore(); }
+          const res = run.tests.find((x) => x.title === t.title && x.line === t.line) || run.tests.find((x) => x.title === t.title) || run.tests[0];
+          if (!res) return { result: 'no-result', detail: run.error || 'the run reported no test' };
+          if (res.status === 'passed') return { result: 'survives', detail: null };
+          if (res.status === 'skipped') return { result: 'no-result', detail: 'the test was skipped' };
+          if (!res.errorLines.length || res.errorLines.some((l) => l >= c.line && l <= (c.endLine || c.line))) return { result: 'bites', detail: null };
+          return { result: 'red-elsewhere', detail: `the run failed at line ${res.errorLines.join(', ')}, not at the seeded check on line ${c.line}` };
+        };
+        let { result, detail } = seedOnce();
+        // a run that failed before it reached the seeded check, or reported nothing, says nothing about the
+        // check: it is run once more, and the second result stands (a check that survives is never run again)
+        let retried = false;
+        if (result === 'red-elsewhere' || result === 'no-result') { retried = true; ({ result, detail } = seedOnce()); }
+        row.checks.push({ text: c.text, line: c.line, result, what: c.bite.what, ...(detail ? { detail } : {}), ...(retried ? { retried: true } : {}) });
       }
       row.shown = row.checks.some((c) => c.result === 'bites');
       if (!row.shown) row.reason = 'no seeded wrong expectation turned the test red';

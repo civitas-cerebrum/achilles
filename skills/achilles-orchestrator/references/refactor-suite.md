@@ -87,4 +87,4 @@ Your brief names one spec, its pin, the plan and the shared layer. You edit that
 | `action-dropped`, `call-dropped` | an unconditional action or helper call is gone | put it back, or claim it with the reason |
 | `unplanned-helper`, `single-use-helper`, `undeclared-branch` | the test reaches a helper or verb the plan does not have, one only it uses, or a planned verb that branches without saying so | inline it, or return for a re-plan |
 | `claim-refused` | a claim names something not in the record, or tries to excuse what the code shows | remove the claim and fix the test |
-| `to review` lines | a dropped conditional action, a conditional action that moved into a verb, an added test, a test that was generated, each used claim | the reviewer rules on each |
+| `to review` lines | a dropped conditional action, a conditional action that moved into a verb, an added test, a test whose title changed under the same id, a test that was generated, each used claim | the reviewer rules on each: an added test and a changed title are a `fail` unless the claims give a reason the reviewer accepts |

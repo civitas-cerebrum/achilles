@@ -209,6 +209,15 @@ test('compare: a check moved before the action it followed is refused', () => {
   assert.deepEqual(kinds(r), ['check-reordered']);
 });
 
+test('compare: a title that changed under the same id is listed for review; the same words are not', () => {
+  const body = `  await steps.verifyText('total', 'CartPage', '12.00');`;
+  const same = cmp(T(body), T(body, 'CRT-0001 · The total  is shown @smoke'));
+  assert.deepEqual(same.review.map((v) => v.kind), []);
+  const vague = cmp(T(body), T(body, 'CRT-0001 · totals work'));
+  assert.deepEqual(kinds(vague), []);
+  assert.deepEqual(vague.review.map((v) => `${v.kind}: ${v.text}`), ['test-retitled: "the total is shown" → "totals work"']);
+});
+
 test('compare: an unconditional action that went missing needs a claim; a conditional one is listed for review', () => {
   const noFill = after(GOOD, `  await steps.navigateTo('/cart');\n  await steps.click('pay', 'CartPage');`);
   assert.deepEqual(kinds(cmp(BEFORE, noFill)), ['action-dropped']);

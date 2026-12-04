@@ -20,6 +20,9 @@
 //       the whole proof of one refactored spec: the lint (no blocking finding in the file), the comparison, the
 //       live run against the pinned results, and one seeded wrong expectation per check that must turn the
 //       test red; a green test none of whose checks could be seeded is not proved unless the claims say why
+//   achilles-refactor-check restore <spec> --pin <pin.json>
+//       a spec given up after the round limit, put back: the spec as the pin recorded it, and everything else
+//       the rounds left in the tree (changed files restored, new files removed)
 //   achilles-refactor-check audit <state.json>
 //       every file a run recorded as done, re-derived from the commits: its own commit, the pin of the content
 //       before it, the comparison recomputed, the proof and the review verdict of the content committed
@@ -42,7 +45,7 @@ import { runSpec, standings, biteCheck, DEFAULT_RUNNER } from './lib/refactor-ch
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOC = 'skills/achilles-orchestrator/workflows/refactor-suite.md';
-const USAGE = 'achilles-refactor-check ledger [specs…] [--out <f>] | plan <plan.json> --ledger <f> [--tree [--final]] [--render <f>] | pin <spec> --out <f> [--runner "<cmd>"] [--no-run] | compare <spec> --base <ref> [--was <path>] [--claims <f>] [--plan <f>] | prove <spec> --pin <f> --out <f> [--claims <f>] [--plan <f>] [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>] | audit <state.json>   (each takes --json)';
+const USAGE = 'achilles-refactor-check ledger [specs…] [--out <f>] | plan <plan.json> --ledger <f> [--tree [--final]] [--render <f>] | pin <spec> --out <f> [--runner "<cmd>"] [--no-run] | compare <spec> --base <ref> [--was <path>] [--claims <f>] [--plan <f>] | prove <spec> --pin <f> --out <f> [--claims <f>] [--plan <f>] [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>] | restore <spec> --pin <f> | audit <state.json>   (each takes --json)';
 const SPEC_FILE = /\.(spec|test)\.[cm]?[jt]sx?$/;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'evidence', 'inspect', 'perf', 'test-results', 'playwright-report', '.achilles']);
 
@@ -468,6 +471,30 @@ function auditCmd(root, a) {
   return out.ok ? 0 : 1;
 }
 
+/**
+ * Puts a spec the run gave up on back as it was pinned, with everything else the rounds left behind. The
+ * run started from a clean tree and commits each spec alone, so whatever differs from HEAD now is of the
+ * rounds of this spec: changed files go back to HEAD, files git does not know (and does not ignore) are removed.
+ */
+function restoreCmd(root, a) {
+  if (a._.length !== 1 || !a.pin) throw new Usage('restore needs one spec file and --pin <pin.json>');
+  const rel = relOf(root, a._[0]);
+  const pin = readJson(path.resolve(root, a.pin), 'the pin');
+  if (pin.file !== rel) return fail(2, `the pin is of ${pin.file}, not of ${rel}`, 'name the pin written for this spec');
+  const head = tryGit(root, 'rev-parse', 'HEAD');
+  if (!head || blobAt(root, head, rel) !== pin.objectId) return fail(1, `${rel} at HEAD is not the content the pin recorded: the spec was committed since`, 'a committed spec is taken back with git revert (workflow stage 5), not restored');
+  const changed = git(root, 'diff', '--name-only', '--relative', 'HEAD').split('\n').filter(Boolean);
+  const added = git(root, 'ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean);
+  if (changed.length) git(root, 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...changed);
+  for (const p of added) rmSync(path.join(root, p), { force: true });
+  const left = [...git(root, 'diff', '--name-only', '--relative', 'HEAD').split('\n'), ...git(root, 'ls-files', '--others', '--exclude-standard').split('\n')].filter(Boolean);
+  const result = { ok: !left.length, file: rel, restored: changed, removed: added, left };
+  if (a.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  else process.stdout.write(`refactor-check restore: ${rel} is as it was pinned; ${changed.length} changed file(s) restored${changed.length ? ` (${changed.join(', ')})` : ''}, ${added.length} new file(s) removed${added.length ? ` (${added.join(', ')})` : ''}\n`);
+  if (left.length) return fail(1, `the tree still differs from HEAD in ${left.join(', ')}`, 'restore or remove these by hand, then go on');
+  return 0;
+}
+
 function main(argv) {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === '--help' || cmd === '-h') { process.stdout.write(`${USAGE}\n`); return cmd ? 0 : 2; }
@@ -479,6 +506,7 @@ function main(argv) {
     if (cmd === 'pin') return pinCmd(root, a);
     if (cmd === 'compare') return compareCmd(root, a);
     if (cmd === 'prove') return proveCmd(root, a);
+    if (cmd === 'restore') return restoreCmd(root, a);
     if (cmd === 'audit') return auditCmd(root, a);
     throw new Usage(`unknown command ${cmd}`);
   } catch (e) {

@@ -58,7 +58,10 @@ function pairTests(before, after, claims, problems, review) {
     const a = (b.id && after.tests.find((t) => t.id === b.id && !usedAfter.has(t.key)))
       || after.tests.find((t) => !usedAfter.has(t.key) && t.key === b.key)
       || after.tests.find((t) => !usedAfter.has(t.key) && stripId(t.title) === stripId(b.title) && stripId(b.title) !== '');
-    if (a) take(b, [a], 'same');
+    if (!a) continue;
+    take(b, [a], 'same');
+    // the id held the pair together while the words changed: the title is what a red run reports
+    if (stripId(a.title) !== stripId(b.title)) review.push({ kind: 'test-retitled', test: b.key, text: `"${stripId(b.title)}" → "${stripId(a.title)}"`, reason: 'the title names what the test proves: a refactor keeps it, or the claims say why it changed' });
   }
   for (const k of left) {
     const b = before.tests.find((t) => t.key === k);
