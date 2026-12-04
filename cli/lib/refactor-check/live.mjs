@@ -46,7 +46,7 @@ export function runSpec({ root, runner = DEFAULT_RUNNER, target, repeat = 1, tim
 /** The standing of a test from its run: green, known-red, sentinel (expected to fail and failing) or skipped. */
 export const standing = (t) => (!t ? 'not-run' : t.status === 'skipped' ? 'skipped' : t.sentinel ? (t.status === 'failed' ? 'sentinel' : 'sentinel-passed') : t.status === 'passed' ? 'green' : 'known-red');
 
-const byTitle = (run, test) => run.tests.find((x) => x.title === test.title && (x.line === test.line || true));
+const byTitle = (run, test) => run.tests.find((x) => x.title === test.title && x.line === test.line) || run.tests.find((x) => x.title === test.title);
 
 /** The results of a run, per test of a record. */
 export function standings(record, run) {
@@ -80,7 +80,7 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
         writeFileSync(abs, original.slice(0, c.bite.start) + c.bite.text + original.slice(c.bite.end));
         let run;
         try { run = runSpec({ root, runner, target: `${rel}:${t.line}`, timeoutMs }); } finally { restore(); }
-        const res = run.tests.find((x) => x.title === t.title) || run.tests[0];
+        const res = run.tests.find((x) => x.title === t.title && x.line === t.line) || run.tests.find((x) => x.title === t.title) || run.tests[0];
         let result; let detail = null;
         if (!res) { result = 'no-result'; detail = run.error || 'the run reported no test'; }
         else if (res.status === 'passed') result = 'survives';

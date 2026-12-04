@@ -197,6 +197,10 @@
     {
       "repeat": "S5",
       "why": "deleting the task is the action under test of both tests in the file"
+    },
+    {
+      "repeat": "R14",
+      "why": "the h1 is the element TasksPage.heading already names: stated as a selector claim in that spec"
     }
   ]
 }

@@ -5,8 +5,9 @@
 //
 // The reader is a small static interpreter: it follows the test body in order, steps into the helpers, verbs,
 // page-object methods, hooks and fixtures it can resolve (same file or a relative import), substitutes literal
-// arguments, unrolls loops over literal lists, and marks everything that runs under a branch, a loop it cannot
-// unroll, a try with a catch, a `.catch(…)`, a soft expectation or an optional step as guarded. What it
+// arguments, unrolls loops over literal lists, and marks as guarded everything that runs under a branch, after a
+// conditional return, in a loop it cannot unroll, in a try with a catch, behind a `.catch(…)`, in a settled or raced
+// promise, in a call that is not awaited, or as a soft expectation or an optional step. What it
 // cannot resolve is recorded as an opaque call or an `expr:` value, never guessed.
 import path from 'node:path';
 import { parserFor, parseCode, unwrap, isMember, isCall, isFn, propName } from '../spec-lint/ast.mjs';
@@ -121,7 +122,7 @@ export class Extractor {
     if (text === null || text === undefined) { this.modules.set(rel, null); return null; }
     let ast;
     try { ast = parseCode(this.parser, text, rel); } catch (e) { const m = { rel, text, error: e.message }; this.modules.set(rel, m); return m; }
-    const mod = { rel, text, ast, scope: new Scope(), exports: new Map(), stars: [], names: testBindings(ast) };
+    const mod = { rel, text, ast, scope: new Scope(), exports: new Map(), stars: [], names: testBindings(ast), assigned: assignedNames(ast) };
     this.modules.set(rel, mod);
     this.bindModule(mod);
     return mod;
@@ -248,12 +249,27 @@ export class Extractor {
 
   push(cx, entry, node) {
     if (!cx.record) return;
-    const e = { ...entry, guards: [...new Set([...(entry.guards || []), ...cx.guards])], via: [...cx.via], line: cx.pos.site ?? node.loc.start.line, ...(cx.pos.site === null && entry.type === "check" ? { endLine: node.loc.end.line } : {}) };
+    const e = { ...entry, guards: [...new Set([...(entry.guards || []), ...cx.guards, ...(cx.pos.floating && !entry.sync && entry.type !== 'wait' ? ['unawaited'] : [])])], via: [...cx.via], line: cx.pos.site ?? node.loc.start.line, ...(cx.pos.site === null && entry.type === "check" ? { endLine: node.loc.end.line } : {}) };
     if (cx.via.length || e.guards.length || cx.mod.rel !== cx.spec || !e.bite || e.bite.start === undefined) delete e.bite;
+    delete e.sync;
     cx.out.push(e);
   }
 
-  guarded(cx, kind, fn) { cx.guards.push(kind); try { return fn(); } finally { cx.guards.pop(); } }
+  guarded(cx, kind, fn) {
+    cx.guards.push(kind);
+    try { return fn(); } finally {
+      cx.guards.pop();
+      // a return, break or continue inside the guarded part makes the rest of the function conditional
+      if (cx.frame && cx.frame.exit && !cx.frame.tainted) { cx.frame.tainted = true; cx.guards.push('early-exit'); }
+    }
+  }
+
+  /** A return, break or continue: under a condition, it decides whether what follows it runs. */
+  exits(cx) {
+    if (!cx.frame) return;
+    if (cx.guards.length > cx.frame.base) cx.frame.exit = true;
+    else if (!cx.frame.tainted) { cx.frame.tainted = true; cx.guards.push('unreachable'); }
+  }
 
   stepsTarget(cx, elV, pageV, elNode, pageNode) {
     if (elV && pageV && elV.t === 'lit' && pageV.t === 'lit' && typeof elV.v === 'string' && typeof pageV.v === 'string') {
@@ -271,7 +287,7 @@ export class Extractor {
     node = unwrap(node);
     if (!node) return L(undefined);
     switch (node.type) {
-      case 'AwaitExpression': return this.ev(node.argument, cx);
+      case 'AwaitExpression': { const was = cx.pos.floating; cx.pos.floating = false; try { return this.ev(node.argument, cx); } finally { cx.pos.floating = was; } }
       case 'StringLiteral': case 'NumericLiteral': case 'BooleanLiteral': return L(node.value);
       case 'NullLiteral': return L(null);
       case 'RegExpLiteral': return L({ re: node.pattern, flags: node.flags });
@@ -299,8 +315,12 @@ export class Extractor {
       }
       case 'ArrayExpression': {
         const items = [];
+        const direct = cx.pos.inAll === node; // the list handed straight to an awaited Promise.all
         for (const e of node.elements) {
-          if (e && e.type === 'SpreadElement') { const s = this.ev(e.argument, cx); if (s.t === 'arr') items.push(...s.items); else items.push(U('…')); } else items.push(e ? this.ev(e, cx) : L(undefined));
+          if (e && e.type === 'SpreadElement') { const s = this.ev(e.argument, cx); if (s.t === 'arr') items.push(...s.items); else items.push(U('…')); continue; }
+          const was = cx.pos.floating;
+          if (e && !direct && cx.isAsync !== undefined && isCall(unwrap(e))) cx.pos.floating = true;
+          try { items.push(e ? this.ev(e, cx) : L(undefined)); } finally { cx.pos.floating = was; }
         }
         return { t: 'arr', items };
       }
@@ -312,8 +332,12 @@ export class Extractor {
         return U(this.src(cx, node));
       }
       case 'UnaryExpression': {
-        const a = this.ev(node.argument, cx);
+        const wasF = cx.pos.floating;
+        if (node.operator === 'void' && cx.isAsync !== undefined) cx.pos.floating = true; // a discarded promise is never awaited
+        let a;
+        try { a = this.ev(node.argument, cx); } finally { cx.pos.floating = wasF; }
         if (node.operator === '-' && a.t === 'lit' && typeof a.v === 'number') return L(-a.v);
+        if (node.operator === 'void') return L(undefined);
         if (node.operator === '!' && a.t === 'lit' && typeof a.v === 'boolean') return L(!a.v);
         return U(this.src(cx, node));
       }
@@ -332,7 +356,8 @@ export class Extractor {
       case 'AssignmentExpression': {
         const v = this.ev(node.right, cx);
         const left = unwrap(node.left);
-        if (left.type === 'Identifier') cx.scope.assign(left.name, v);
+        if (left.type === 'Identifier') cx.scope.assign(left.name, cx.mod.assigned.has(left.name) ? U(left.name) : v);
+        else if (left.type === 'ArrayPattern' || left.type === 'ObjectPattern') for (const name of patternNames(left)) cx.scope.assign(name, U(name));
         else if (isMember(left)) { const o = this.ev(left.object, cx); const k = propName(left); if (k !== null && o.t === 'inst') o.fields.set(k, v); else if (k !== null && o.t === 'obj') o.props.set(k, v); }
         return v;
       }
@@ -418,7 +443,7 @@ export class Extractor {
       return U(label || 'call');
     }
     const scope = new Scope(f.scope);
-    const sub = { ...cx, mod: f.mod, scope, thisVal: self ?? f.thisVal, frame: { ret: undefined } };
+    const sub = { ...cx, mod: f.mod, scope, thisVal: self ?? f.thisVal, frame: { ret: undefined, base: cx.guards.length }, isAsync: !!f.node.async };
     f.node.params.forEach((p, i) => this.bind(p, args[i], sub, i, args));
     cx.stack.push(f.node);
     if (label) { cx.via.push(label); if (cx.record) this.helperHomes.set(label, f.mod.rel); }
@@ -429,6 +454,7 @@ export class Extractor {
       else sub.frame.ret = this.ev(f.node.body, sub);
     } finally {
       cx.stack.pop();
+      cx.guards.length = sub.frame.base; // an early exit's guard ends with the function
       if (label) cx.via.pop();
       if (sited !== null) cx.pos.site = null;
     }
@@ -462,13 +488,32 @@ export class Extractor {
   exec(st, cx) {
     if (!st) return;
     switch (st.type) {
-      case 'VariableDeclaration': for (const d of st.declarations) this.bind(d.id, d.init ? this.ev(d.init, cx) : L(undefined), cx); return;
-      case 'ExpressionStatement': this.ev(st.expression, cx); return;
-      case 'ReturnStatement': { const v = st.argument ? this.ev(st.argument, cx) : L(undefined); if (cx.frame && cx.frame.ret === undefined) cx.frame.ret = v; return; }
+      case 'VariableDeclaration':
+        for (const d of st.declarations) {
+          // a call whose promise is kept in a variable is not awaited here
+          const floating = cx.isAsync && d.init && isCall(unwrap(d.init)) && !cx.pos.floating;
+          if (floating) cx.pos.floating = true;
+          let v;
+          try { v = d.init ? this.ev(d.init, cx) : L(undefined); } finally { if (floating) cx.pos.floating = false; }
+          this.bind(d.id, v, cx);
+          // a variable that is assigned again anywhere in the file has no value the reader can rely on
+          if (st.kind !== 'const') for (const name of patternNames(d.id)) if (cx.mod.assigned.has(name)) cx.scope.set(name, U(name));
+        }
+        return;
+      case 'ExpressionStatement': {
+        const floating = cx.isAsync && isCall(unwrap(st.expression)) && !cx.pos.floating;
+        if (floating) cx.pos.floating = true;
+        try { this.ev(st.expression, cx); } finally { if (floating) cx.pos.floating = false; }
+        return;
+      }
+      case 'ReturnStatement': { const v = st.argument ? this.ev(st.argument, cx) : L(undefined); if (cx.frame && cx.frame.ret === undefined) cx.frame.ret = v; this.exits(cx); return; }
+      case 'BreakStatement': case 'ContinueStatement': this.exits(cx); return;
       case 'IfStatement': this.ev(st.test, cx); this.guarded(cx, 'branch', () => { this.exec(st.consequent, cx); this.exec(st.alternate, cx); }); return;
       case 'SwitchStatement': this.ev(st.discriminant, cx); this.guarded(cx, 'branch', () => { for (const c of st.cases) this.block(c.consequent, cx); }); return;
       case 'TryStatement':
-        if (st.handler) { this.guarded(cx, 'try', () => this.exec(st.block, cx)); this.guarded(cx, 'catch', () => this.exec(st.handler.body, cx)); } else this.exec(st.block, cx);
+        if (st.handler) { this.guarded(cx, 'try', () => this.exec(st.block, cx)); this.guarded(cx, 'catch', () => this.exec(st.handler.body, cx)); }
+        else if (st.finalizer && hasExit(st.finalizer)) this.guarded(cx, 'try', () => this.exec(st.block, cx)); // a return in finally discards the failure
+        else this.exec(st.block, cx);
         this.exec(st.finalizer, cx);
         return;
       case 'ForOfStatement': {
@@ -506,13 +551,16 @@ export class Extractor {
       // a swallowed rejection: everything the chain did is conditional
       if (p === 'catch') { this.guarded(cx, 'catch', () => this.ev(callee.object, cx)); return U(this.src(cx, node)); }
       if (p === 'then' || p === 'finally') {
-        const v = this.ev(callee.object, cx);
+        const v = p === 'then' && node.arguments.length > 1 ? this.guarded(cx, 'catch', () => this.ev(callee.object, cx)) : this.ev(callee.object, cx);
         const a = args();
         if (a[0] && a[0].t === 'fn') this.invoke(a[0], [v], cx, null, node);
         if (a[1] && a[1].t === 'fn') this.guarded(cx, 'catch', () => this.invoke(a[1], [], cx, null, node));
         return U(this.src(cx, node));
       }
     }
+    const calleeText = isMember(callee) ? this.src(cx, callee) : '';
+    if (calleeText === 'Promise.all' && node.arguments[0] && unwrap(node.arguments[0]).type === 'ArrayExpression' && !cx.pos.floating) { cx.pos.inAll = unwrap(node.arguments[0]); try { args(); } finally { cx.pos.inAll = null; } return U(calleeText); }
+    if (/^Promise\.(allSettled|race|any)$/.test(calleeText)) { this.guarded(cx, calleeText === 'Promise.allSettled' ? 'settled' : 'race', () => args()); return U(calleeText); }
     const f = this.ev(callee, cx);
     switch (f.t) {
       case 'fn': return this.invoke(f, args(), cx, f.name || calleeName(callee), node);
@@ -542,7 +590,7 @@ export class Extractor {
       case 'expect': {
         const a = argsOf();
         if (p === 'soft') return { t: 'expectation', subject: a[0] ?? U('?'), node: node.arguments[0], not: false, soft: true };
-        if (p === 'poll') { const v = a[0] && a[0].t === 'fn' ? this.invoke(a[0], [], cx, null, node) : (a[0] ?? U('?')); return { t: 'expectation', subject: v, node: node.arguments[0], not: false, soft: false }; }
+        if (p === 'poll') { const v = a[0] && a[0].t === 'fn' ? this.invoke(a[0], [], cx, null, node) : (a[0] ?? U('?')); return { t: 'expectation', subject: v, node: node.arguments[0], not: false, soft: false, poll: true }; }
         return U(text());
       }
       case 'expectation': return this.expectCall(o, p, node, cx, argsOf());
@@ -563,7 +611,7 @@ export class Extractor {
         if (p === 'includes' || p === 'indexOf') return U(text());
         return U(text());
       }
-      case 'read': { argsOf(); return ['trim', 'toString', 'toLowerCase', 'toUpperCase'].includes(p) ? o : (p === 'length' ? o : { ...o, derived: `${o.derived || ''}.${p}(…)` }); }
+      case 'read': { argsOf(); return p === 'toString' ? o : { ...o, derived: `${o.derived || ''}.${p}(…)` }; }
       case 'lit': {
         const a = argsOf();
         if (typeof o.v === 'string' && a.every((x) => x.t === 'lit')) {
@@ -573,6 +621,10 @@ export class Extractor {
       }
       default: {
         const a = argsOf();
+        if (['skip', 'fixme', 'fail'].includes(p) && /(testInfo|info\(\)|^step|\.step)$/i.test(this.src(cx, unwrap(unwrap(node.callee).object)))) {
+          if (cx.record) cx.modifiers.push({ kind: p, conditional: node.arguments.length > 0 || cx.guards.length > 0, text: this.src(cx, node), line: node.loc.start.line });
+          return L(undefined);
+        }
         if (o.t === 'unknown' && /^Promise$/.test(o.text || '')) return U(text());
         if (['forEach', 'map'].includes(p) && a[0] && a[0].t === 'fn') { this.guarded(cx, 'loop', () => this.invoke(a[0], [], cx, null, node)); return U(text()); }
         for (const v of a) if (v.t === 'fn' && (carries(o) || a.some(carries))) this.guarded(cx, 'callback', () => this.invoke(v, [], cx, null, node));
@@ -636,7 +688,12 @@ export class Extractor {
 
   locCall(o, p, node, cx, a, shift = 0) {
     if (LOCATOR_CTORS.has(p)) return this.locator(o, p, node, cx, a);
-    if (LOCATOR_PICKS.has(p)) return o;
+    if (LOCATOR_PICKS.has(p)) {
+      if (p === 'last') return { t: 'loc', sel: `${o.sel}[last]` };
+      if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? o : { t: 'loc', sel: `${o.sel}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
+      if (p === 'or' || p === 'and') return { t: 'loc', sel: `${o.sel}[${p}=${a[0] && a[0].t === 'loc' ? a[0].sel : '?'}]` };
+      return o;
+    }
     if (p === 'filter') { const h = a[0] && a[0].t === 'obj' ? (a[0].props.get('hasText') || a[0].props.get('has')) : null; return { t: 'loc', sel: `${o.sel}[filter=${h ? expectedText(h, null, () => '') : this.src(cx, node.arguments[0] || node)}]` }; }
     if (ACTION_KIND[p]) {
       const valued = ['fill', 'type', 'pressSequentially', 'press', 'selectOption', 'setInputFiles', 'dispatchEvent'].includes(p);
@@ -658,7 +715,7 @@ export class Extractor {
   // A check record. `m` describes the literal the bite check may change.
   check(cx, node, c, m) {
     const text = `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.target} ${c.expected}`.trim();
-    this.push(cx, { type: 'check', family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : {}) }, node);
+    this.push(cx, { type: 'check', ...(cx.pos.syncExpect ? { sync: true } : {}), family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : {}) }, node);
   }
 
   mutation(cx, argNode, methodNode) {
@@ -671,8 +728,16 @@ export class Extractor {
     if (n.type === 'NumericLiteral') return { start: n.start, end: n.end, text: String(n.value + 1), what: `expected ${n.value} changed to ${n.value + 1}` };
     if (n.type === 'BooleanLiteral') return { start: n.start, end: n.end, text: String(!n.value), what: `expected ${n.value} flipped` };
     if (n.type === 'RegExpLiteral') return { start: n.start, end: n.end, text: '/seeded wrong expectation that matches nothing/', what: 'expected pattern changed' };
+    if (n.type !== 'ObjectExpression') {
+      // a constant, a template or a concatenation the reader resolved: the use is replaced by a wrong literal
+      const v = this.ev(n, { ...cx, record: false });
+      if (v.t === 'lit' && typeof v.v === 'string') return { start: n.start, end: n.end, text: JSON.stringify(`${v.v} (seeded wrong)`), what: 'expected text changed' };
+      if (v.t === 'lit' && typeof v.v === 'number') return { start: n.start, end: n.end, text: String(v.v + 1), what: `expected ${v.v} changed to ${v.v + 1}` };
+      if (v.t === 'lit' && typeof v.v === 'boolean') return { start: n.start, end: n.end, text: String(!v.v), what: `expected ${v.v} flipped` };
+    }
     if (n.type === 'ObjectExpression') for (const pr of n.properties) {
       const k = propKeyOf(pr);
+      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type !== 'NumericLiteral') { const pv = this.ev(pr.value, { ...cx, record: false }); if (pv.t === 'lit' && typeof pv.v === 'number') return { start: pr.value.start, end: pr.value.end, text: String(pv.v + (k === 'exactly' ? 1 : 100000)), what: `${k} ${pv.v} raised` }; }
       if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: String(v.value + (k === 'exactly' ? 1 : 100000)), what: `${k} ${v.value} raised` }; }
       if (pr.type === 'ObjectProperty' && ['lessThan', 'atMost', 'max'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: '0', what: `${k} ${v.value} lowered to 0` }; }
     }
@@ -682,6 +747,13 @@ export class Extractor {
   swap(nameNode, to, what) { return nameNode ? { start: nameNode.start, end: nameNode.end, text: to, what } : null; }
 
   expectCall(e, matcher, node, cx, a) {
+    // an expectation on a value already read is synchronous; one on a locator, the page, a function or a poll is awaited
+    const was = cx.pos.syncExpect;
+    cx.pos.syncExpect = !e.poll && !['loc', 'page', 'fn'].includes(e.subject.t);
+    try { return this.expectOne(e, matcher, node, cx, a); } finally { cx.pos.syncExpect = was; }
+  }
+
+  expectOne(e, matcher, node, cx, a) {
     const s = e.subject;
     const src = (n) => this.src(cx, n);
     const exp = (i = 0) => expectedText(a[i], node.arguments[i], src);
@@ -692,7 +764,7 @@ export class Extractor {
     const m0 = () => this.mutation(cx, node.arguments[0]);
     const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, e.not ? null : this.swap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`));
     const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, m0());
-    if (matcher === 'toPass') { if (s.t === 'fn') this.invoke(s, [], cx, null, node); return L(undefined); }
+    if (matcher === 'toPass') { if (s.t === 'fn') { const fl = cx.pos.floating; const sy = cx.pos.syncExpect; cx.pos.syncExpect = false; try { this.invoke(s, [], cx, null, node); } finally { cx.pos.floating = fl; cx.pos.syncExpect = sy; } } return L(undefined); }
     if (s.t === 'loc') {
       const t = s.sel;
       switch (matcher) {
@@ -829,7 +901,10 @@ export class Extractor {
     const N = node.arguments;
     const src = (n) => this.src(cx, n);
     if (p === 'ifVisible') return { ...o, optional: true };
-    if (['first', 'last', 'nth', 'random', 'byText', 'findByText', 'byAttribute', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]` } : o;
+    if (p === 'last' || p === 'random') return { ...o, target: `${o.target}[${p}]` };
+    if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? o : { ...o, target: `${o.target}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
+    if (p === 'byAttribute') return { ...o, target: `${o.target}[filter=${N.map((n, i) => expectedText(a[i], n, src)).join(',')}]` };
+    if (['first', 'byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]` } : o;
     const guards = o.optional ? ['optional'] : undefined;
     const t = { target: o.target, ref: o.ref };
     const c = (family, expected, strength, m) => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, guards }, m);
@@ -924,7 +999,8 @@ export class Extractor {
       const setup = []; const body = []; const teardown = [];
       const run = (fn, sink, label, isBody) => {
         const bag = new Map();
-        const sub = { ...cx, scope: new Scope(t.frame.scope), out: sink, via: label ? [label] : [], frame: { ret: undefined } };
+        cx.guards.length = 0;
+        const sub = { ...cx, scope: new Scope(t.frame.scope), out: sink, via: label ? [label] : [], frame: { ret: undefined, base: 0 }, isAsync: !!fn.async };
         this.fixturesInto(fn, testVal, bag, sub, setup, teardown, new Set());
         const first = fn.params[0];
         if (first) this.bind(first, { t: 'bag', get: (k) => bag.get(k) }, sub);
@@ -978,7 +1054,7 @@ export class Extractor {
       const inner = new Map();
       const state = { value: undefined, used: false, switch: null };
       const pre = []; const post = [];
-      const sub = { ...cx, mod: fx.mod, scope: new Scope(fx.scope), out: pre, via: [`fixture:${name}`], guards: [], frame: { ret: undefined }, useState: state };
+      const sub = { ...cx, mod: fx.mod, scope: new Scope(fx.scope), out: pre, via: [`fixture:${name}`], guards: [], frame: { ret: undefined, base: 0 }, isAsync: !!fx.node.async, useState: state };
       state.switch = () => { sub.out = post; };
       this.fixturesInto(fx.node, testVal, inner, sub, setup, teardown, running);
       if (fx.node.params[0]) this.bind(fx.node.params[0], { t: 'bag', get: (k) => inner.get(k) }, sub);
@@ -1018,4 +1094,40 @@ function valueText(v, node, src) {
   if (isStatic(v)) { const js = toJs(v); return isRegex(js) ? `/${js.re}/${js.flags}` : JSON.stringify(js); }
   if (v.t === 'loc') return v.sel;
   return `expr:${node && src ? src(node) : v.text ?? '?'}`;
+}
+
+/** The names a binding pattern declares or assigns. */
+function patternNames(p) {
+  if (!p) return [];
+  if (p.type === 'Identifier') return [p.name];
+  if (p.type === 'AssignmentPattern') return patternNames(p.left);
+  if (p.type === 'RestElement') return patternNames(p.argument);
+  if (p.type === 'ArrayPattern') return p.elements.flatMap(patternNames);
+  if (p.type === 'ObjectPattern') return p.properties.flatMap((x) => patternNames(x.type === 'RestElement' ? x : x.value));
+  return [];
+}
+/** Every name the file assigns after declaring it (an assignment, an update, a destructuring assignment), nested functions included. */
+function assignedNames(ast) {
+  const out = new Set();
+  const walk = (n) => {
+    if (!n || typeof n.type !== 'string') return;
+    if (n.type === 'AssignmentExpression') for (const name of patternNames(unwrap(n.left))) out.add(name);
+    if (n.type === 'UpdateExpression' && unwrap(n.argument).type === 'Identifier') out.add(unwrap(n.argument).name);
+    if ((n.type === 'ForOfStatement' || n.type === 'ForInStatement') && n.left.type !== 'VariableDeclaration') for (const name of patternNames(n.left)) out.add(name);
+    for (const k of Object.keys(n)) { if (k === 'loc' || k.endsWith('Comments')) continue; const v = n[k]; if (Array.isArray(v)) v.forEach((x) => x && typeof x.type === 'string' && walk(x)); else if (v && typeof v.type === 'string') walk(v); }
+  };
+  walk(ast.program);
+  return out;
+}
+/** A return, break or continue in the block itself (not in a function nested in it). */
+function hasExit(node) {
+  let hit = false;
+  const walk = (n) => {
+    if (!n || hit || typeof n.type !== 'string') return;
+    if (n.type === 'ReturnStatement' || n.type === 'BreakStatement' || n.type === 'ContinueStatement') { hit = true; return; }
+    if (isFn(n)) return;
+    for (const k of Object.keys(n)) { if (k === 'loc' || k.endsWith('Comments')) continue; const v = n[k]; if (Array.isArray(v)) v.forEach((x) => x && typeof x.type === 'string' && walk(x)); else if (v && typeof v.type === 'string') walk(v); }
+  };
+  walk(node);
+  return hit;
 }

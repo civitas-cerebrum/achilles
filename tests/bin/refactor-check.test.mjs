@@ -129,14 +129,15 @@ test('CRT-0004 · skips', { tag: ['@known-defect'] }, async ({ steps }) => { tes
   assert.equal(record('import { test } from "./fixtures/base";\ntest(').problems[0].kind, 'unparsable');
 });
 
-test('record: only a literal expectation in the test body can be seeded', () => {
+test('record: an expectation the reader resolved, in the test body and unconditional, can be seeded', () => {
   const r = record(`${HEAD}const TOTAL = '12.00';\n${T(`  await steps.verifyText('total', 'CartPage', '12.00');
   await steps.verifyText('total', 'CartPage', TOTAL);
   await steps.verifyCount('rows', 'CartPage', { exactly: 2 });
   await steps.verifyPresence('pay', 'CartPage');
   if (process.env.X) await steps.verifyText('total', 'CartPage', '1');`)}`);
   const c = r.tests[0].entries;
-  assert.deepEqual(c.map((e) => !!e.bite), [true, false, true, true, false]);
+  assert.deepEqual(c.map((e) => !!e.bite), [true, true, true, true, false]);
+  assert.equal(c[1].bite.text, '"12.00 (seeded wrong)"'); // the use of the constant is replaced by a wrong literal
   assert.equal(c[0].bite.text, '"12.00 (seeded wrong)"');
   assert.equal(c[2].bite.text, '3');
   assert.equal(c[3].bite.text, 'verifyAbsence');
@@ -185,6 +186,22 @@ test('compare: a check that left the test body for a verb is refused, even uncon
   const verb = { 'tests/e2e/flows/pay.ts': `export async function payAndCheck(steps) {\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');\n}\n` };
   const moved = `import { test } from './fixtures/base';\nimport { payAndCheck } from './flows/pay';\n${T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await payAndCheck(steps);\n  await steps.verifyCount('rows', 'CartPage', { exactly: 2 });`)}`;
   assert.deepEqual(kinds(cmp(BEFORE, moved, {}, verb)), ['check-moved']);
+});
+
+test('compare: a check after a conditional return, in a settled or raced promise, or not awaited, is conditional', () => {
+  const rest = `\n  await steps.verifyCount('rows', 'CartPage', { exactly: 2 });`;
+  const acts = `  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('pay', 'CartPage');\n`;
+  const variants = [
+    `${acts}  if (!(await steps.isVisible('total', 'CartPage'))) return;\n  await steps.verifyText('total', 'CartPage', '12.00');${rest}`,
+    `${acts}  await Promise.allSettled([steps.verifyText('total', 'CartPage', '12.00')]);${rest}`,
+    `${acts}  await Promise.race([steps.verifyText('total', 'CartPage', '12.00'), steps.pace(1)]);${rest}`,
+    `${acts}  steps.verifyText('total', 'CartPage', '12.00');${rest}`,
+    `${acts}  for (const r of await steps.getAll('rows', 'CartPage')) { if (!r) continue; await steps.verifyText('total', 'CartPage', '12.00'); }${rest}`,
+  ];
+  for (const v of variants) assert.ok(kinds(cmp(BEFORE, T(v))).includes('check-now-conditional'), v);
+  // an early return in a helper ends with the helper; a synchronous expectation on a read value needs no await
+  const helper = `${HEAD}async function open(steps) { if (process.env.SKIP_OPEN) return; await steps.navigateTo('/cart'); }\nasync function again(steps) { await open(steps); }\n${T(`  await open(steps);\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');\n  expect(await steps.getCount('rows', 'CartPage')).toBe(2);`)}`;
+  assert.deepEqual(kinds(cmp(BEFORE, helper)), ['action-now-conditional']);
 });
 
 test('compare: a check moved before the action it followed is refused', () => {
@@ -240,6 +257,12 @@ test('compare: a selector claim bridges an old selector and a repository entry; 
   // a readable check claimed onto an unreadable one: refused, the expected value has to be readable
   const hidden = cmp(BEFORE, after(`  await steps.verifyText('total', 'CartPage', process.env.TOTAL);\n  await steps.verifyCount('rows', 'CartPage', { exactly: 2 });`), { claims: { checks: [{ test: 'CRT-0001', before: "text== css=[data-testid='total'] \"12.00\"", after: ["text== css=[data-testid='total'] expr:process.env.TOTAL"], reason: 'the total comes from the environment now' }] } });
   assert.deepEqual(kinds(hidden), ['claim-refused']);
+  // an unreadable old check may be claimed, but not onto a mere presence check
+  const dyn = T(`  const want = await page.locator('#pay').getAttribute('data-total');\n  await expect(page.locator('[data-testid="total"]')).toHaveText(want);`);
+  const dynClaim = (afterText) => ({ claims: { checks: [{ test: 'CRT-0001', before: "text== css=[data-testid='total'] expr:want", after: [afterText], reason: 'the total is fixed in the seed data' }] } });
+  assert.equal(cmp(dyn, T(`  await steps.verifyText('total', 'CartPage', '12.00');`), dynClaim("text== css=[data-testid='total'] \"12.00\"")).ok, true);
+  assert.deepEqual(kinds(cmp(dyn, T(`  await steps.verifyPresence('total', 'CartPage');`), dynClaim("presence? css=[data-testid='total'] \"visible\""))), ['check-softened']);
+  assert.deepEqual(kinds(cmp(dyn, T(`  await steps.verifyPresence('pay', 'CartPage');`), dynClaim('presence? css=#pay "visible"'))), ['claim-refused']);
   const dropped = cmp(BEFORE, after(`  await steps.verifyPresence('pay', 'CartPage');\n  await steps.verifyCount('rows', 'CartPage', { exactly: 2 });`), { claims: { checks: [{ test: 'CRT-0001', before: "text== css=[data-testid='total'] \"12.00\"", after: ['presence? css=#pay "visible"'], reason: 'the button shows the total' }] } });
   assert.deepEqual(kinds(dropped), ['claim-refused']);
 });
@@ -313,4 +336,82 @@ test('plan: a plan that takes every repeat passes; what a reader would refuse is
   assert.deepEqual(kindsOf(tree([['applyCoupon', 'fn'], ['doEverything', 'fn']], {})), ['unplanned']);
   assert.deepEqual(kindsOf(tree([['applyCoupon', 'fn']], { applyCoupon: { tests: 1 } }, true)), ['single-use']);
   assert.deepEqual(kindsOf(tree([['applyCoupon', 'fn']], { applyCoupon: { tests: 3 } }, true)), []);
+});
+
+// ── forms an adversarial review found: each must read as conditional, disabled or another element ──
+
+test('compare: swallowed, dead and self-comparing checks are not read as plain checks', () => {
+  const acts = `  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('pay', 'CartPage');\n`;
+  const count = `\n  await steps.verifyCount('rows', 'CartPage', { exactly: 2 });`;
+  const total = `await steps.verifyText('total', 'CartPage', '12.00');`;
+  const weak = {
+    'a return in finally': `${acts}  try { ${total}${count} } finally { return; }`,
+    'void': `${acts}  void steps.verifyText('total', 'CartPage', '12.00');${count}`,
+    'a promise kept in a variable': `${acts}  const p = steps.verifyText('total', 'CartPage', '12.00');${count}`,
+    'then with a rejection handler': `${acts}  await steps.verifyText('total', 'CartPage', '12.00').then(undefined, () => undefined);${count}`,
+    'an unconditional return first': `${acts}  return;\n  ${total}${count}`,
+    'a labelled break': `${acts}  skip: { break skip; ${total} }${count}`,
+    'promises mapped to settle': `${acts}  await Promise.all([steps.verifyText('total', 'CartPage', '12.00')].map((p) => p.then(() => true, () => false)));${count}`,
+  };
+  for (const [name, body] of Object.entries(weak)) {
+    const k = kinds(cmp(BEFORE, T(body)));
+    assert.ok(k.includes('check-now-conditional'), `${name}: ${k}`);
+  }
+  // awaited directly through Promise.all is a plain check
+  assert.equal(cmp(BEFORE, T(`${acts}  await Promise.all([steps.verifyText('total', 'CartPage', '12.00'), steps.verifyCount('rows', 'CartPage', { exactly: 2 })]);`)).ok, true);
+  // the page compared with itself: a reassigned variable has no value the reader relies on
+  const self = T(`${acts}  let want = '12.00';\n  [want] = [await steps.getText('total', 'CartPage')];\n  await steps.verifyText('total', 'CartPage', want);${count}`);
+  assert.deepEqual(kinds(cmp(BEFORE, self)), ['check-changed']);
+  const closure = T(`${acts}  let want = '12.00';\n  await new Promise((done) => { want = 'x'; done(); });\n  await steps.verifyText('total', 'CartPage', want);${count}`);
+  assert.deepEqual(kinds(cmp(BEFORE, closure)), ['check-changed']);
+  // a trimmed or lower-cased read is not the exact text
+  assert.deepEqual(kinds(cmp(BEFORE, T(`${acts}  expect((await steps.getText('total', 'CartPage')).toLowerCase()).toBe('12.00');${count}`))), ['check-dropped']);
+});
+
+test('compare: a test skipped through testInfo, test.info() or a step is disabled', () => {
+  const body = `  await steps.verifyText('total', 'CartPage', '1');`;
+  const before = T(body);
+  assert.deepEqual(kinds(cmp(before, `${HEAD}test('CRT-0001 · the total is shown', async ({ steps }, testInfo) => {\n  testInfo.skip();\n${body}\n});\n`)), ['test-disabled']);
+  assert.deepEqual(kinds(cmp(before, `${HEAD}test.beforeEach(async () => { test.info().fixme(true, 'later'); });\n${before}`)), ['test-disabled']);
+  assert.ok(kinds(cmp(before, T(`  await test.step('check', async (step) => { step.skip();\n${body} });`))).includes('test-disabled'));
+});
+
+test('compare: another element of a list is another target', () => {
+  const first = T(`  await expect(page.locator('.row').first()).toHaveText('a');`);
+  assert.equal(cmp(first, T(`  await expect(page.locator('.row').nth(0)).toHaveText('a');`)).ok, true);
+  for (const pick of ['.nth(5)', '.last()', ".or(page.locator('body'))"]) assert.deepEqual(kinds(cmp(first, T(`  await expect(page.locator('.row')${pick}).toHaveText('a');`))), ['check-dropped'], pick);
+  assert.deepEqual(kinds(cmp(T(`  await steps.on('rows', 'CartPage').verifyText('a');`), T(`  await steps.on('rows', 'CartPage').random().verifyText('a');`))), ['check-dropped']);
+});
+
+test('compare: a split keeps each check after its actions, and a part without a check is refused', () => {
+  const one = T(`  await steps.navigateTo('/cart');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '1');\n  await steps.verifyCount('rows', 'CartPage', { exactly: 0 });`);
+  const claims = { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'two cases' }] };
+  const good = `${T(`  await steps.navigateTo('/cart');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '1');`)}${T(`  await steps.navigateTo('/cart');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyCount('rows', 'CartPage', { exactly: 0 });`, 'CRT-0002 · no rows')}`;
+  assert.equal(cmp(one, good, { claims }).ok, true);
+  const hollow = `${T(`  await steps.navigateTo('/cart');\n  await steps.verifyText('total', 'CartPage', '1');\n  await steps.verifyCount('rows', 'CartPage', { exactly: 0 });`)}${T(`  await steps.navigateTo('/cart');\n  await steps.click('pay', 'CartPage');`, 'CRT-0002 · no rows')}`;
+  assert.deepEqual(kinds(cmp(one, hollow, { claims })), ['check-reordered', 'check-reordered', 'split-without-check']);
+});
+
+test('compare: a check claim names a check of the same element and of a value', () => {
+  const dyn = T(`  const want = await page.locator('#pay').getAttribute('data-total');\n  await expect(page.locator('[data-testid="total"]')).toHaveText(want);`);
+  const claim = (afterText) => ({ claims: { checks: [{ test: 'CRT-0001', before: "text== css=[data-testid='total'] expr:want", after: [afterText], reason: 'the total is fixed in the seed data' }] } });
+  assert.deepEqual(kinds(cmp(dyn, T(`  await steps.verifyTextContains('pay', 'CartPage', 'Pay');`), claim('text~ css=#pay "Pay"'))), ['claim-refused']);
+});
+
+test('ledger: steps repeated through a page object are still repeats; the plan takes every inline selector', () => {
+  const po = { 'tests/e2e/pages/po.ts': `export class Po {\n  constructor(private page) {}\n  async open() { await this.page.goto('/cart'); }\n  async pay() { await this.page.locator('.pay-now').click(); }\n}\n` };
+  const spec = (n) => `import { test } from './fixtures/base';\nimport { Po } from './pages/po';\ntest('CRT-000${n} · t', async ({ page, steps }) => {\n  const po = new Po(page);\n  await po.open();\n  await po.pay();\n  await steps.verifyText('total', 'CartPage', '${n}');\n});\n`;
+  const all = { 'tests/e2e/fixtures/base.ts': FIXTURES, 'tests/e2e/page-repository.json': REPOSITORY, ...po, 'tests/e2e/a.spec.ts': spec(1), 'tests/e2e/b.spec.ts': spec(2) };
+  const x = new Extractor({ root: REPO, read: (rel) => all[rel] ?? null });
+  const l = buildLedger(['tests/e2e/a.spec.ts', 'tests/e2e/b.spec.ts'].map((f) => x.record(f)), { repository: x.repository(null) });
+  assert.equal(l.repeats.sequences.length, 1);
+  assert.deepEqual(l.repeats.sequences[0].steps, ['navigateTo "/cart"', 'click css=.pay-now']);
+  const plan = { shared: [{ id: 'V1', kind: 'verb', name: 'openAndPay', home: 'tests/e2e/flows/cart.ts', replaces: ['S1'], usedBy: [{ file: 'tests/e2e/a.spec.ts', tests: ['CRT-0001'] }, { file: 'tests/e2e/b.spec.ts', tests: ['CRT-0002'] }] }], specs: [{ path: 'tests/e2e/a.spec.ts', order: 1, action: 'refactor' }, { path: 'tests/e2e/b.spec.ts', order: 2, action: 'refactor' }], nearDuplicates: l.repeats.nearDuplicates.map((d) => ({ id: d.id, decision: 'report' })), declined: [] };
+  assert.deepEqual(checkPlan(plan, l).findings.map((k) => k.kind), ['selector-unaddressed']);
+  // the tree: an object that groups verbs, and a flag parameter
+  const tree = (kind) => ({ exportsOf: () => new Map([['openAndPay', kind]]), fixtures: new Set(), repository: new Map(), helpers: {}, final: false, existing: new Map() });
+  const built = (kind) => checkPlan({ ...plan, declined: [{ repeat: 'R1', why: 'covered for this check of the tree' }] }, l, { tree: tree(kind) }).findings.map((k) => k.kind);
+  assert.deepEqual(built('object'), ['not-a-function']);
+  assert.deepEqual(built('fn-flag'), ['flag-parameter']);
+  assert.deepEqual(built('fn'), []);
 });

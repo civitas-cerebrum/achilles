@@ -75,6 +75,7 @@
       }
     },
     "finalReview": { "$ref": "#/$defs/planReview" },
+    "removed": { "type": "array", "items": { "type": "string" }, "description": "support files no spec uses any more, deleted at the close in their own commit" },
     "rulings": { "type": "array", "items": { "type": "string" } },
     "updatedAt": { "type": "string", "minLength": 10 }
   },

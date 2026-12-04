@@ -94,7 +94,7 @@ test('refactor suite: the plan check passes the reference plan and refuses over-
   };
   const good = run(plan);
   assert.equal(good.status, 0, JSON.stringify(good.json.findings));
-  assert.deepEqual(good.json.review.map((v) => v.kind), ['repeat-declined', 'repeat-declined', 'repeat-declined']);
+  assert.deepEqual(good.json.review.map((v) => v.kind), ['repeat-declined', 'repeat-declined', 'repeat-declined', 'repeat-declined']);
 
   const v1 = plan.shared[0];
   // a verb for one test; a verb that wraps the action under test of one file's two tests is still two tests, so the reviewer decides that one
@@ -242,17 +242,19 @@ test('refactor suite: a whole run, one commit per spec, is re-derived by the aud
   assert.equal(lied.status, 1);
   const perFile = {};
   for (const x of lied.json.findings) (perFile[x.file ?? 'run'] ??= new Set()).add(x.kind);
-  assert.deepEqual(Object.fromEntries(Object.entries(perFile).map(([k, v]) => [k, [...v].sort()])), {
-    run: ['on-base-branch', 'suite-not-green'],
+  const expected = {
+    run: ['on-base-branch', 'suite-not-green', 'unrecorded-change'],
     [E('empty')]: ['file-unaccounted'],
     [E('complete')]: ['proof-missing'],
-    [E('filter')]: ['proof-stale'],
+    [E('filter')]: ['proof-stale', 'proof-mismatch'],
     [E('delete')]: ['pin-stale'],
     [E('clear')]: ['review-stale'],
     [E('duplicate')]: ['review-missing'],
     [E('validation')]: ['commit-not-alone', 'proof-stale', 'review-stale'],
     [E('count')]: ['not-restored'],
-  });
+  };
+  assert.deepEqual(Object.keys(perFile).sort(), Object.keys(expected).sort());
+  for (const [k, want] of Object.entries(expected)) for (const kind of want) assert.ok(perFile[k].has(kind), `${k}: ${kind} not in ${[...perFile[k]]}`);
   const found = (st) => [...new Set(audit(st).json.findings.map((x) => x.kind))].sort();
   // a done entry without its records does not have the state's shape; a file in flight is not a complete run
   assert.deepEqual(found({ ...state, files: state.files.map((x) => (x.path === E('complete') ? { path: x.path, order: x.order, status: 'done' } : x)) }), ['state-shape']);

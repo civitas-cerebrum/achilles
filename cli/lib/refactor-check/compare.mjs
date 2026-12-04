@@ -139,14 +139,20 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     const bChecks = bEntries.filter((e) => e.type === 'check');
     const used = new Set();
     const free = (pred) => aChecks.filter((a) => !used.has(a) && pred(a)).sort((x, y) => (x.guards.length - y.guards.length) || (x.via.length - y.via.length) || (x.seq - y.seq));
+    // every action the check followed is still before it, in the same test (a split test repeats what its checks need)
     const orderOk = (x, a) => {
-      for (const [bseq, aAct] of actPair) if (bseq < x.seq && aAct.part === a.part && aAct.seq > a.seq) return entryText(aAct);
+      for (const act of bActs) {
+        if (act.seq >= x.seq || act.type !== 'action' || act.guards.length) continue;
+        const txt = entryText(act);
+        if (!aActs.some((y) => entryText(y) === txt)) continue; // gone altogether: reported as a dropped action
+        if (!aActs.some((y) => y.part === a.part && y.seq < a.seq && entryText(y) === txt)) return txt;
+      }
       return null;
     };
     const accept = (x, a, how) => {
       used.add(a);
       const late = orderOk(x, a);
-      if (late) { out.reordered.push(x.text); problem('check-reordered', x.text, `it ran after "${late}" before the edit and now runs before it`); return; }
+      if (late) { out.reordered.push(x.text); problem('check-reordered', x.text, `it ran after "${late}" before the edit and no longer does in its test`); return; }
       if (!x.guards.length && a.guards.length) { out.softened.push(x.text); problem('check-now-conditional', x.text, `it ran every time before the edit and now runs under ${a.guards.join(', ')}${a.via.length ? ` in ${a.via.join(' → ')}` : ''}`); return; }
       if (x.guards.length && a.guards.length && !x.via.length && a.via.length) { out.softened.push(x.text); problem('check-branch-moved', x.text, `the conditional check moved out of the test into ${a.via.join(' → ')}: a verb never holds the scenario's outcome, and moving a branch does not clear it`); return; }
       if (!x.via.length && a.via.length) { out.moved.push(x.text); problem('check-moved', x.text, `the check left the test body for ${a.via.join(' → ')}: a check the test held stays in the test, where the reader sees it (a verb may check its own effect as well, never instead)`); return; }
@@ -167,6 +173,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         if (!afters.length || afters.some((y) => !y)) problem('claim-refused', x.text, `the claim names a check that is not in the record after the edit: ${(claim.after || []).join(' | ')}`);
         else if (!BLIND(x)) problem('claim-refused', x.text, 'the check before the edit is readable from the code, so the comparison decides, not a claim: write its counterpart with a literal or an exported constant the comparison can read');
         else if (!x.guards.length && afters.some((y) => y.guards.length)) problem('check-now-conditional', x.text, 'the claimed counterpart runs under a condition');
+        else if (afters.some((y) => y.target !== x.target || (x.family !== 'presence' && (y.family === 'presence' || y.strength < 2)))) problem('claim-refused', x.text, 'a claimed counterpart checks the same element, and a value where the old check checked a value');
         else { for (const y of afters) used.add(y); usedClaims.push({ kind: 'check', test: key, before: x.text, after: claim.after, reason: claim.reason || '' }); review.push({ kind: 'check-claim', test: key, text: `${x.text}  →  ${claim.after.join(' | ')}`, reason: claim.reason || '' }); out.matched.push(x.text); continue; }
         out.dropped.push(x.text);
         continue;
@@ -177,6 +184,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       problem('check-dropped', x.text, 'no check after the edit covers it');
     }
     for (const a of aChecks) if (!used.has(a)) out.added.push(a.text);
+    if (pair.after.length > 1) pair.after.forEach((t, ti) => { if (!aChecks.some((c) => c.part === ti)) problem('split-without-check', t.key, 'a part of a split test checks nothing: every test of a split holds the checks of its own case'); });
 
     // what the test now reaches outside itself
     if (plan) {

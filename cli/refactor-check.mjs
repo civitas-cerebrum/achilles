@@ -19,7 +19,7 @@
 //                                  [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>]
 //       the whole proof of one refactored spec: the lint (no blocking finding in the file), the comparison, the
 //       live run against the pinned results, and one seeded wrong expectation per check that must turn the
-//       test red
+//       test red; a green test none of whose checks could be seeded is not proved unless the claims say why
 //   achilles-refactor-check audit <state.json>
 //       every file a run recorded as done, re-derived from the commits: its own commit, the pin of the content
 //       before it, the comparison recomputed, the proof and the review verdict of the content committed
@@ -27,7 +27,7 @@
 // Every command takes --json. The project root is $CLAUDE_PROJECT_DIR, else the current directory. Exit 0 = the
 // check passed; 1 = it did not (the findings say what and what to do); 2 = usage, or the check could not run.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv/dist/2020.js';
@@ -66,6 +66,7 @@ function parse(argv) {
       const v = eq > 0 ? x.slice(eq + 1) : argv[++i];
       if (v === undefined || v === '') throw new Usage(`${flag} needs a value`);
       a[VALUE[flag]] = ['repeat', 'seedMax'].includes(VALUE[flag]) ? Number(v) : v;
+      if (VALUE[flag] === 'repeat') a.repeatGiven = true;
       if (['repeat', 'seedMax'].includes(VALUE[flag]) && !Number.isInteger(a[VALUE[flag]])) throw new Usage(`${flag} needs a whole number`);
     } else if (x.startsWith('-')) throw new Usage(`unknown option ${x}`);
     else a._.push(x);
@@ -123,6 +124,14 @@ function specFiles(root, given) {
   return out;
 }
 
+/** A parameter that switches behaviour: a boolean, a boolean default, or a union of literals. */
+function isFlag(p) {
+  const id = p.type === 'AssignmentPattern' ? p.left : p;
+  const t = id.typeAnnotation && id.typeAnnotation.typeAnnotation;
+  if (p.type === 'AssignmentPattern' && p.right.type === 'BooleanLiteral') return true;
+  return !!t && (t.type === 'TSBooleanKeyword' || (t.type === 'TSUnionType' && t.types.every((x) => x.type === 'TSLiteralType')));
+}
+
 /** Strips what only this process needs (where to seed) from a record that is written out. */
 const publicRecord = (r) => ({ ...r, tests: r.tests.map((t) => ({ ...t, entries: t.entries.map(({ bite, ...e }) => ({ ...e, seedable: !!bite })) })) });
 
@@ -154,7 +163,7 @@ function treeOf(root, plan, final) {
     const mod = home ? x.module(home) : null;
     if (!mod || mod.error) return null;
     const out = new Map();
-    for (const name of mod.exports.keys()) { const v = x.exportOf(home, name); out.set(name, v && v.t === 'fn' ? 'fn' : v && v.t === 'class' ? 'class' : 'value'); }
+    for (const name of mod.exports.keys()) { const v = x.exportOf(home, name); out.set(name, v && v.t === 'fn' ? (v.node.params.some(isFlag) ? 'fn-flag' : 'fn') : v && v.t === 'class' ? 'class' : v && v.t === 'obj' && [...v.props.values()].some((p) => p.t === 'fn') ? 'object' : 'value'); }
     return out;
   };
   const fixtures = new Set();
@@ -204,7 +213,7 @@ function pinCmd(root, a) {
   if (record.problems.length) return fail(1, record.problems.map((p) => p.text).join('; '), 'a spec that cannot be read cannot be pinned: report the file as not refactorable with this reason');
   let live = null; let run = null;
   if (a.run) {
-    run = runSpec({ root, runner: a.runner || DEFAULT_RUNNER, target: rel });
+    run = runSpec({ root, runner: a.runner || DEFAULT_RUNNER, target: rel, repeat: a.repeatGiven ? a.repeat : 1 });
     if (run.error) return fail(2, `the spec could not be run: ${run.error}`, 'make the suite runnable (the survey names the command), or pin with --no-run and say why in the report');
     live = standings(record, run);
   }
@@ -267,7 +276,7 @@ function lintFile(root, rel) {
   try {
     const report = JSON.parse(r.stdout);
     const blocking = report.findings.filter((f) => f.severity === 'blocking' && !f.waived && f.file === rel);
-    return { ran: true, command, blocking: blocking.length, rules: [...new Set(blocking.map((f) => f.rule))].sort(), summary: `${report.summary.blocking} blocking, ${report.summary.advisory} advisory, ${report.summary.waived} waived` };
+    return { ran: true, command, waived: report.findings.filter((f) => f.waived && f.file === rel).length, blocking: blocking.length, rules: [...new Set(blocking.map((f) => f.rule))].sort(), summary: `${report.summary.blocking} blocking, ${report.summary.advisory} advisory, ${report.summary.waived} waived` };
   } catch (e) { return { ran: false, command, blocking: null, summary: `the lint's report could not be read (${e.message})` }; }
 }
 
@@ -277,6 +286,11 @@ function proveCmd(root, a) {
   const pin = readJson(path.resolve(root, a.pin), 'the pin');
   const was = pin.file;
   const failures = [];
+  const notes = [];
+  // a run killed while a wrong expectation was seeded leaves the backup: put the spec back before anything else
+  const backupDir = path.join(path.dirname(path.resolve(root, a.out)), 'seeding-backup');
+  const leftover = path.join(backupDir, `${rel.replace(/[\\/]/g, '__')}.before-seeding`);
+  if (existsSync(leftover)) { writeFileSync(path.join(root, rel), readFileSync(leftover)); rmSync(leftover, { force: true }); notes.push('an earlier run was stopped while a wrong expectation was seeded: the spec was restored from its backup first'); }
   if (!gitOk(root, 'cat-file', '-e', `${pin.commit}^{commit}`)) return fail(2, `the pin's commit ${pin.commit} is not in this repository`, 'pin the spec again from the commit the refactor starts from');
   if (blobAt(root, pin.commit, was) !== pin.objectId) return fail(1, `the pin is not the record of ${was} at ${pin.commit.slice(0, 10)}`, 'a pin is written by `achilles-refactor-check pin` before any edit and never by hand: restore the spec and pin it again');
   const claims = a.claims && existsSync(path.resolve(root, a.claims)) ? readJson(path.resolve(root, a.claims), 'the claims file') : {};
@@ -308,6 +322,8 @@ function proveCmd(root, a) {
       else if (row.before === 'green' && now !== 'green') row.ok = false;
       else if (row.before === 'sentinel' && now !== 'sentinel') row.ok = false;
       else if (row.before === 'skipped' && now === 'known-red') row.ok = false;
+      else if (row.before === 'known-red' && now !== 'known-red' && now !== 'green') row.ok = false;
+      if (row.before === 'known-red' && now === 'green') notes.push(`${k} was red before the edit and is green after it: a removed failing check looks the same, so the reviewer names the check that failed and where it is now`);
       if (!row.ok) failures.push(`${k} was ${row.before} before the edit and is ${now} after it (${a.repeat} run(s))`);
       liveRows.push(row);
     }
@@ -316,7 +332,15 @@ function proveCmd(root, a) {
 
   let seeded = null;
   if (a.seed && !run.error) {
-    seeded = biteCheck({ root, rel, record: after, green, runner, backupDir: path.join(path.dirname(path.resolve(root, a.out)), 'seeding-backup'), max: a.seedMax });
+    seeded = biteCheck({ root, rel, record: after, green, runner, backupDir, max: a.seedMax });
+    // a green test none of whose checks was shown to fail is not proved, unless the claims say why no failure can be induced
+    for (const k of seeded.summary.notShown) {
+      if (!green.has(k)) continue;
+      const waived = (claims.unseeded || []).find((u) => u.test === k && String(u.reason || '').length >= 15);
+      if (waived) { seeded.waived = [...(seeded.waived || []), { test: k, reason: waived.reason }]; notes.push(`no failure was induced for ${k}: ${waived.reason} (the reviewer decides whether that holds)`); } else failures.push(`no seeded wrong expectation turned ${k} red: ${seeded.tests.find((t) => t.key === k)?.reason || 'none of its checks could be seeded'}; write the expectation as a literal or a constant in the test, or state in the claims (unseeded) why no failure can be induced`);
+    }
+    const unseeded = seeded.tests.flatMap((t) => (green.has(t.key) ? t.checks.filter((c) => c.result === 'not-seeded').map((c) => `${t.key}: ${c.text} (${c.what})`) : []));
+    if (unseeded.length) notes.push(`${unseeded.length} check(s) were not seeded and are the reviewer's to judge: ${unseeded.slice(0, 8).join('; ')}`);
     if (!seeded.ok) failures.push(`a seeded wrong expectation did not turn its test red at the check: ${seeded.tests.flatMap((t) => t.checks.filter((c) => ['survives', 'red-elsewhere', 'no-result'].includes(c.result)).map((c) => `${t.key} ${c.result} (${c.text})`)).slice(0, 6).join('; ')}`);
   }
   const proof = {
@@ -324,6 +348,7 @@ function proveCmd(root, a) {
     lint, comparison: result,
     live: { runner, command: run.command, repeat: a.repeat, tests: liveRows, ok: !run.error && liveRows.every((r) => r.ok) },
     seeded: seeded ? { ...seeded, ran: true } : { ran: false, ok: null, reason: a.seed ? 'the spec could not be run' : 'not run (--no-seed)', tests: [], summary: null },
+    flags: { repeat: a.repeat, seed: a.seed, seedMax: a.seedMax }, notes,
     failures, ok: failures.length === 0,
   };
   writeJson(path.resolve(root, a.out), proof);
@@ -332,6 +357,8 @@ function proveCmd(root, a) {
     const s = result.summary;
     process.stdout.write(`refactor-check prove: ${rel}: ${proof.ok ? 'proved' : 'NOT proved'}; lint ${lint.ran ? `${lint.blocking} blocking` : 'did not run'}; record ${s.matched} matched, ${s.strengthened} strengthened, ${s.added} added, ${s.dropped} dropped, ${s.softened} softened; live ${liveRows.map((r) => `${r.key} ${r.before}→${r.after}`).join(', ')}; seeded ${seeded ? `${seeded.summary.bites}/${seeded.summary.seeded} turned red${seeded.summary.notShown.length ? `, not shown for ${seeded.summary.notShown.join(', ')}` : ''}` : 'not run'}; written to ${a.out}\n`);
     for (const f of failures) process.stderr.write(`[not proved] ${f}\n`);
+    for (const n of notes) process.stdout.write(`  note: ${n}\n`);
+    if (lint.waived) process.stdout.write(`  note: ${lint.waived} waived finding(s) in the file: the reviewer decides every waiver\n`);
     if (!result.ok) process.stderr.write(`${renderComparison(result)}\n`);
     for (const v of result.review) process.stdout.write(`  to review [${v.kind}] ${v.test ?? ''}: ${v.text}${v.reason ? ` (${v.reason})` : ''}\n`);
   }
@@ -392,6 +419,7 @@ function auditCmd(root, a) {
       const afterId = blobAt(root, f.commit, f.path);
       const pin = f.pin && existsSync(at(f.pin)) ? readJson(at(f.pin), 'the pin') : null;
       if (!pin) no('pin-missing', f.pin || '(none)', 'the assertion record written before the edit is kept with the run');
+      else if (schemaErrors('assertion-record', pin).length) no('pin-shape', schemaErrors('assertion-record', pin).slice(0, 3).join('; '), 'a pin is written by `achilles-refactor-check pin`, never by hand');
       else if (pin.objectId !== beforeId) no('pin-stale', `${pin.objectId.slice(0, 10)} is not ${String(beforeId).slice(0, 10)}`, 'the pin is not the record of the content this commit replaced');
       const claims = f.claims && existsSync(at(f.claims)) ? readJson(at(f.claims), 'the claims file') : {};
       const { result } = comparison(root, f.path, { beforeRef: parent, afterRef: f.commit, was, claims, plan });
@@ -403,6 +431,11 @@ function auditCmd(root, a) {
         if (!proof.ok) no('proof-failed', (proof.failures || []).slice(0, 3).join('; '), 'the proof on record did not pass');
         if (!proof.lint || proof.lint.blocking !== 0) no('lint-not-clean', proof.lint ? String(proof.lint.blocking) : 'no lint result', 'no blocking finding is left in a file recorded as done');
         if (!proof.live || !proof.live.ok) no('live-not-proved', 'the live run is missing or failed', 'the spec passes on the live application, or keeps its recorded known result');
+        if (pin && proof.base !== pin.commit) no('proof-stale', `the proof starts from ${String(proof.base).slice(0, 10)}, the pin from ${String(pin.commit).slice(0, 10)}`, 'the proof compares with the commit the pin was written at');
+        if (!proof.comparison || JSON.stringify(proof.comparison.summary) !== JSON.stringify(result.summary)) no('proof-mismatch', 'the comparison in the proof is not the one the commit gives', 'a proof is written by `achilles-refactor-check prove` on the content that is committed, never by hand');
+        if (!proof.flags || proof.flags.repeat < 3 || proof.flags.seedMax > 0) { if (!f.seedingWaived) no('proof-weakened', proof.flags ? `--repeat ${proof.flags.repeat}, --seed-max ${proof.flags.seedMax}` : 'no flags on record', 'a file is done on a full proof: three runs, every seedable check seeded'); }
+        const shown = proof.seeded && proof.seeded.ran ? proof.seeded.tests.filter((t) => !t.shown && (proof.live.tests.find((l) => l.key === t.key) || {}).after === 'green' && !(proof.seeded.waived || []).some((w) => w.test === t.key)) : [];
+        if (shown.length) no('seeding-not-shown', shown.map((t) => t.key).join(', '), 'a green test with no seeded failure is not proved');
         if (!proof.seeded || !proof.seeded.ran) { if (!f.seedingWaived) no('seeding-missing', 'no seeded-failure result', 'each test is shown to fail when it should, or the file entry says why it could not be (seedingWaived)'); }
         else if (!proof.seeded.ok) no('seeding-failed', 'a seeded wrong expectation left a test green', 'a check that cannot fail is fixed before the file is done');
       }
@@ -413,6 +446,16 @@ function auditCmd(root, a) {
       row.comparison = result.summary;
     }
   }
+  if (!shape.length) {
+    // nothing else changed on the branch: the done specs, the planned homes, the baseline, the id index, selector evidence
+    const top = tryGit(root, 'rev-parse', '--show-prefix') || '';
+    const allowed = new Set([BASELINE_FILE, INDEX_FILE, '.gitignore', ...(state.removed || []), ...state.files.filter((f) => f.status === 'done').flatMap((f) => [f.path, f.was].filter(Boolean)), ...((plan && plan.shared) || []).map((s) => s.home)].map((p) => `${top}${p}`));
+    const changed = (tryGit(root, 'diff', '--name-only', '--no-renames', state.base.commit, 'HEAD') || '').split('\n').filter(Boolean);
+    const stray = changed.filter((p) => !allowed.has(p) && !p.startsWith(`${top}docs/evidence/`));
+    if (stray.length) bad('unrecorded-change', null, stray.slice(0, 8).join(', '), 'the branch changes a file that is neither a done spec, a planned home, the baseline, the id index nor a removed file on record: every change of a run is recorded, and a config, a fixture or a repository change outside the plan is not a refactor of a spec');
+    const backups = path.join(path.dirname(stateFile), 'proofs', 'seeding-backup');
+    if (existsSync(backups) && readdirSync(backups).length) bad('seed-left-behind', null, readdirSync(backups).join(', '), 'a proof was stopped while a wrong expectation was seeded: run prove for that spec again (it restores the spec first)');
+  }
   const done = rows.filter((r) => r.status === 'done');
   const out = { ok: findings.length === 0, summary: { files: rows.length, done: done.length, doneAndProved: done.filter((r) => !r.checks.length).length, notRefactored: rows.filter((r) => ['restored', 'skipped', 'left'].includes(r.status)).length, pending: rows.filter((r) => !['done', 'restored', 'skipped', 'left'].includes(r.status)).length, findings: findings.length }, files: rows, findings };
   if (a.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
@@ -420,6 +463,7 @@ function auditCmd(root, a) {
     const s = out.summary;
     process.stdout.write(`refactor-check audit: ${out.ok ? 'passes' : `${s.findings} finding(s)`}; ${s.doneAndProved} of ${s.done} done file(s) proved from the commits, ${s.notRefactored} not refactored (named), ${s.pending} pending\n`);
     for (const f of findings) process.stderr.write(`[${f.kind}] ${f.file ?? 'run'}: ${f.text}\n→ ${f.detail}\n`);
+    process.stdout.write('  re-derived here: each commit and what it touches, the pin against the content replaced, the comparison, the lint of unchanged files, the branch as a whole. Taken from the records: the live results and the seeded runs inside each proof, the review verdicts, the suite runs.\n');
   }
   return out.ok ? 0 : 1;
 }

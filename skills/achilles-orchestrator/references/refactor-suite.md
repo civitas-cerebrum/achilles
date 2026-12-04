@@ -6,7 +6,7 @@ What each expert of the [refactor-suite workflow](../workflows/refactor-suite.md
 
 A refactor changes how a test is written, never what it verifies. Each test keeps its scenario, its actions and every outcome it checks, at the same strength or stronger. You do not add coverage, fix the application, retitle a test into another scenario, merge two tests, skip one or tag one. When the old test and the baseline cannot both be kept, you stop and say so; you do not choose for the person.
 
-`npx achilles-refactor-check` holds you to this. Its record of a test is read from the code: actions (the Steps method name, the element, the value) and checks (what is compared, with which element, against which expected value, how strictly), with everything that runs under a branch, a loop it cannot unroll, a `try` with a `catch`, a `.catch(…)`, a soft expectation or an optional step marked conditional. Raw Playwright calls and Steps calls are reduced to the same words, so `expect(page.locator('[data-testid="total"]')).toHaveText('12.00')` and `steps.verifyText('total', 'CartPage', '12.00')` are the same check when the repository entry has that selector.
+`npx achilles-refactor-check` holds you to this. Its record of a test is read from the code: actions (the Steps method name, the element, the value) and checks (what is compared, with which element, against which expected value, how strictly), with everything marked conditional that runs under a branch, after a conditional `return`, in a loop it cannot unroll, in a `try` with a `catch`, behind a `.catch(…)`, inside `Promise.allSettled` or `Promise.race`, in a call that is not awaited, or as a soft expectation or an optional step. Raw Playwright calls and Steps calls are reduced to the same words, so `expect(page.locator('[data-testid="total"]')).toHaveText('12.00')` and `steps.verifyText('total', 'CartPage', '12.00')` are the same check when the repository entry has that selector.
 
 ## Survey
 
@@ -26,7 +26,7 @@ You read the ledger, the survey and the support files that exist; you open no sp
 - **A verb** takes a step sequence (`S<n>`) that two or more tests share and that is a chore around their scenarios: reaching the start state, creating the thing the test is about. Name it for what the user does (`addTask`, `signIn`), give it `steps` first and data parameters after, and put it in a flow module named for the activity. List the tests that will call it; the check compares your list with the ledger.
 - **Not a verb:** a sequence that ends in or contains the action a test is about (decline it, with that reason; the check lists every test whose last action a planned verb would hold, and you leave those tests out of its users or say why the step is a chore there); a single step; a sequence one test has; anything that would need a flag, a mode or a callback to serve its callers. A sequence that needs a branch, a bounded retry or a poll around one scenario may be a single-use verb only when you name what it holds and why.
 - **A fixture** takes start state several tests need before their first step and its teardown. Prefer a verb when the tests read better seeing the chore.
-- **A repository entry** takes a selector the ledger found written inline (`R<n>`). One that already resolves to an entry needs no plan line. Name new ones `Page.element`.
+- **A repository entry** takes a selector the ledger found written inline (`R<n>`), every one of them: a spec author may not add entries, so a selector the plan misses stops that spec. One that already resolves to an entry needs no plan line; one that is the same element as an existing entry under another selector is declined naming that entry, and the spec states it as a claim. Name new ones `Page.element`.
 - **Near-duplicate pairs** (`D<n>`) are listed with `"decision": "report"` and a note on what differs. You never plan a merge or a deletion.
 - **Every other repeat** is declined with a reason a reviewer can check against the ledger.
 - **Specs:** `leave` for a file with no blocking finding, `refactor` for the rest, in the survey's order, each with the pieces it will use.
@@ -67,10 +67,11 @@ Your brief names one spec, its pin, the plan and the shared layer. You edit that
      "targets": [ { "from": "css=.total", "to": "CartPage.total", "reason": "…" } ],
      "tests":   [ { "from": "title:totals for each currency", "to": ["CRT-0007", "CRT-0008"], "reason": "…" } ],
      "actions": [ { "test": "CRT-0003", "dropped": "click css=.cookie-ok", "reason": "…" } ],
-     "checks":  [ { "test": "CRT-0004", "before": "<check line>", "after": ["<check line>"], "reason": "…" } ] }
+     "checks":  [ { "test": "CRT-0004", "before": "<check line>", "after": ["<check line>"], "reason": "…" } ],
+     "unseeded": [ { "test": "CRT-0005", "reason": "its only check is a visual comparison: no expected value to change" } ] }
    ```
 
-   The lines are the ones `compare` prints. A `checks` claim is accepted only where the old check could not be read (its value or target is an expression, or it compares with a pattern); it never excuses a check the comparison can read, and the new check is written with a literal or an exported constant so that it can be read too. Two old tests claimed onto one new test are refused.
+   The lines are the ones `compare` prints. A `checks` claim is accepted only where the old check could not be read (its value or target is an expression, or it compares with a pattern); it never excuses a check the comparison can read, the new check is on the same element and checks a value, and it is written with a literal or a constant so that it can be read and seeded. `unseeded` is for a test whose checks have no expected value the proof can change; the reviewer decides it. Two old tests claimed onto one new test are refused.
 5. **Your own check before you hand back:** `npx achilles-spec-lint <spec>` with no blocking finding; `npx achilles-refactor-check compare <spec> --base <base> --plan <plan> --claims <claims>` exits 0; the spec passes (`<run command> <spec>`). The orchestrator runs the full proof, seeded failures included; a comparison you could not get to pass is reported with its output, never argued away.
 6. **When you cannot:** a needed shared piece the plan lacks, a test whose scenario you cannot tell from the code and the pin, a check that is red once its swallowed failure is gone. Return `NEEDS_CONTEXT` or `DONE_WITH_CONCERNS` with the evidence; leave the spec as far as it is correct, and say which tests are untouched.
 
@@ -79,10 +80,10 @@ Your brief names one spec, its pin, the plan and the shared layer. You edit that
 | Line | Meaning | What clears it |
 |---|---|---|
 | `check-dropped`, `check-softened`, `check-changed` | a check is gone, weaker, or expects something else | put the check back at its strength |
-| `check-now-conditional`, `action-now-conditional`, `check-branch-moved` | something that always ran now runs under a branch, in the test or in a verb | make it unconditional in the test body |
+| `check-now-conditional`, `action-now-conditional`, `check-branch-moved` | something that always ran now runs under a branch, after a `return`, behind a swallowed rejection, or without an `await`, in the test or in a verb | make it unconditional and awaited in the test body |
 | `check-reordered` | a check now runs before an action it used to follow | restore the order |
 | `check-moved` | a check the test body held is now only inside a helper, a verb, a hook or a fixture | put it back in the test body; a verb may check its own effect as well, never instead |
-| `test-dropped`, `tests-merged`, `test-disabled`, `test-requalified`, `test-generated` | a test is gone, folded into another, skipped, tagged or generated | one hand-written, running test per old test |
+| `test-dropped`, `tests-merged`, `test-disabled`, `test-requalified`, `test-generated`, `split-without-check` | a test is gone, folded into another, skipped (by any route: a modifier, `testInfo`, a step, retries), tagged, generated, or split into a part that checks nothing | one hand-written, running test per old test, each with its own actions and checks |
 | `action-dropped`, `call-dropped` | an unconditional action or helper call is gone | put it back, or claim it with the reason |
 | `unplanned-helper`, `single-use-helper`, `undeclared-branch` | the test reaches a helper or verb the plan does not have, one only it uses, or a planned verb that branches without saying so | inline it, or return for a re-plan |
 | `claim-refused` | a claim names something not in the record, or tries to excuse what the code shows | remove the claim and fix the test |

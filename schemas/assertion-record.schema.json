@@ -50,7 +50,7 @@
         "negated": { "type": "boolean" },
         "text": { "type": "string" },
         "fixed": { "type": "boolean" },
-        "guards": { "type": "array", "items": { "type": "string" }, "description": "what the entry runs under: branch, loop, try, catch, retry, callback, soft, optional" },
+        "guards": { "type": "array", "items": { "type": "string" }, "description": "what the entry runs under: branch, early-exit, loop, try, catch, settled, race, retry, callback, unawaited, soft, optional" },
         "via": { "type": "array", "items": { "type": "string" }, "description": "the helpers, verbs, hooks and fixtures the entry was reached through; empty for the test body" },
         "line": { "type": "integer", "minimum": 1 },
         "endLine": { "type": "integer", "minimum": 1 },

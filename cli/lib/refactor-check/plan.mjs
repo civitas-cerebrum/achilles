@@ -6,7 +6,7 @@
 export const PLAN_VERSION = 1;
 export const MAX_VERBS_PER_MODULE = 7;
 
-const PAGE_OBJECT = /(Page|PageObject|Screen|PO)$/;
+const PAGE_OBJECT = /(Page|PageObject|Screen|View|Panel|Widget|Component|PO|UI|Ui)$/;
 const PAGE_OBJECT_HOME = /(^|\/)(page-?objects?|pages|pom|screens)\//i;
 const CATCH_ALL_HOME = /(^|\/)(helpers?|utils?|common|shared|misc|lib)\.[cm]?[jt]sx?$/i;
 
@@ -83,12 +83,13 @@ export function checkPlan(plan, ledger, { tree = null, maxVerbs = MAX_VERBS_PER_
     if (replaced.has(seq.id)) continue;
     if (declined.has(seq.id)) { review.push({ kind: 'repeat-declined', id: seq.id, text: seq.steps.join(' ; '), reason: declined.get(seq.id).why || '' }); continue; }
     if (seq.steps.every((st) => replacedSteps.has(st))) continue; // made of steps a planned piece already takes
+    if (seq.via && shared.some((s) => (s.kind === 'verb' ? s.name : `fixture:${s.name}`) === seq.via)) continue; // the repeat is the planned piece itself, in use
     bad('repeat-unaddressed', seq.id, `${seq.steps.join(' ; ')} (${seq.tests} tests, ${seq.files} file${seq.files === 1 ? '' : 's'})`, 'a step sequence two or more tests share is taken by a shared piece or declined with a reason');
   }
   for (const sel of ledger.repeats.selectors) {
-    if (sel.uses < 2 || replaced.has(sel.id) || sel.repository) continue;
+    if (replaced.has(sel.id) || sel.repository) continue;
     if (declined.has(sel.id)) { review.push({ kind: 'repeat-declined', id: sel.id, text: sel.selector, reason: declined.get(sel.id).why || '' }); continue; }
-    bad('selector-unaddressed', sel.id, `${sel.selector} (${sel.uses} uses, ${sel.files} file${sel.files === 1 ? '' : 's'})`, 'a selector written inline in more than one place becomes one repository entry');
+    bad('selector-unaddressed', sel.id, `${sel.selector} (${sel.uses} use${sel.uses === 1 ? '' : 's'}, ${sel.files} file${sel.files === 1 ? '' : 's'})`, 'every selector written inline becomes a repository entry in the plan, or is declined with the entry it already is (a spec author may not add entries)');
   }
   const dupes = new Map((plan.nearDuplicates || []).map((d) => [d.id, d]));
   for (const d of ledger.repeats.nearDuplicates) {
@@ -103,13 +104,15 @@ export function checkPlan(plan, ledger, { tree = null, maxVerbs = MAX_VERBS_PER_
         const kind = tree.exportsOf(s.home)?.get(s.name);
         if (!kind) bad('not-built', s.id, `${s.name} in ${s.home}`, 'the planned piece is not exported from its home');
         else if (s.kind === 'verb' && kind === 'class') bad('page-object', s.id, `${s.name} in ${s.home}`, 'the planned verb was built as a class');
+        else if (s.kind === 'verb' && (kind === 'value' || kind === 'object')) bad('not-a-function', s.id, `${s.name} in ${s.home}`, 'a verb is one exported function over steps, not an object that groups several');
+        else if (s.kind === 'verb' && kind === 'fn-flag') bad('flag-parameter', s.id, `${s.name} in ${s.home}`, 'a verb takes data, not a flag or a mode that makes one call site behave differently from another');
       } else if (s.kind === 'fixture' && !tree.fixtures.has(s.name)) bad('not-built', s.id, `fixture ${s.name}`, 'the planned fixture is not defined in the fixtures module');
       else if (s.kind === 'repository-entry' && !tree.repository?.has(s.name)) bad('not-built', s.id, s.name, 'the planned repository entry is not in the page repository');
     }
     const plannedByHome = new Map();
     for (const s of shared) if (s.kind === 'verb' || s.kind === 'constant') (plannedByHome.get(s.home) || plannedByHome.set(s.home, new Set()).get(s.home)).add(s.name);
     for (const [home, names] of plannedByHome) for (const [name, kind] of tree.exportsOf(home) || []) {
-      if (!names.has(name) && (kind === 'fn' || kind === 'class') && !(tree.existing?.get(home)?.has(name))) bad('unplanned', home, `${name} in ${home}`, 'the shared layer holds a function or class the plan does not have');
+      if (!names.has(name) && ['fn', 'fn-flag', 'class', 'object'].includes(kind) && !(tree.existing?.get(home)?.has(name))) bad('unplanned', home, `${name} in ${home}`, 'the shared layer holds a function or class the plan does not have');
     }
     if (tree.final) for (const s of shared) {
       if (s.kind !== 'verb' && s.kind !== 'fixture') continue;

@@ -34,7 +34,7 @@ export function buildLedger(records, { repository = null } = {}) {
   // step sequences shared by two or more tests (values are left out: a differing value is a parameter)
   const grams = new Map();
   for (const x of tests) {
-    const body = x.acts.filter((e) => !e.via.length || e.via.every((v) => /^(beforeEach|beforeAll)$/.test(v)));
+    const body = x.acts; // helpers included: a suite of page objects repeats through them
     const shapes = body.map(shape);
     for (let n = 2; n <= Math.min(MAX_GRAM, shapes.length); n++) for (let i = 0; i + n <= shapes.length; i++) {
       const k = shapes.slice(i, i + n).join(' ; ');
@@ -42,7 +42,7 @@ export function buildLedger(records, { repository = null } = {}) {
       const seen = g.occurrences.find((o) => o.file === x.file && o.test === x.t.key);
       const final = i + n === shapes.length; // the sequence ends in the test's last action
       if (seen) seen.final ||= final;
-      else g.occurrences.push({ file: x.file, test: x.t.key, line: body[i].line, start: i === 0, final });
+      else { const vias = new Set(body.slice(i, i + n).map((e) => e.via[e.via.length - 1] || '')); g.occurrences.push({ file: x.file, test: x.t.key, line: body[i].line, start: i === 0, final, via: vias.size === 1 ? [...vias][0] || null : null }); }
       grams.set(k, g);
     }
   }
@@ -53,7 +53,7 @@ export function buildLedger(records, { repository = null } = {}) {
   seqs.sort((a, b) => (b.occurrences.length * b.steps.length - a.occurrences.length * a.steps.length) || a.steps.join().localeCompare(b.steps.join()));
   const sequences = seqs.map((g, i) => ({
     id: `S${i + 1}`, steps: g.steps, tests: g.occurrences.length, files: new Set(g.occurrences.map((o) => o.file)).size,
-    setup: g.occurrences.every((o) => o.start), occurrences: g.occurrences.map(({ start, ...o }) => o),
+    setup: g.occurrences.every((o) => o.start), via: g.occurrences.every((o) => o.via && o.via === g.occurrences[0].via) ? g.occurrences[0].via : null, occurrences: g.occurrences.map(({ start, ...o }) => o),
   }));
 
   // selectors written in the code, not taken from the repository
