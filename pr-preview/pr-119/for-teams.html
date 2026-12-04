@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Achilles for Teams — Web and Mobile QA Inside Your Coding Agent</title>
-  <meta name="description" content="What Achilles does for dev teams and QA professionals: web, Android and iOS tests from one Steps API, seven QA workflows, ticket verification with evidence, and tests held to a readable standard with independent review." />
+  <title>Achilles for Teams — Web and Native App QA Inside Your Coding Agent</title>
+  <meta name="description" content="What Achilles does for dev teams and QA professionals: web tests and native Android and iOS tests through Appium from one Steps API, seven QA workflows, ticket verification with evidence, and tests held to a readable standard with independent review." />
   <meta property="og:title" content="Achilles for Teams — A QA Team Inside Your Coding Agent" />
   <meta property="og:description" content="Web, Android and iOS from one test style. Ticket verification with evidence. Tests a person can read, checked by a reviewer that did not write them." />
   <meta property="og:type" content="website" />
@@ -672,7 +672,7 @@
     .prose a, .fine-print a { color: var(--emerald-bright); text-decoration: none; border-bottom: 1px solid rgba(16, 185, 129, 0.3); }
     .prose a:hover, .fine-print a:hover { border-bottom-color: var(--emerald); }
 
-    .guard-desc code, .stage-desc code, .layer-when code, .phase-desc code, .fine-print code {
+    .guard-desc code, .stage-desc code, .layer-when code, .phase-desc code, .fine-print code, .section-desc code {
       font-family: var(--mono); font-size: 0.9em; color: var(--emerald-bright);
     }
 
@@ -775,7 +775,7 @@
       <div class="stage-card">
         <span class="stage-label human">QA professionals</span>
         <h3 class="stage-title">Leverage, not replacement</h3>
-        <p class="stage-desc">The methodology encodes how a senior QA works: look at the live app before asserting anything, write tests from observed behaviour, prove each test can fail, never let the finder confirm their own bug. You keep the calls that need judgment: what matters to customers, which tests join the permanent suite, which findings get filed. Achilles does the legwork and shows its evidence.</p>
+        <p class="stage-desc">The methodology encodes how a senior QA works: look at the live app before asserting anything, write tests from observed behaviour, prove the tests can fail, never let the finder confirm their own bug. You keep the calls that need judgment: what matters to customers, which tests join the permanent suite, which findings get filed. Achilles does the legwork and shows its evidence.</p>
       </div>
     </div>
   </div>
@@ -785,9 +785,9 @@
 <section id="platforms">
   <div class="container">
     <div class="section-header reveal">
-      <div class="section-tag">Web and mobile</div>
+      <div class="section-tag">Web and native apps</div>
       <h2 class="section-title">One test style.<br /><span class="grad">Browser, Android, iOS.</span></h2>
-      <p class="section-desc">A test names an element and a page. The selector lives in a page repository. The same Steps API drives a browser through Playwright and a native Android or iOS app through Appium, so switching target is one environment variable, not a rewrite.</p>
+      <p class="section-desc">A test names an element and a page. The selector lives in a page repository. The same Steps API drives a browser through Playwright and a native Android or iOS app through Appium. One switch, <code>E2E_PLATFORM</code>, selects the driver, and an Android and an iOS run can share a spec.</p>
     </div>
 
     <div class="code-pair reveal">
@@ -840,7 +840,7 @@
       <p>On the web an inspector drives the running app and records what it sees. On a device each expert opens its own named <code class="inline-code">wdio session</code>, snapshots the screen with the selector that reaches each element, and closes the session before it hands back. <strong>One expert per device, one session per expert.</strong></p>
       <p>Native apps get their own steps (<code class="inline-code">swipe</code>, <code class="inline-code">longPress</code>, <code class="inline-code">setOrientation</code>, <code class="inline-code">setPermission</code>, <code class="inline-code">backgroundApp</code>) and their own discipline: app state, permission prompts and system alerts, gestures, the keyboard, app lifecycle, real versus virtual devices. A web-only step on a device throws. Nothing is skipped and reported green.</p>
     </div>
-    <p class="fine-print reveal"><strong>Where it stands.</strong> Native app testing needs <code>@civitas-cerebrum/element-interactions</code> 0.4.0 or later, <code>@wdio/cli</code> 10.2.0 in the tested project and an Appium server you provide. iOS has been verified on a real device. Android is implemented and has not yet been verified on a live device. Desktop apps (macOS, Windows) are declared and not implemented yet.</p>
+    <p class="fine-print reveal"><strong>Where it stands.</strong> Native app testing is the newest modality. It needs <code>@civitas-cerebrum/element-interactions</code> 0.4.0 or later, the release that carries the Android and iOS steps, <code>@wdio/cli</code> 10.2.0 in the tested project and an Appium server you provide; the <a href="https://github.com/civitas-cerebrum/achilles/blob/main/skills/platform-testing/SKILL.md" target="_blank" rel="noopener">platform-testing skill</a> lists the current prerequisites. A native suite has its own config and spec folder and shares the page repository with the web suite. iOS has been verified on a real device. Android is implemented and has not yet been verified on a live device. Desktop apps (macOS, Windows) are declared and not implemented yet.</p>
   </div>
 </section>
 
@@ -869,7 +869,7 @@
       <div class="phase">
         <div class="phase-num">03 — author-scenario</div>
         <div class="phase-name">Compose a test</div>
-        <div class="phase-desc">One scenario in, one durable, reviewed test out. Selectors come from live inspection, never from a guess.</div>
+        <div class="phase-desc">One scenario in, one durable, reviewed test out. Selectors come from live inspection; one that could not be verified live is flagged provisional and reported.</div>
         <div class="phase-arrow">→</div>
       </div>
       <div class="phase">
@@ -887,7 +887,7 @@
       <div class="phase">
         <div class="phase-num">06 — repair-suite</div>
         <div class="phase-name">Diagnose and repair</div>
-        <div class="phase-desc">Three baseline runs separate flake from real failure. Drift is healed, flakes are quarantined, app bugs are reported, never papered over.</div>
+        <div class="phase-desc">At least three baseline runs separate flake from real failure. Drift is healed, flakes are quarantined, app bugs are reported, never papered over.</div>
         <div class="phase-arrow">→</div>
       </div>
       <div class="phase">
@@ -907,6 +907,7 @@
       <span class="code-label">What you type</span>
 <pre class="code-block"><span class="cmd">/achilles</span> onboard this project; the app runs at http://localhost:3000
 <span class="cmd">/achilles</span> write a test: a guest can't check out with an empty cart
+<span class="cmd">/achilles</span> map the user journeys
 <span class="cmd">/achilles</span> expand coverage on checkout
 <span class="cmd">/achilles</span> try to break the app
 <span class="cmd">/achilles</span> the checkout suite is red since yesterday, repair it
@@ -946,7 +947,7 @@
       <div class="stage-card">
         <div class="stage-num">01</div>
         <h3 class="stage-title">Reads the ticket and the diff</h3>
-        <p class="stage-desc">Acceptance criteria are taken verbatim. The diff says where to look and what is risky; the live app says what to assert. A test written from observed behaviour outlives the branch that prompted it.</p>
+        <p class="stage-desc">Acceptance criteria are taken verbatim from the ticket, or derived from the change and confirmed with you. GitHub issues and pull requests are read directly; for another tracker the ticket text is passed in. The diff says where to look and what is risky; the live app says what to assert. A test written from observed behaviour outlives the branch that prompted it.</p>
       </div>
       <div class="stage-card">
         <div class="stage-num">02</div>
@@ -961,7 +962,7 @@
       <div class="stage-card">
         <div class="stage-num">04</div>
         <h3 class="stage-title">Captures the evidence</h3>
-        <p class="stage-desc">Per-step screenshots, video, a Playwright trace, a HAR file and the console log, frozen as a redacted bundle you can attach to the ticket. A confirmed bug gets a captioned reproduction video.</p>
+        <p class="stage-desc">On the web: per-step screenshots, video, a Playwright trace, a HAR file and the console log, frozen as a redacted bundle you can attach to the ticket. A confirmed UI bug gets a captioned reproduction video.</p>
       </div>
       <div class="stage-card">
         <div class="stage-num">05</div>
@@ -978,7 +979,7 @@
     <div class="prose reveal">
       <p>When the fix comes back, a re-verification round runs the tests the first run wrote instead of repeating the manual checks. No verdict is given before the negative control has run, and a run without evidence is labelled unevidenced.</p>
     </div>
-    <p class="fine-print reveal">A full verification is deliberate work: the workflow budgets roughly six full suite runs for a ticket with three criteria. Scope it to the criteria that matter and the hand-back says which ones it covered.</p>
+    <p class="fine-print reveal">A full verification is deliberate work: it costs roughly six full suite runs and twenty or more agent dispatches for a ticket with three criteria. Scope it to the criteria that matter and the hand-back says which ones it covered.</p>
   </div>
 </section>
 
@@ -988,7 +989,7 @@
     <div class="section-header reveal">
       <div class="section-tag">Test quality</div>
       <h2 class="section-title">Tests a person<br /><span class="grad">can read</span></h2>
-      <p class="section-desc">Generated tests tend to fail in two ways: nobody can read them, or they pass without checking anything. Achilles holds every test it writes to one written rulebook, the test baseline, and checks it by machine and by a second reader.</p>
+      <p class="section-desc">Generated tests carry two risks: nobody can read them, or they pass without checking anything. Achilles holds every test it writes to one written rulebook, the test baseline, and checks it by machine and by a second reader.</p>
     </div>
 
     <div class="code-pair is-stacked reveal">
@@ -1115,17 +1116,17 @@ test.describe(<span class="str">'completing tasks'</span>, () =&gt; {
       <div class="layer-card">
         <div class="layer-name">Claude Code</div>
         <div class="layer-owns">Plugin adapter</div>
-        <div class="layer-when"><code>/achilles</code> or the <code>delegate_qa</code> tool starts a run in the background. Hooks watch the Achilles agents: they advise by default and block only what cannot be undone, such as a force push, a bypassed commit check or a credential in a committed file.</div>
+        <div class="layer-when"><code>/achilles</code> or the <code>delegate_qa</code> tool starts a run in the background. Hooks watch the Achilles agents: they advise by default and block irreversible or dangerous actions, such as a force push, a bypassed commit check or a credential in a committed file, plus a commit that fails the test baseline.</div>
       </div>
       <div class="layer-card">
         <div class="layer-name">pi</div>
         <div class="layer-owns">Skills and extension</div>
-        <div class="layer-when">The same command and tool, each expert in its own <code>pi</code> process, with the same Bash judge, secrets screen and commit gate. The run-state hooks are Claude Code only; on pi the skills state the same rules.</div>
+        <div class="layer-when">The same command and tool, each expert in its own <code>pi</code> process, with the same Bash judge and secrets screen as guards. The run-state hooks are Claude Code only; on pi the skills state the same rules.</div>
       </div>
       <div class="layer-card">
         <div class="layer-name">CI</div>
         <div class="layer-owns">Plain Playwright</div>
-        <div class="layer-when">The suite runs with <code>npx playwright test</code> on your own runners, with no agent and no model in the loop. <code>achilles-spec-lint --ci</code> holds pull requests to the baseline.</div>
+        <div class="layer-when">The suite runs with <code>npx playwright test</code> on your own runners, with no agent and no model in the loop. Once a compliance baseline is recorded, <code>achilles-spec-lint --ci --base origin/main</code> in your pipeline holds pull requests to it.</div>
       </div>
     </div>
 
@@ -1190,7 +1191,7 @@ claude plugin install achilles@achilles
 <span class="cm"># pi</span>
 pi install npm:@civitas-cerebrum/achilles</pre>
     </div>
-    <p class="fine-print reveal">A native iOS or Android app needs an Appium server and a capabilities file in place of the URL; the <a href="https://github.com/civitas-cerebrum/achilles/blob/main/skills/platform-testing/SKILL.md" target="_blank" rel="noopener">platform-testing skill</a> lists the prerequisites. The full install table, switches and uninstall steps are in the <a href="https://github.com/civitas-cerebrum/achilles#install" target="_blank" rel="noopener">README</a>.</p>
+    <p class="fine-print reveal">A native iOS or Android app needs an Appium server and a capabilities file in place of the URL, and element-interactions 0.4.0 or later; the <a href="https://github.com/civitas-cerebrum/achilles/blob/main/skills/platform-testing/SKILL.md" target="_blank" rel="noopener">platform-testing skill</a> lists the prerequisites. The full install table, switches and uninstall steps are in the <a href="https://github.com/civitas-cerebrum/achilles#install" target="_blank" rel="noopener">README</a>.</p>
   </div>
 </section>
 
@@ -1204,14 +1205,14 @@ pi install npm:@civitas-cerebrum/achilles</pre>
         <a class="btn-primary" href="https://www.npmjs.com/package/@civitas-cerebrum/achilles" target="_blank" rel="noopener">
           Achilles on npm
         </a>
-        <a class="btn-secondary" href="https://github.com/civitas-cerebrum/achilles" target="_blank" rel="noopener">
+        <a class="btn-secondary" href="https://github.com/civitas-cerebrum/achilles/blob/main/README.md" target="_blank" rel="noopener">
           Read the docs
         </a>
       </div>
       <div class="cta-badges">
         <span class="cta-badge">MIT License</span>
         <span class="cta-badge">Built on Playwright</span>
-        <span class="cta-badge">Web · Android · iOS</span>
+        <span class="cta-badge">Web · Android and iOS via Appium</span>
         <span class="cta-badge">Claude Code · pi</span>
       </div>
     </div>
