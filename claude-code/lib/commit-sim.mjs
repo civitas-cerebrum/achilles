@@ -71,7 +71,19 @@ function main(input) {
     const staged = (names || '').split('\0').filter(Boolean);
     const deleted = (quiet(['diff', '--cached', '--name-only', '-z', '--diff-filter=D', ...(hasHead ? ['HEAD'] : [emptyTree(git)])], { dir: top, env, opts: [] }) || '').split('\0').filter(Boolean);
     const hooks = [...staged, ...deleted].filter((f) => HOOK_PATHS.test(f));
-    if (staged.length === 0 && deleted.length === 0) return out({ ran: true, top, root: top, merge: false, findings: [], baseline: [], inputs: [], hooks: [], staged: [], summary: 'nothing staged' });
+    // the hooks git will run at this commit: when the active hooks directory lies in the work tree, a file in it
+    // that differs from HEAD (staged or not, tracked or not) runs unreviewed code inside the commit
+    const hooksPath = (quiet(['config', '--get', 'core.hooksPath'], { dir: top, opts: [] }) || '').trim();
+    if (hooksPath) {
+      let abs = path.resolve(top, hooksPath);
+      try { abs = realpathSync(abs); } catch { /* not there: nothing runs */ }
+      const relHooks = path.relative(top, abs).split(path.sep).join('/');
+      if (relHooks && !relHooks.startsWith('..') && !path.isAbsolute(relHooks)) {
+        const dirty = (quiet(['status', '--porcelain', '-z', '--untracked-files=all', '--', relHooks], { dir: top, opts: [] }) || '').split('\0').filter(Boolean).map((l) => l.slice(3));
+        for (const f of dirty) if (!hooks.includes(f)) hooks.push(f);
+      }
+    }
+    if (staged.length === 0 && deleted.length === 0) return out({ ran: true, top, root: top, merge: false, findings: [], baseline: [], inputs: [], hooks, staged: [], summary: 'nothing staged' });
 
     // the session directory as git names it (a path through a symbolic link is the same project)
     const given = input.root ? String(input.root) : '';

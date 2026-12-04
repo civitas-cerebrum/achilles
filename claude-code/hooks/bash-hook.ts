@@ -21,7 +21,7 @@ export const BACKGROUND_DENY =
 
 // The hooks and configuration inside a git directory decide what a commit records and which checks run:
 // an Achilles agent does not write them (the Bash judge refuses the shell forms).
-export const GIT_STATE = /(^|\/)\.git\/(hooks\/|config$|info\/)/
+export const GIT_STATE = /(^|\/)\.git\/+(\.\/+)*(hooks\/|config(\.worktree)?$|info\/)/i
 export const GIT_STATE_DENY =
   'achilles: leave the repository\'s git hooks and git configuration as they are, and hand the change back to the person if one is needed: files under `.git/hooks`, `.git/info` and `.git/config` decide what a commit records and which checks run.\n\nReferences:\n  skills/achilles-orchestrator/references/test-baseline.md'
 

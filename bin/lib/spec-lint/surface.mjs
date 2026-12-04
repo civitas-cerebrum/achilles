@@ -441,6 +441,7 @@ function finish(s, source, where, dir, linked = null) {
   if (!linked && newest && semver.valid(s.version) && semver.compare(s.version, newest) > 0) {
     notes.push(`the installed ${s.version} is newer than every release in the shipped surface table (newest ${newest}); its own type definitions are used for the method checks`);
   }
+  if (!linked && s.unverified && !notes.length) notes.push(`the installed ${s.version} has no shipped surface in this package, so its own installed type definitions are used for the method checks, unverified: anything written into node_modules changes what the lint accepts`);
   let equivalence = null;
   if (linked) {
     const eq = shippedAtOrBelow(s.version, dir);
@@ -512,10 +513,15 @@ export function resolveSurface(root, parser, { snapshotsDir = SURFACES_DIR, useG
     // method. For a published release the shipped surface of that version is the surface; the installed
     // declarations are used only for a version this package ships no surface for (named `unverified`).
     const shipped = semver.valid(installed.version) && shippedVersions(snapshotsDir).includes(installed.version);
-    const s = shipped ? { ...readSnapshot(installed.version, snapshotsDir), version: installed.version, privates: installed.privates } : { ...installed, unverified: true };
+    // An install whose version is no version at all, or lies outside the range the project itself declares, is
+    // not the project's install: it is passed over, and the declared version's shipped surface is used.
+    if (!semver.valid(installed.version) || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(String(installed.version))) { tried[tried.length - 1] += ` (its version ${JSON.stringify(installed.version)} is not a release version, ignored)`; return null; }
+    if (!hoisted && range && !notSemverRange(range) && !semver.satisfies(installed.version, range)) { tried[tried.length - 1] += ` (${installed.version}, outside the project's ${range}, ignored)`; return null; }
+    const s = shipped ? { ...readSnapshot(installed.version, snapshotsDir), version: installed.version } : { ...installed, unverified: true };
     // a hoisted install another package of the workspace uses is not the project's when its own range excludes it
     if (hoisted && range && semver.valid(s.version) && !semver.satisfies(s.version, range)) { tried[tried.length - 1] += ` (${s.version}, outside the project's ${range})`; return null; }
-    s.privates = { ...s.privates, ...repositoryPrivates(parser, dir) };
+    // the private names of a shipped release come from its shipped surface too
+    if (!shipped) s.privates = { ...s.privates, ...repositoryPrivates(parser, dir) };
     return finish(s, source, dir, snapshotsDir);
   };
   // the project's own directory, then each workspace directory above it up to the work tree's top level

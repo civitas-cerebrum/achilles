@@ -35,6 +35,24 @@ import {
 /** The compliance verdicts reviewers returned to this (orchestrator) process, by absolute path: what the commit gate reads on pi. Gone on a resume. */
 export const reviewRecords: ReviewRecords = {}
 
+/**
+ * The line put in front of an expert's dispatch on pi: the skills its brief names, by the files to read first.
+ * `skills` are the skill directory names the package ships; undefined when the brief names none.
+ */
+export function skillPreamble(cwd: string, pluginRoot: string, prompt: string, skills: readonly string[]): string | undefined {
+  const brief = [...prompt.matchAll(/(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/briefs\/[^\s`'")]+\.md)/g)][0]?.[1]
+  if (!brief) return undefined
+  let text = ''
+  try {
+    text = readFileSync(resolve(cwd, brief), 'utf8')
+  } catch {
+    return undefined
+  }
+  const named = skills.filter(s => s !== 'achilles-orchestrator' && new RegExp(`(^|[^a-z-])${s}([^a-z-]|$)`).test(text))
+  if (named.length === 0) return undefined
+  return `[achilles] Read your brief first (${brief}). Then, before any other work, read in full ${named.length === 1 ? 'the skill' : 'the skills'} it names (${named.map(s => `${pluginRoot}/skills/${s}/SKILL.md`).join(', ')}) and the references it lists; write, run and review nothing before that.`
+}
+
 /** The report path a dispatch prompt names: the last `…/reports/<slug>.md` in it (the brief comes first). */
 export const reportPath = (prompt: string) => [...prompt.matchAll(/(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/reports\/[^\s`'")]+\.md)/g)].pop()?.[1]
 

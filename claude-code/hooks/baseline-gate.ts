@@ -111,65 +111,121 @@ const say = (v: Verdict, lead: string, why: string) => {
   v.deny ??= `${lead} ${why}${REFS(BASELINE_REF, COMMIT_REF)}`
 }
 
-const SHELL = /^(bash|sh|zsh|dash|ksh)$/
-const HOOK_STATE = /(^|[\s'"=/])\.git\/(hooks(\/|$)|config(\s|['"]|$)|info\/)/
-const GATE_CONFIG = /^(core\.hookspath|core\.worktree|core\.fsmonitor|alias\.|include\.|includeif\.)/i
+const SHELL = /^(bash|sh|zsh|dash|ksh|ksh93|ash|fish|mksh|yash)$/
+/** A path under a git directory that decides what a commit records or which checks run. */
+const HOOK_PATH = /(^|\/)\.git\/(hooks(\/|$)|config(\.worktree)?$|info(\/|$))|(^|\/)\.git$/i
+const GATE_SECTIONS = /^(core|alias|include|includeif|filter)$/i
+const GATE_CONFIG = /^(core\.hookspath|core\.worktree|core\.fsmonitor|core\.attributesfile|alias\.|include\.|includeif\.|filter\.)/i
+/** Commands that write the paths they are given. */
+const WRITERS = new Set(['cp', 'mv', 'ln', 'install', 'rsync', 'tee', 'dd', 'chmod', 'chown', 'rm', 'rmdir', 'touch', 'truncate', 'mkdir', 'unzip', 'patch', 'node', 'nodejs', 'python', 'python3', 'perl', 'ruby', 'php', 'ed', 'ex', 'vi', 'vim', 'nano'])
+const hasGit = (a: string) => /(^|[^\w.-])git([^\w.-]|$)/.test(a)
 
-/** A shell that reads its commands from standard input: no -c and no script operand (`sh`, `sh -s`, `sh -o errexit`, `busybox sh`). */
+/** A shell that reads its commands from standard input: no -c and no script operand (`sh`, `sh -s`, `sh -o errexit`, `bash --rcfile f`, `busybox sh`, `sh /dev/stdin`). */
 function stdinShell(args: readonly string[]): boolean {
-  const a = args[0] === 'busybox' ? args.slice(1) : args
+  let a = args[0] === 'busybox' ? args.slice(1) : args
+  while (['nice', 'ionice', 'stdbuf', 'unbuffer', 'setsid', 'chrt'].includes(a[0] ?? '')) a = a.slice(1).filter((t, k, all) => !(t.startsWith('-') && k < all.findIndex(x => !x.startsWith('-') && !/^\d+$/.test(x))))
   if (!SHELL.test(a[0] ?? '')) return false
   for (let i = 1; i < a.length; i++) {
     const t = a[i]!
-    if (t === '-o' || t === '+o') i++
-    else if (t === '-s' || t === '--') return true
+    if (t === '-o' || t === '+o' || t === '-O' || t === '+O' || t === '--rcfile' || t === '--init-file') i++
+    else if (t === '-s' || t === '--' || t === '-' || t === '/dev/stdin' || t === '/dev/fd/0') return true
     else if (/^-[A-Za-z]*c/.test(t)) return false
     else if (!t.startsWith('-') && !t.startsWith('+')) return false
   }
   return true
 }
 
-/** The key a `git config` call sets, unsets or renames when it is one the commit depends on; undefined for a read or another key. */
+/** The key or section a `git config` call sets, unsets, renames or edits when it is one the commit depends on; undefined for a read or another key. */
 export function configWrite(rest: readonly string[]): string | undefined {
   const tokens: string[] = []
   let write = false
+  let read = false
+  let section = false
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!
-    if (/^--(get|get-all|get-regexp|get-urlmatch|get-color|get-colorbool|list|show-origin|show-scope|name-only)$/.test(a) || a === '-l') return undefined
-    if (/^--(unset|unset-all|add|replace-all|remove-section|rename-section|edit)$/.test(a) || a === '-e') write = true
+    if (/^--(get|get-all|get-regexp|get-urlmatch|get-color|get-colorbool|list)$/.test(a) || a === '-l') read = true
+    else if (/^--(remove-section|rename-section)$/.test(a)) section = write = true
+    else if (/^--(unset|unset-all|add|replace-all)$/.test(a)) write = true
+    else if (a === '--edit' || a === '-e') return 'edit'
     else if (/^(--default|--type|-t|-f|--file|--blob|--comment|--value)$/.test(a)) i++
     else if (!a.startsWith('-')) tokens.push(a)
   }
-  if (['get', 'list'].includes(tokens[0] ?? '')) return undefined
-  if (['set', 'unset', 'rename-section', 'remove-section', 'edit'].includes(tokens[0] ?? '')) {
+  if (tokens[0] === 'edit') return 'edit'
+  if (['get', 'list'].includes(tokens[0] ?? '')) read = true
+  if (['get', 'list'].includes(tokens[0] ?? '') && !write) return undefined
+  if (['set', 'unset', 'rename-section', 'remove-section'].includes(tokens[0] ?? '')) {
     write = true
+    section ||= /section$/.test(tokens[0]!)
     tokens.shift()
   }
+  // a write flag beats a display flag on the same line
+  if (read && !write) return undefined
   const key = tokens[0]
-  if (key === undefined || !GATE_CONFIG.test(key.endsWith('.') || /^(alias|include|includeif)$/i.test(key) ? `${key.replace(/\.$/, '')}.` : key)) return undefined
+  if (key === undefined) return undefined
+  if (section) return GATE_SECTIONS.test(key.split('.')[0]!) ? key : undefined
+  if (!GATE_CONFIG.test(/^(alias|include|includeif|filter)$/i.test(key) ? `${key}.` : key)) return undefined
   return write || tokens.length > 1 ? key : undefined
 }
 
+const HOOKS_DENY = `leave the repository's git hooks and git configuration as they are, and hand the change back to the person if one is needed: this command writes under \`.git/hooks\`, \`.git/info\` or \`.git/config\`, which decide what a commit records and which checks run.${REFS(BASELINE_REF, COMMIT_REF)}`
+
+/** True when a command writes a path that decides what a commit records: its redirections, and for a writer its operands, resolved against the directory it runs in. */
+function writesHookState(ctx: GateCtx, j: Judged): boolean {
+  const { cmd } = j
+  const at = (w: string) => HOOK_PATH.test(resolve(j.dir, w.replace(/^['"]|['"]$/g, ''), ctx.home))
+  if (cmd.writes.some(t => at(t) || (/[$`*?[]/.test(t) && /hooks|config|\.git/i.test(t)))) return true
+  // inside a git directory every redirection and every writer lands in it
+  const inside = /(^|\/)\.git(\/|$)/i.test(j.dir)
+  if (inside && cmd.writes.some(t => !NULL_TARGET.test(t) && !isAbsolute(t))) return true
+  const c = cmd.args[0]
+  if (c === undefined || gitParts(cmd.args)) return false
+  const sedInPlace = c === 'sed' && cmd.args.some(a => /^-[a-zA-Z]*i/.test(a) || a === '--in-place')
+  const tarOut = c === 'tar' && cmd.args.some(a => /^-?[a-zA-Z]*x/.test(a) && !a.includes('/'))
+  if (!WRITERS.has(c) && !sedInPlace && !tarOut) return false
+  const operands = cmd.args.slice(1).filter(a => !a.startsWith('-') || a.includes('='))
+  if (inside && operands.some(a => !isAbsolute(a.replace(/^of=/, '')))) return true
+  // copying or archiving out of a git directory is a read: only the place written counts
+  const targets = ['cp', 'mv', 'ln', 'install', 'rsync'].includes(c) ? [...operands.slice(-1), ...cmd.args.filter((a, k) => k > 0 && /^(-t|--target-directory)$/.test(cmd.args[k - 1]!)), ...(c === 'mv' ? operands : [])] : operands.map(a => a.replace(/^(of|if)=/, ''))
+  return targets.some(t => at(t) || (/[$`*?[]/.test(t) && /\.git|hooks/i.test(t)))
+}
+
 function judgeMakers(ctx: GateCtx, all: Judged[], v: Verdict) {
-  for (const { cmd } of all) {
+  // text that commits, carried by a reader or a here-document, on a line where something else could run it
+  const carried = all.some(({ cmd }) => (isReader(cmd.args) && cmd.args[0] !== 'git' && (OPAQUE_LINE.test(cmd.args.join(' ')) || /^(commit|commit-tree|fast-import|am)$/.test(cmd.args[1] ?? ''))) || cmd.heredocs.some(h => OPAQUE_LINE.test(h) || OPAQUE_ARRAY.test(h)))
+  for (const j of all) {
+    const { cmd } = j
     const g = gitParts(cmd.args)
-    // a shell fed its commands on standard input (a pipe, a heredoc, a file) on a line that speaks of committing
-    if (!g && stdinShell(cmd.args) && (OPAQUE_LINE.test(ctx.text) || /(^|[^\w./-])(commit|commit-tree|fast-import)\b/.test(ctx.text) && /\bxargs\b|\bgit\b/.test(ctx.text) || cmd.heredocs.some(h => OPAQUE_LINE.test(h))))
-      say(v, 'commit with a plain `git commit` instead of feeding it to a shell:', `\`${cmd.args[0]}\` reads its commands from standard input here, where the test-baseline commit gate cannot read them. ${PLAIN}`)
-    const viaGit = cmd.args.findIndex((a, i) => i > 0 && /(^|\/)git$/.test(a))
-    if (!g && ['xargs', 'parallel'].includes(cmd.args[0] ?? '') && viaGit > 0 && !GIT_PURE.has(cmd.args[viaGit + 1] ?? ''))
-      say(v, `run the git command yourself instead of through \`${cmd.args[0]} git\`:`, `what it runs is decided by its input, where the test-baseline commit gate cannot read it. ${PLAIN}`)
+    const c = cmd.args[0] ?? ''
+    const consumer = !g && c !== '' && !isReader(cmd.args) && !['cd', 'pushd', 'popd', 'true', 'pwd', 'date'].includes(c)
+    // a shell or any other program fed that text (a pipe, a here-document, a here-string)
+    if (carried && consumer && (stdinShell(cmd.args) || ['.', 'source', 'eval', 'xargs', 'parallel', 'make', 'gmake', 'env', 'nice', 'busybox'].includes(c) || SCRIPT_RUNNERS.test(c) || SHELL.test(c)))
+      say(v, 'commit with a plain `git commit` instead of feeding it to a shell:', `\`${c}\` reads its commands from standard input here, where the test-baseline commit gate cannot read them. ${PLAIN}`)
+    // xargs and parallel run what their input says: git through them is read only when its subcommand is a literal reader
+    if (!g && ['xargs', 'parallel'].includes(c)) {
+      const k = cmd.args.findIndex((a, n) => n > 0 && hasGit(a))
+      const next = k > 0 && /(^|\/)git$/.test(cmd.args[k]!) ? (cmd.args[k + 1] ?? '') : ''
+      if (k > 0 && !(GIT_PURE.has(next) && next !== 'config'))
+        say(v, `run the git command yourself instead of through \`${c} git\`:`, `what it runs is decided by its input, where the test-baseline commit gate cannot read it. ${PLAIN}`)
+    }
+    // a command word the shell expands, followed by a commit-making word
+    if (!g && /[$`]/.test(c) && cmd.args.slice(1, 6).some(a => /^(commit|commit-tree|fast-import|am)$/.test(a)))
+      say(v, 'write `git commit` out literally:', `\`${c}\` is expanded by the shell, so the test-baseline commit gate cannot tell what runs. ${PLAIN}`)
     // the hooks and settings that decide what a commit records and which checks run are the person's
-    if (cmd.writes.some(t => HOOK_STATE.test(` ${t}`)) || (cmd.args.length > 0 && !isReader(cmd.args) && !g && cmd.args.slice(1).some(a => HOOK_STATE.test(` ${a}`))))
-      v.deny ??= `leave the repository's git hooks and git configuration as they are, and hand the change back to the person if one is needed: this command writes under \`.git/hooks\`, \`.git/info\` or \`.git/config\`, which decide what a commit records and which checks run.${REFS(BASELINE_REF, COMMIT_REF)}`
+    if (writesHookState(ctx, j)) v.deny ??= HOOKS_DENY
     if (g) {
       const r = g.rest
+      // a program handed to git to run (an external diff, an editor, an ssh command, a foreach body) that commits
+      const handed = [...cmd.assign.filter(a => /^GIT_/.test(a)), ...g.configs, ...(['submodule', 'bisect', 'difftool', 'mergetool', 'rebase', 'filter-branch'].includes(g.sub) ? r : [])].join(' ')
       if (/[$`]/.test(g.sub))
         say(v, 'write the git subcommand out literally:', `\`git ${g.sub}\` is expanded by the shell, so the test-baseline commit gate cannot tell whether it commits. ${PLAIN}`)
+      else if (OPAQUE_LINE.test(handed) || OPAQUE_ARRAY.test(handed))
+        say(v, 'commit with a plain `git commit` instead of from inside another git command:', `this line hands git a program that runs git commit, where the test-baseline commit gate cannot read it. ${PLAIN}`)
+      else if (!KNOWN_SUBS.has(g.sub) && (g.opaque !== undefined || g.configs.some(x => !SAFE_CONFIG.test(x)) || cmd.assign.some(a => /^(GIT_|HOME=|XDG_CONFIG_HOME=)/.test(a) && !SAFE_ENV.test(a))))
+        say(v, `call the git command by its own name instead of \`git ${g.sub}\`:`, `\`${g.sub}\` is not a git command, and this line changes where git reads its configuration from, so it may be an alias for a commit that the test-baseline commit gate cannot read. ${PLAIN}`)
       else if (g.sub === 'config' && configWrite(r) !== undefined)
-        v.deny ??= `leave this git setting as it is, and hand the change back to the person if one is needed: \`git config ${configWrite(r)}\` sets a hooks path, a work tree, an alias or an include, which decide what a commit records and which checks run.${REFS(BASELINE_REF, COMMIT_REF)}`
-      else if (g.configs.some(c => /^(core\.hookspath|core\.fsmonitor)=/i.test(c)) && g.sub !== 'commit')
-        v.deny ??= `run the command without \`-c ${g.configs.find(c => /^(core\.hookspath|core\.fsmonitor)=/i.test(c))!.replace(/=.*/, '')}\`: it replaces the hooks the repository runs.${REFS(BASELINE_REF, COMMIT_REF)}`
+        v.deny ??= `leave this git setting as it is, and hand the change back to the person if one is needed: \`git config ${configWrite(r)}\` sets a hooks path, a work tree, an alias, an include or a filter, which decide what a commit records and which checks run.${REFS(BASELINE_REF, COMMIT_REF)}`
+      else if (g.configs.some(x => /^(core\.hookspath|core\.fsmonitor)=/i.test(x)) && g.sub !== 'commit')
+        v.deny ??= `run the command without \`-c ${g.configs.find(x => /^(core\.hookspath|core\.fsmonitor)=/i.test(x))!.replace(/=.*/, '')}\`: it replaces the hooks the repository runs.${REFS(BASELINE_REF, COMMIT_REF)}`
       else if (g.sub === 'commit-tree' || g.sub === 'fast-import' || g.sub === 'am' || g.sub === 'filter-branch' || g.sub === 'filter-repo' || g.sub === 'replace')
         say(v, `commit through \`git commit\` instead of \`git ${g.sub}\`:`, `it writes commit objects that the test-baseline commit gate never sees (a patch is applied with \`git apply\`, then committed). ${PLAIN}`)
       else if (g.sub === 'hash-object' && r.includes('-w') && r.some((a, i) => a === '-tcommit' || (a === '-t' && r[i + 1] === 'commit')))

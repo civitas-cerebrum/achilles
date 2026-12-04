@@ -217,3 +217,23 @@ test('validate.mjs --emit hands the compliance block of a return to a caller tha
   const plain = JSON.parse(spawnSync(process.execPath, [VALIDATE, 'subagent-returns/reviewer-inloop'], { input: readFileSync(fixture('reviewer-inloop-valid.yaml'), 'utf8'), encoding: 'utf8' }).stdout);
   assert.deepEqual(plain, { ok: true });
 });
+
+test('a hook file in the active hooks directory that differs from HEAD is named even when it is not staged', () => {
+  const root = repo({ '.githooks/pre-commit': '#!/bin/sh\nexit 0\n' });
+  git(root, 'config', 'core.hooksPath', '.githooks');
+  assert.deepEqual(sim(root).hooks, []);
+  // an unstaged edit that would stage another file from inside the commit
+  write(root, '.githooks/pre-commit', '#!/bin/sh\ngit add tests/e2e/bad.spec.ts\n');
+  write(root, 'README.md', 'x\n');
+  git(root, 'add', 'README.md');
+  const r = sim(root);
+  assert.equal(r.ran, true);
+  assert.deepEqual(r.hooks, ['.githooks/pre-commit']);
+  // and with nothing staged at all
+  git(root, 'reset', '-q');
+  assert.deepEqual(sim(root).hooks, ['.githooks/pre-commit']);
+  // a new, untracked hook beside it counts too
+  git(root, 'checkout', '-q', '--', '.githooks/pre-commit');
+  write(root, '.githooks/post-commit', '#!/bin/sh\nexit 0\n');
+  assert.deepEqual(sim(root).hooks, ['.githooks/post-commit']);
+});

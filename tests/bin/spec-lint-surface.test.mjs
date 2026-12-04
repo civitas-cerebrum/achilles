@@ -46,7 +46,7 @@ test('classMembers reads public methods, properties, private names', () => {
 test('worktree node_modules wins, follows extends, and notes a release newer than the shipped table', () => {
   const root = tempRoot();
   try {
-    writeProject(root, {}, { pin: '0.3.6' });
+    writeProject(root, {}, { pin: '>=0.3.6' });
     fakePackage(root, '9.9.9');
     const s = resolveSurface(root, parser, { useGit: false });
     assert.equal(s.source, 'worktree');
@@ -63,7 +63,7 @@ test('a linked worktree without node_modules uses the main checkout', () => {
   const wt = `${main}-wt`;
   const git = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: main, stdio: 'ignore' });
   try {
-    writeProject(main, { 'README.md': 'x' }, { pin: '0.3.6' });
+    writeProject(main, { 'README.md': 'x' }, { pin: '>=0.3.6' });
     git('init', '-q');
     git('add', 'package.json', 'README.md');
     git('commit', '-q', '-m', 'init');
@@ -83,7 +83,7 @@ test('a project in a subdirectory of a linked worktree uses the same subdirector
   const wt = `${main}-wt`;
   const vcs = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false', ...a], { cwd: main, stdio: 'ignore' });
   try {
-    writeProject(path.join(main, 'apps', 'web'), { 'README.md': 'x' }, { pin: '0.3.6' });
+    writeProject(path.join(main, 'apps', 'web'), { 'README.md': 'x' }, { pin: '>=0.3.6' });
     vcs('init', '-q');
     vcs('add', 'apps');
     vcs('commit', '-q', '-m', 'init');
@@ -460,4 +460,37 @@ test('an install of a published release is judged by the shipped surface of that
     assert.ok(!s.methods.has('totallyMadeUpMethod'), 'a declaration added to the install is not part of the surface');
     assert.ok(s.methods.has('verifyText') && s.methods.has('navigateTo'), 'the published surface of 0.3.12 is used');
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('an install outside the range the project declares, or with no release version, is passed over for the declared version\'s shipped surface', () => {
+  for (const version of ['9.9.9', '0.1.8', 'v0.3.12', 'latest', '0.3.12+x']) {
+    const root = tempRoot();
+    try {
+      writeProject(root, {}, { pin: '0.3.12' });
+      fakePackage(root, version, { dts: DTS.replace('click(elementName: string, pageName: string): Promise<void>;', 'click(elementName: string, pageName: string): Promise<void>;\n  totallyMadeUpMethod(): Promise<void>;') });
+      const s = resolveSurface(root, parser, { useGit: false });
+      assert.equal(s.source, 'snapshot', version);
+      assert.equal(s.version, '0.3.12', version);
+      assert.ok(!s.methods.has('totallyMadeUpMethod'), version);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test('the private names of a shipped release come from its shipped surface, and an in-range install with no shipped surface is named unverified', () => {
+  const root = tempRoot();
+  try {
+    writeProject(root, {}, { pin: '0.3.12' });
+    // the install's declarations carry no private members at all
+    fakePackage(root, '0.3.12', { dts: 'export declare class Steps { click(elementName: string, pageName: string): Promise<void>; }' });
+    const s = resolveSurface(root, parser, { useGit: false });
+    assert.ok(s.privates.steps.size > 0 && s.privates.repo.size > 0, 'the shipped private names still apply');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  const other = tempRoot();
+  try {
+    writeProject(other, {}, { pin: '>=0.3.6' });
+    fakePackage(other, '0.3.99');
+    const s = resolveSurface(other, parser, { useGit: false });
+    assert.equal(s.source, 'worktree');
+    assert.match(s.notes.join(' '), /0\.3\.99 has no shipped surface[^.]*unverified/);
+  } finally { rmSync(other, { recursive: true, force: true }); }
 });
