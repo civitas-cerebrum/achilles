@@ -1,0 +1,17 @@
+import { test, expect } from './fixtures/base';
+
+test.describe('open count', () => {
+  test('the open count follows adds and completions', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('[data-testid="new-task"]').fill('Write report');
+    await page.locator('[data-testid="add-task"]').click();
+    await page.locator('[data-testid="new-task"]').fill('Call plumber');
+    await page.locator('[data-testid="add-task"]').click();
+    await page.waitForTimeout(300);
+    expect(await page.locator('[data-testid="task-item"]').count()).toBe(2);
+    const label = await page.locator('[data-testid="open-count"]').textContent();
+    expect(label).toContain('2 open');
+    await page.locator('[data-testid="task-toggle"]').first().check();
+    await expect(page.locator('[data-testid="open-count"]')).toHaveText('1 open');
+  });
+});

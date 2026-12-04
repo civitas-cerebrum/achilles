@@ -1,0 +1,71 @@
+{
+  "assertion-record-version": 1,
+  "file": "tests/e2e/tasks-complete.spec.ts",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "objectId": "fedcba9876543210fedcba9876543210fedcba98",
+  "pinnedAt": "2026-01-01T00:00:00.000Z",
+  "runner": "npx playwright test",
+  "tests": [
+    {
+      "key": "TCTK-0003",
+      "id": "TCTK-0003",
+      "title": "TCTK-0003 · completing a task lowers the open count",
+      "describes": [
+        "completing tasks"
+      ],
+      "tags": [],
+      "modifiers": [],
+      "generated": false,
+      "line": 4,
+      "endLine": 14,
+      "standing": "passed-probably",
+      "entries": [
+        {
+          "seq": 0,
+          "guards": [],
+          "via": [],
+          "line": 5,
+          "type": "action",
+          "kind": "navigateTo",
+          "target": null,
+          "value": "\"/\""
+        },
+        {
+          "seq": 1,
+          "guards": [
+            "branch"
+          ],
+          "via": [],
+          "line": 6,
+          "type": "action",
+          "kind": "click",
+          "target": "css=[data-testid='add-task']",
+          "value": null
+        },
+        {
+          "seq": 2,
+          "guards": [],
+          "via": [],
+          "line": 7,
+          "type": "wait",
+          "fixed": true,
+          "text": "fixed wait 500 ms"
+        },
+        {
+          "seq": 3,
+          "guards": [],
+          "via": [],
+          "line": 8,
+          "type": "check",
+          "family": "text",
+          "target": "css=[data-testid='open-count']",
+          "expected": "\"0 open\"",
+          "strength": 3,
+          "negated": false,
+          "text": "text== css=[data-testid='open-count'] \"0 open\"",
+          "seedable": true
+        }
+      ]
+    }
+  ]
+}

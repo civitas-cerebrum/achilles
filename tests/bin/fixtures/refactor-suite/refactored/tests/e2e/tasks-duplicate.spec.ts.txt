@@ -1,0 +1,15 @@
+import { test } from './fixtures/base';
+import { addTask } from './flows/tasks';
+
+test.describe('duplicate titles', () => {
+  test('TCTK-0008 · a duplicate title is refused with a message', { tag: ['@e2e', '@negative'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Buy milk');
+
+    await steps.fill('newTaskInput', 'TasksPage', 'Buy milk');
+    await steps.click('addTaskButton', 'TasksPage');
+
+    await steps.verifyText('addError', 'TasksPage', 'That task is already on the list');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+  });
+});

@@ -1,0 +1,25 @@
+import { test, expect } from './fixtures/base';
+
+test.describe('deleting tasks', () => {
+  test('TCTK-0005 · deleting a task removes it and lowers the open count', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('[data-testid="new-task"]').fill('Write report');
+    await page.locator('[data-testid="add-task"]').click();
+    await page.locator('[data-testid="new-task"]').fill('Call plumber');
+    await page.locator('[data-testid="add-task"]').click();
+    await page.locator('[data-testid="task-delete"]').first().click();
+    await expect(page.locator('[data-testid="task-item"]')).toHaveCount(1);
+    await expect(page.locator('[data-testid="task-title"]')).toHaveText('Call plumber');
+    await expect(page.locator('[data-testid="open-count"]')).toHaveText('1 open');
+  });
+
+  test('TCTK-0006 · deleting the only task brings the empty state back', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('[data-testid="new-task"]').fill('Write report');
+    await page.locator('[data-testid="add-task"]').click();
+    await page.locator('[data-testid="task-delete"]').click();
+    await expect(page.locator('[data-testid="empty-state"]')).toBeVisible();
+    await expect(page.locator('[data-testid="empty-state"]')).toHaveText('Nothing to do yet');
+    expect(await page.locator('[data-testid="task-item"]').count()).toBe(0);
+  });
+});

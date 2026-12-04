@@ -1,0 +1,14 @@
+[
+  {
+    "elementName": "taskList",
+    "selector": {
+      "css": "[data-testid='task-list']"
+    }
+  },
+  {
+    "elementName": "activeFilter",
+    "selector": {
+      "css": "nav button[aria-pressed='true']"
+    }
+  }
+]

@@ -1,0 +1,74 @@
+{
+  "refactor-suite-state-version": 1,
+  "run-id": "refactor-20260101-000000",
+  "mode": "standard",
+  "status": "files",
+  "pass": 1,
+  "base": {
+    "branch": "main",
+    "commit": "0123456789abcdef0123456789abcdef01234567"
+  },
+  "branch": "achilles/refactor-refactor-20260101-000000",
+  "runner": "npx playwright test",
+  "scope": [
+    "tests/e2e"
+  ],
+  "framework": "0.4.0",
+  "baseline": {
+    "recorded": true,
+    "before": {
+      "blocking": 163,
+      "files": 8
+    },
+    "after": null
+  },
+  "knownRed": [],
+  "ledger": ".achilles/runs/refactor-20260101-000000/refactor/ledger.json",
+  "plan": ".achilles/runs/refactor-20260101-000000/refactor/plan.json",
+  "planStatus": "approved",
+  "planReview": {
+    "verdict": "approve",
+    "report": ".achilles/runs/refactor-20260101-000000/reports/plan-review-1.md",
+    "cycle": 1
+  },
+  "shared": [
+    {
+      "id": "V1",
+      "kind": "verb",
+      "name": "addTask",
+      "home": "tests/e2e/flows/tasks.ts",
+      "status": "committed",
+      "commit": "0123456789abcdef0123456789abcdef01234567"
+    }
+  ],
+  "sharedReview": {
+    "verdict": "pass",
+    "report": ".achilles/runs/refactor-20260101-000000/reports/layer-review-1.md",
+    "cycle": 1
+  },
+  "files": [
+    {
+      "path": "tests/e2e/tasks-delete.spec.ts",
+      "order": 4,
+      "status": "pinned",
+      "rounds": 4,
+      "pin": ".achilles/runs/refactor-20260101-000000/refactor/pins/tasks-delete.spec.json"
+    }
+  ],
+  "suiteRuns": [
+    {
+      "after": "baseline",
+      "green": true,
+      "passed": 13,
+      "failed": []
+    },
+    {
+      "after": "shared-layer",
+      "green": true,
+      "passed": 13,
+      "failed": []
+    }
+  ],
+  "rulings": [],
+  "updatedAt": "2026-01-01T00:10:00.000Z"
+}

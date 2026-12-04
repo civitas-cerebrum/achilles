@@ -17,6 +17,7 @@ One deliverable per commit, one template per deliverable kind. The git log has t
 | App-wide scan | `docs(app-wide): pattern catalogue established (pre-pass-4)` | |
 | Standalone bug hunt | `docs(bug-hunt): <j-slug \| phase> — N findings` | findings go to the report, never `fix(…)` |
 | Heal | `fix(<j-slug>): <cause> — <heal>` | after the stability bar; one spec per commit |
+| Refactor-suite | `refactor(suite): shared layer — <n> verbs, <m> fixtures, <k> repository entries`, `refactor(<area>): <spec name> to the test baseline`, `chore(test): lower compliance baseline after <spec name>` | the layer alone, before any spec uses it; one spec per commit, alone; the baseline file only as `--update-baseline` wrote it |
 | Quarantine or release | `docs(quarantine): <test-id> <quarantined \| released>` | |
 | Secrets sweep | `chore: extract secrets to .env` | |
 | Selector attribute | `feat(selectors): add data-testid='<value>' to <element-key>` | the one frontend file plus the spec that uses it |

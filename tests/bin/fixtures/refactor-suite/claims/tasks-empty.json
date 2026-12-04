@@ -1,0 +1,10 @@
+{
+  "file": "tests/e2e/tasks-empty.spec.ts",
+  "targets": [
+    {
+      "from": "css=h1",
+      "to": "TasksPage.heading",
+      "reason": "the page has one h1 and it carries data-testid=\"heading\": the same element"
+    }
+  ]
+}

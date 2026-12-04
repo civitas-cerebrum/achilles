@@ -1,0 +1,201 @@
+{
+  "refactor-plan-version": 1,
+  "run-id": "fixture",
+  "ledger": ".achilles/runs/fixture/refactor/ledger.json",
+  "shared": [
+    {
+      "id": "V1",
+      "kind": "verb",
+      "name": "addTask",
+      "home": "tests/e2e/flows/tasks.ts",
+      "signature": "addTask(steps: Steps, title: string)",
+      "replaces": [
+        "S2"
+      ],
+      "usedBy": [
+        {
+          "file": "tests/e2e/tasks-complete.spec.ts",
+          "tests": [
+            "TCTK-0003"
+          ]
+        },
+        {
+          "file": "tests/e2e/tasks-filter.spec.ts",
+          "tests": [
+            "TCTK-0004"
+          ]
+        },
+        {
+          "file": "tests/e2e/tasks-delete.spec.ts",
+          "tests": [
+            "TCTK-0005",
+            "TCTK-0006"
+          ]
+        },
+        {
+          "file": "tests/e2e/tasks-clear.spec.ts",
+          "tests": [
+            "TCTK-0007"
+          ]
+        },
+        {
+          "file": "tests/e2e/tasks-duplicate.spec.ts",
+          "tests": [
+            "TCTK-0008"
+          ]
+        },
+        {
+          "file": "tests/e2e/tasks-validation.spec.ts",
+          "tests": [
+            "TCTK-0009",
+            "TCTK-0010"
+          ]
+        },
+        {
+          "file": "tests/e2e/tasks-count.spec.ts",
+          "tests": [
+            "title:the open count follows adds and completions"
+          ]
+        },
+        {
+          "file": "tests/e2e/tasks-empty.spec.ts",
+          "tests": [
+            "TCTK-0013"
+          ]
+        }
+      ],
+      "holds": null,
+      "why": "typing a title and pressing Add is the chore ten tests repeat before their own scenario starts"
+    },
+    {
+      "id": "E1",
+      "kind": "repository-entry",
+      "name": "TasksPage.activeFilter",
+      "home": "tests/e2e/page-repository.json",
+      "replaces": [
+        "R9"
+      ],
+      "usedBy": [
+        {
+          "file": "tests/e2e/tasks-empty.spec.ts",
+          "tests": [
+            "TCTK-0012",
+            "TCTK-0013"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "E2",
+      "kind": "repository-entry",
+      "name": "TasksPage.taskList",
+      "home": "tests/e2e/page-repository.json",
+      "replaces": [
+        "R12"
+      ],
+      "usedBy": [
+        {
+          "file": "tests/e2e/tasks-clear.spec.ts",
+          "tests": [
+            "TCTK-0007"
+          ]
+        }
+      ]
+    }
+  ],
+  "specs": [
+    {
+      "path": "tests/e2e/tasks-add.spec.ts",
+      "order": 1,
+      "action": "leave",
+      "blocking": 0,
+      "note": "already at the baseline"
+    },
+    {
+      "path": "tests/e2e/tasks-complete.spec.ts",
+      "order": 2,
+      "action": "refactor",
+      "uses": [
+        "V1"
+      ]
+    },
+    {
+      "path": "tests/e2e/tasks-filter.spec.ts",
+      "order": 3,
+      "action": "refactor",
+      "uses": [
+        "V1"
+      ]
+    },
+    {
+      "path": "tests/e2e/tasks-delete.spec.ts",
+      "order": 4,
+      "action": "refactor",
+      "uses": [
+        "V1"
+      ]
+    },
+    {
+      "path": "tests/e2e/tasks-clear.spec.ts",
+      "order": 5,
+      "action": "refactor",
+      "uses": [
+        "V1",
+        "E2"
+      ]
+    },
+    {
+      "path": "tests/e2e/tasks-duplicate.spec.ts",
+      "order": 6,
+      "action": "refactor",
+      "uses": [
+        "V1"
+      ]
+    },
+    {
+      "path": "tests/e2e/tasks-validation.spec.ts",
+      "order": 7,
+      "action": "refactor",
+      "uses": [
+        "V1"
+      ]
+    },
+    {
+      "path": "tests/e2e/tasks-count.spec.ts",
+      "order": 8,
+      "action": "refactor",
+      "uses": [
+        "V1"
+      ]
+    },
+    {
+      "path": "tests/e2e/tasks-empty.spec.ts",
+      "order": 9,
+      "action": "refactor",
+      "uses": [
+        "V1",
+        "E1"
+      ]
+    }
+  ],
+  "nearDuplicates": [
+    {
+      "id": "D1",
+      "decision": "merge"
+    }
+  ],
+  "declined": [
+    {
+      "repeat": "S3",
+      "why": "the trailing check of a task is the action under test in both tests, and what precedes it is addTask twice"
+    },
+    {
+      "repeat": "S4",
+      "why": "completing the task is the action under test: it stays in each test body"
+    },
+    {
+      "repeat": "S5",
+      "why": "deleting the task is the action under test of both tests in the file"
+    }
+  ]
+}

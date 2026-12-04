@@ -1,0 +1,12 @@
+import type { Steps } from '@civitas-cerebrum/element-interactions';
+
+/** Completes the first task, adding it again first when the list is still empty. */
+export async function completeFirstTask(steps: Steps): Promise<void> {
+  if (await steps.isVisible('emptyState', 'TasksPage')) {
+    await steps.click('addTaskButton', 'TasksPage');
+  }
+  if (await steps.isPresent('taskToggles', 'TasksPage')) {
+    await steps.check('taskToggles', 'TasksPage');
+    await steps.verifyText('openCount', 'TasksPage', '0 open');
+  }
+}

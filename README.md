@@ -175,7 +175,7 @@ Rename the variables to match your `.env`. The commands are Playwright's own; th
 ## Under the hood
 
 <details>
-<summary><b>The 18 skills</b>: one orchestrator with seven workflows, and 17 expert skills</summary>
+<summary><b>The 18 skills</b>: one orchestrator with eight workflows, and 17 expert skills</summary>
 
 | Skill | Role | What it does |
 |---|---|---|
@@ -186,6 +186,7 @@ Rename the variables to match your `.env`. The commands are Playwright's own; th
 | ↳ `workflows/expand-coverage.md` | coverage | Five passes per journey (`standard`, `breadth`, `depth`); adversarial ledger, residual risk |
 | ↳ `workflows/hunt-bugs.md` | adversarial | Probe every journey (`live` or `static`); findings ledger and reproduction specs |
 | ↳ `workflows/repair-suite.md` | repair | One failing test, a batch, or unattended `npm run test:repair`; stability evidence, quarantine ledger |
+| ↳ `workflows/refactor-suite.md` | refactor | An existing suite to the test baseline, one spec per commit (`standard`, `stepwise`, `autonomous`); a suite plan, a shared layer, and a proof per spec that no test checks less than before |
 | ↳ `workflows/verify-change.md` | change QA | A ticket, PR or branch: diff review, evidence bundle, durable tests, negative control, verify note |
 | `test-composer` | author | The full variant set for one journey |
 | `bug-discovery` | author | Adversarial probing of one journey or page set |

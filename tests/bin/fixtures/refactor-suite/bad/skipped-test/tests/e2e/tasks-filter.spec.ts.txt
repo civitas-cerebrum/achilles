@@ -1,0 +1,15 @@
+import { test } from './fixtures/base';
+import { addTask } from './flows/tasks';
+
+test.describe('filtering tasks', () => {
+  test.fixme('TCTK-0004 · the Done filter shows only completed tasks', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Write report');
+    await addTask(steps, 'Call plumber');
+    await steps.click('taskToggles', 'TasksPage');
+
+    await steps.click('filterDone', 'TasksPage');
+
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+  });
+});
