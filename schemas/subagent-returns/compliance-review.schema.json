@@ -32,7 +32,7 @@
       "properties": {
         "command": {
           "type": "string",
-          "pattern": "achilles-refactor-check",
+          "pattern": "compliance-refactor",
           "description": "The compare command the reviewer ran itself."
         },
         "ok": {

@@ -12,7 +12,7 @@ import { test } from 'node:test';
 import { REPO, tempRoot } from './spec-lint-helpers.mjs';
 import { FIXTURE, addEntries, applyRefactor, buildRefactorSuite, overlay } from './refactor-suite.build.mjs';
 
-const CHECK = path.join(REPO, 'cli', 'refactor-check.mjs');
+const CHECK = path.join(REPO, 'cli', 'compliance-refactor.mjs');
 const LINT = path.join(REPO, 'cli', 'spec-lint.mjs');
 const SIM = path.join(REPO, 'claude-code', 'lib', 'commit-sim.mjs');
 const RUNNER = `${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(FIXTURE, 'fake-runner.mjs'))}`;
@@ -485,7 +485,7 @@ test('refactor suite: the commit gate lets the shared layer and a refactored spe
   assert.deepEqual(sim.findings, []);
 });
 
-test('refactor-check: usage and unknown input exit 2 with what to do', () => {
+test('compliance-refactor: usage and unknown input exit 2 with what to do', () => {
   const root = project();
   for (const args of [[], ['frobnicate'], ['compare', E('delete')], ['plan', PLAN], ['prove', E('delete')], ['pin', E('delete')], ['audit'], ['compare', E('delete'), '--base', 'no-such-ref']]) {
     const r = check(root, args);

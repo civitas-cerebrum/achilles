@@ -25,7 +25,7 @@ for (const f of readdirSync('claude-code/lib')) required.add(`claude-code/lib/${
 for (const f of readdirSync('claude-code/data')) required.add(`claude-code/data/${f}`);
 for (const f of readdirSync('schemas')) if (/\.(json|txt)$/.test(f)) required.add(`schemas/${f}`);
 for (const f of readdirSync('schemas/subagent-returns')) if (f.endsWith('.json')) required.add(`schemas/subagent-returns/${f}`);
-for (const d of ['cli/lib/spec-lint', 'cli/lib/spec-lint/rules', 'cli/lib/spec-lint/surfaces', 'cli/lib/refactor-check']) if (existsSync(d)) for (const f of readdirSync(d)) if (/\.(mjs|json)$/.test(f)) required.add(`${d}/${f}`);
+for (const d of ['cli/lib/spec-lint', 'cli/lib/spec-lint/rules', 'cli/lib/spec-lint/surfaces', 'cli/lib/compliance-refactor']) if (existsSync(d)) for (const f of readdirSync(d)) if (/\.(mjs|json)$/.test(f)) required.add(`${d}/${f}`);
 
 // when the pack-time forwarder is in place (prepack, the publish workflow), it must be in the tarball
 if (existsSync('bin/spec-lint.mjs')) required.add('bin/spec-lint.mjs');

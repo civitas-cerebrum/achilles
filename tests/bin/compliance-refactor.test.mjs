@@ -1,11 +1,11 @@
-// achilles-refactor-check, unit level: what the assertion record reads from code, what the comparison accepts
+// compliance-refactor, unit level: what the assertion record reads from code, what the comparison accepts
 // and refuses, and what the plan check refuses. The replay on a whole project is refactor-suite.test.mjs.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Extractor, canonSelector, normCss, stripId } from '../../cli/lib/refactor-check/extract.mjs';
-import { compareRecords } from '../../cli/lib/refactor-check/compare.mjs';
-import { buildLedger } from '../../cli/lib/refactor-check/ledger.mjs';
-import { checkPlan } from '../../cli/lib/refactor-check/plan.mjs';
+import { Extractor, canonSelector, normCss, stripId } from '../../cli/lib/compliance-refactor/extract.mjs';
+import { compareRecords } from '../../cli/lib/compliance-refactor/compare.mjs';
+import { buildLedger } from '../../cli/lib/compliance-refactor/ledger.mjs';
+import { checkPlan } from '../../cli/lib/compliance-refactor/plan.mjs';
 import { REPO } from './spec-lint-helpers.mjs';
 
 const REPOSITORY = JSON.stringify({ pages: [{ name: 'CartPage', elements: [

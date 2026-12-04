@@ -6,7 +6,7 @@ What each expert of the [refactor-suite workflow](../workflows/refactor-suite.md
 
 A refactor changes how a test is written, never what it verifies. Each test keeps its scenario, its actions and every outcome it checks, at the same strength or stronger. You do not add coverage, fix the application, retitle a test into another scenario, merge two tests, skip one or tag one. When the old test and the baseline cannot both be kept, you stop and say so; you do not choose for the person.
 
-`npx achilles-refactor-check` holds you to this. Its record of a test is read from the code: actions (the Steps method name, the element, the value) and checks (what is compared, with which element, against which expected value, how strictly), with everything marked conditional that runs under a branch, after a conditional `return`, in a loop it cannot unroll, in a `try` with a `catch`, behind a `.catch(…)`, inside `Promise.allSettled` or `Promise.race`, in a call that is not awaited, or as a soft expectation or an optional step. Raw Playwright calls and Steps calls are reduced to the same words, so `expect(page.locator('[data-testid="total"]')).toHaveText('12.00')` and `steps.verifyText('total', 'CartPage', '12.00')` are the same check when the repository entry has that selector.
+`npx compliance-refactor` holds you to this. Its record of a test is read from the code: actions (the Steps method name, the element, the value) and checks (what is compared, with which element, against which expected value, how strictly), with everything marked conditional that runs under a branch, after a conditional `return`, in a loop it cannot unroll, in a `try` with a `catch`, behind a `.catch(…)`, inside `Promise.allSettled` or `Promise.race`, in a call that is not awaited, or as a soft expectation or an optional step. Raw Playwright calls and Steps calls are reduced to the same words, so `expect(page.locator('[data-testid="total"]')).toHaveText('12.00')` and `steps.verifyText('total', 'CartPage', '12.00')` are the same check when the repository entry has that selector.
 
 ## Survey
 
@@ -16,12 +16,12 @@ You edit nothing under `tests/`. Write `survey.md` and the ledger where the brie
 2. **The baseline.** One full run with the suite's own settings and the JSON reporter. Run every red test twice more: red three times is known red, mixed is flaky. Give the counts and the ids; you diagnose nothing.
 3. **What exists.** Flow modules and their exported verbs, fixtures of the fixtures module, pages of the page repository, each with the number of specs that use it. A page-object class layer is named as such.
 4. **The lint.** `npx achilles-spec-lint --json`: blocking findings per file and per rule, the total, and the files with none.
-5. **The ledger.** `npx achilles-refactor-check ledger --out <path>`. Report its summary line, and any spec it could not read.
+5. **The ledger.** `npx compliance-refactor ledger --out <path>`. Report its summary line, and any spec it could not read.
 6. **The order.** Specs with no blocking finding first (they are left), then the others, simplest first, a flaky file last.
 
 ## Plan
 
-You read the ledger, the survey and the support files that exist; you open no spec. Write `plan.json` (`schemas/refactor-plan.schema.json`) and run `npx achilles-refactor-check plan <plan> --ledger <ledger>` until it passes.
+You read the ledger, the survey and the support files that exist; you open no spec. Write `plan.json` (`schemas/refactor-plan.schema.json`) and run `npx compliance-refactor plan <plan> --ledger <ledger>` until it passes.
 
 - **A verb** takes a step sequence (`S<n>`) that two or more tests share and that is a chore around their scenarios: reaching the start state, creating the thing the test is about. Name it for what the user does (`addTask`, `signIn`), give it `steps` first and data parameters after, and put it in a flow module named for the activity. List the tests that will call it; the check compares your list with the ledger.
 - **Not a verb:** a sequence that ends in or contains the action a test is about (decline it, with that reason; the check lists every test whose last action a planned verb would hold, and you leave those tests out of its users or say why the step is a chore there); a single step; a sequence one test has; anything that would need a flag, a mode or a callback to serve its callers. A sequence that needs a branch, a bounded retry or a poll around one scenario may be a single-use verb only when you name what it holds and why.
@@ -39,7 +39,7 @@ Build what the plan lists, where it says, and nothing else. No spec changes in t
 
 - A verb is an exported function over `steps` that does its chore and checks its own effect where the next step would otherwise fail unclearly; it never holds a test's outcome check ([TB-R3](test-baseline.md#tb-r3), [TB-X1](test-baseline.md#tb-x1)). A branch or retry in a verb is bounded and ends in a hard check ([TB-X4](test-baseline.md#tb-x4)).
 - A new repository entry follows the evidence sequence ([`selector-evidence.md`](selector-evidence.md)); an entry you could not verify live stays provisional and is named in your report.
-- Run the lint on the files you wrote, the type check, and `npx achilles-refactor-check plan <plan> --ledger <ledger> --tree`. Stage the files; report the three results.
+- Run the lint on the files you wrote, the type check, and `npx compliance-refactor plan <plan> --ledger <ledger> --tree`. Stage the files; report the three results.
 
 ## One spec
 
@@ -72,7 +72,7 @@ Your brief names one spec, its pin, the plan and the shared layer. You edit that
    ```
 
    The lines are the ones `compare` prints. A `checks` claim is accepted only where the old check could not be read (its value or target is an expression, or it compares with a pattern); it never excuses a check the comparison can read, the new check is on the same element and checks a value, and it is written with a literal or a constant so that it can be read and seeded. `unseeded` is for a test whose checks have no expected value the proof can change; the reviewer decides it. Two old tests claimed onto one new test are refused.
-5. **Your own check before you hand back:** `npx achilles-spec-lint <spec>` with no blocking finding; `npx achilles-refactor-check compare <spec> --base <base> --plan <plan> --claims <claims>` exits 0; the spec passes (`<run command> <spec>`). The orchestrator runs the full proof, seeded failures included; a comparison you could not get to pass is reported with its output, never argued away.
+5. **Your own check before you hand back:** `npx achilles-spec-lint <spec>` with no blocking finding; `npx compliance-refactor compare <spec> --base <base> --plan <plan> --claims <claims>` exits 0; the spec passes (`<run command> <spec>`). The orchestrator runs the full proof, seeded failures included; a comparison you could not get to pass is reported with its output, never argued away.
 6. **When you cannot:** a needed shared piece the plan lacks, a test whose scenario you cannot tell from the code and the pin, a check that is red once its swallowed failure is gone. Return `NEEDS_CONTEXT` or `DONE_WITH_CONCERNS` with the evidence; leave the spec as far as it is correct, and say which tests are untouched.
 
 ## Reading the comparison

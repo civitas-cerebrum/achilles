@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/refactor-suite-state.schema.json",
   "title": "Refactor-suite state",
-  "description": "The state file of a refactor-suite run (.achilles/runs/<run-id>/refactor/state.json), written by the orchestrator after every landed step and read first on a resume. `achilles-refactor-check audit` re-derives every file recorded as done from the commits: a status is a claim, the commit and the records are the fact.",
+  "description": "The state file of a refactor-suite run (.achilles/runs/<run-id>/refactor/state.json), written by the orchestrator after every landed step and read first on a resume. `compliance-refactor audit` re-derives every file recorded as done from the commits: a status is a claim, the commit and the records are the fact.",
   "type": "object",
   "additionalProperties": false,
   "required": ["refactor-suite-state-version", "run-id", "mode", "status", "pass", "base", "branch", "runner", "baseline", "files", "updatedAt"],

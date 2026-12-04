@@ -22,7 +22,7 @@ Code files are stored with a `.txt` suffix, as in the mini suite; the builder dr
 
     node --test tests/bin/refactor-suite.test.mjs
 
-builds the project in a temporary git repository and checks, with `achilles-refactor-check` and the lint: the 163
+builds the project in a temporary git repository and checks, with `compliance-refactor` and the lint: the 163
 blocking findings in the eight legacy specs and none after the reference refactor; what the ledger finds repeated; that
 the plan check passes the reference plan and refuses a single-use verb, an invented user, a page object, a module with
 eight verbs, a repeat passed over in silence and unreported or merged near-duplicates; that the comparison accepts the
@@ -38,9 +38,9 @@ browser against the application) is not replayed here.
     cd /tmp/tasks && npm install && npm install --no-save @civitas-cerebrum/achilles && npx playwright install chromium
     npx playwright test                                           # 13 green against the app the config starts
     npx achilles-spec-lint                                        # 163 blocking findings in eight specs
-    npx achilles-refactor-check ledger                            # the repeats a plan has to take or decline
-    npx achilles-refactor-check pin tests/e2e/tasks-delete.spec.ts --out /tmp/pin.json
+    npx compliance-refactor ledger                            # the repeats a plan has to take or decline
+    npx compliance-refactor pin tests/e2e/tasks-delete.spec.ts --out /tmp/pin.json
     # … refactor the spec, then:
-    npx achilles-refactor-check prove tests/e2e/tasks-delete.spec.ts --pin /tmp/pin.json --out /tmp/proof.json
+    npx compliance-refactor prove tests/e2e/tasks-delete.spec.ts --pin /tmp/pin.json --out /tmp/proof.json
 
 `node tests/bin/refactor-suite.build.mjs <dir> --refactored` adds the reference refactor as a second commit.

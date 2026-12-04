@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/refactor-plan.schema.json",
   "title": "Refactor-suite plan",
-  "description": "The suite plan of the refactor-suite workflow (skills/achilles-orchestrator/workflows/refactor-suite.md), written by the planning author from the suite ledger and checked by `achilles-refactor-check plan`: which repeated step sequences become verbs or fixtures, which selectors become repository entries, the order of the specs, the near-duplicate tests to report, and the repeats left as they are with the reason. A page-object class is not a kind, and the only decision on near-duplicate tests is to report them.",
+  "description": "The suite plan of the refactor-suite workflow (skills/achilles-orchestrator/workflows/refactor-suite.md), written by the planning author from the suite ledger and checked by `compliance-refactor plan`: which repeated step sequences become verbs or fixtures, which selectors become repository entries, the order of the specs, the near-duplicate tests to report, and the repeats left as they are with the reason. A page-object class is not a kind, and the only decision on near-duplicate tests is to report them.",
   "type": "object",
   "additionalProperties": false,
   "required": ["refactor-plan-version", "shared", "specs", "nearDuplicates", "declined"],

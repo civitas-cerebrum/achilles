@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/assertion-record.schema.json",
   "title": "Assertion record (pin)",
-  "description": "The record `achilles-refactor-check pin` writes for one spec before a refactor touches it: per test, the actions it performs and the outcomes it checks, read from the code, and the test's result on the live application. The comparison after the edit reads the before side from the commit again; this file is the record kept with the run, and its objectId ties it to the content it describes.",
+  "description": "The record `compliance-refactor pin` writes for one spec before a refactor touches it: per test, the actions it performs and the outcomes it checks, read from the code, and the test's result on the live application. The comparison after the edit reads the before side from the commit again; this file is the record kept with the run, and its objectId ties it to the content it describes.",
   "type": "object",
   "additionalProperties": false,
   "required": ["assertion-record-version", "file", "commit", "objectId", "pinnedAt", "runner", "tests"],

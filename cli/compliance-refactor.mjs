@@ -1,29 +1,29 @@
 #!/usr/bin/env node
-// cli/refactor-check.mjs — the mechanical checks of the refactor-suite workflow
+// cli/compliance-refactor.mjs — the mechanical checks of the refactor-suite workflow
 // (skills/achilles-orchestrator/workflows/refactor-suite.md). No AI is involved in any of them.
 //
-//   achilles-refactor-check ledger [specs…] [--out <ledger.json>]
+//   compliance-refactor ledger [specs…] [--out <ledger.json>]
 //       every test of the suite as action and check lines, and what repeats: step sequences two or more tests
 //       share, selectors written inline, near-duplicate tests
-//   achilles-refactor-check plan <plan.json> --ledger <ledger.json> [--tree [--final]] [--render <plan.md>]
+//   compliance-refactor plan <plan.json> --ledger <ledger.json> [--tree [--final]] [--render <plan.md>]
 //       the suite plan against the ledger (nothing that repeats passed over, no single-use verb, no module that
 //       collects every verb, no page object, near-duplicates reported); --tree also checks the shared layer as
 //       built, --final the use each piece ended with
-//   achilles-refactor-check pin <spec> --out <pin.json> [--runner "<cmd>"] [--no-run]
+//   compliance-refactor pin <spec> --out <pin.json> [--runner "<cmd>"] [--no-run]
 //       the assertion record of a spec before any edit (refused when the file differs from HEAD), with each
 //       test's result on the live application
-//   achilles-refactor-check compare <spec> --base <ref> [--was <old path>] [--claims <f>] [--plan <f>]
+//   compliance-refactor compare <spec> --base <ref> [--was <old path>] [--claims <f>] [--plan <f>]
 //       the record at <ref> against the working tree: nothing dropped, softened, made conditional, reordered
 //       or merged
-//   achilles-refactor-check prove <spec> --pin <pin.json> --out <proof.json> [--claims <f>] [--plan <f>]
+//   compliance-refactor prove <spec> --pin <pin.json> --out <proof.json> [--claims <f>] [--plan <f>]
 //                                  [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>]
 //       the whole proof of one refactored spec: the lint (no blocking finding in the file), the comparison, the
 //       live run against the pinned results, and one seeded wrong expectation per check that must turn the
 //       test red; a green test none of whose checks could be seeded is not proved unless the claims say why
-//   achilles-refactor-check restore <spec> --pin <pin.json>
+//   compliance-refactor restore <spec> --pin <pin.json>
 //       a spec given up after the round limit, put back: the spec as the pin recorded it, and everything else
 //       the rounds left in the tree (changed files restored, new files removed)
-//   achilles-refactor-check audit <state.json>
+//   compliance-refactor audit <state.json>
 //       every file a run recorded as done, re-derived from the commits: its own commit, the pin of the content
 //       before it, the comparison recomputed, the proof and the review verdict of the content committed
 //
@@ -37,21 +37,21 @@ import Ajv from 'ajv/dist/2020.js';
 import { projectRoot } from './lib/project-root.mjs';
 import { gitSync } from './lib/spec-lint/git.mjs';
 import { BASELINE_FILE, INDEX_FILE } from './lib/spec-lint/ids.mjs';
-import { Extractor, RECORD_VERSION } from './lib/refactor-check/extract.mjs';
-import { compareRecords, renderComparison } from './lib/refactor-check/compare.mjs';
-import { buildLedger } from './lib/refactor-check/ledger.mjs';
-import { checkPlan, renderPlan } from './lib/refactor-check/plan.mjs';
-import { runSpec, standings, biteCheck, DEFAULT_RUNNER } from './lib/refactor-check/live.mjs';
+import { Extractor, RECORD_VERSION } from './lib/compliance-refactor/extract.mjs';
+import { compareRecords, renderComparison } from './lib/compliance-refactor/compare.mjs';
+import { buildLedger } from './lib/compliance-refactor/ledger.mjs';
+import { checkPlan, renderPlan } from './lib/compliance-refactor/plan.mjs';
+import { runSpec, standings, biteCheck, DEFAULT_RUNNER } from './lib/compliance-refactor/live.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOC = 'skills/achilles-orchestrator/workflows/refactor-suite.md';
-const USAGE = 'achilles-refactor-check ledger [specs…] [--out <f>] | plan <plan.json> --ledger <f> [--tree [--final]] [--render <f>] | pin <spec> --out <f> [--runner "<cmd>"] [--no-run] | compare <spec> --base <ref> [--was <path>] [--claims <f>] [--plan <f>] | prove <spec> --pin <f> --out <f> [--claims <f>] [--plan <f>] [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>] | restore <spec> --pin <f> | audit <state.json>   (each takes --json)';
+const USAGE = 'compliance-refactor ledger [specs…] [--out <f>] | plan <plan.json> --ledger <f> [--tree [--final]] [--render <f>] | pin <spec> --out <f> [--runner "<cmd>"] [--no-run] | compare <spec> --base <ref> [--was <path>] [--claims <f>] [--plan <f>] | prove <spec> --pin <f> --out <f> [--claims <f>] [--plan <f>] [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>] | restore <spec> --pin <f> | audit <state.json>   (each takes --json)';
 const SPEC_FILE = /\.(spec|test)\.[cm]?[jt]sx?$/;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'evidence', 'inspect', 'perf', 'test-results', 'playwright-report', '.achilles']);
 
 class Usage extends Error {}
 const posix = (p) => p.split(path.sep).join('/');
-const fail = (code, what, todo) => { process.stderr.write(`[refactor-check] ${what}\n→ Do: ${todo}\n→ Why/how: ${DOC}\n`); return code; };
+const fail = (code, what, todo) => { process.stderr.write(`[compliance-refactor] ${what}\n→ Do: ${todo}\n→ Why/how: ${DOC}\n`); return code; };
 
 function parse(argv) {
   const a = { _: [], json: false, tree: false, final: false, run: true, seed: true, repeat: 3, seedMax: 0 };
@@ -150,7 +150,7 @@ function ledgerCmd(root, a) {
   if (a.json) process.stdout.write(`${JSON.stringify(ledger, null, 2)}\n`);
   else {
     const s = ledger.summary;
-    process.stdout.write(`refactor-check ledger: ${s.files} spec file(s), ${s.tests} test(s); ${s.sequences} repeated step sequence(s), ${s.inlineSelectors} inline selector(s), ${s.nearDuplicates} near-duplicate pair(s)${a.out ? `; written to ${a.out}` : ''}\n`);
+    process.stdout.write(`compliance-refactor ledger: ${s.files} spec file(s), ${s.tests} test(s); ${s.sequences} repeated step sequence(s), ${s.inlineSelectors} inline selector(s), ${s.nearDuplicates} near-duplicate pair(s)${a.out ? `; written to ${a.out}` : ''}\n`);
     for (const q of ledger.repeats.sequences.slice(0, 15)) process.stdout.write(`  ${q.id} ${q.tests} tests, ${q.files} file(s)${q.setup ? ', at the start of each' : ''}: ${q.steps.join(' ; ')}\n`);
     for (const q of ledger.repeats.selectors.filter((r) => r.uses > 1).slice(0, 15)) process.stdout.write(`  ${q.id} ${q.uses} uses, ${q.files} file(s): ${q.selector}${q.repository ? ` (already ${q.repository})` : ''}\n`);
     for (const d of ledger.repeats.nearDuplicates) process.stdout.write(`  ${d.id} ${d.similarity}: ${d.a.file} ${d.a.test} ~ ${d.b.file} ${d.b.test}\n`);
@@ -194,7 +194,7 @@ function planCmd(root, a) {
   if (a.json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
   else {
     const s = r.summary;
-    process.stdout.write(`refactor-check plan: ${r.ok ? 'passes' : `${s.findings} finding(s)`}; ${s.verbs} verb(s), ${s.fixtures} fixture(s), ${s.entries} repository entr${s.entries === 1 ? 'y' : 'ies'}; ${s.refactor} of ${s.specs} spec(s) to refactor${a.tree ? (a.final ? '; checked against the tree, final use included' : '; checked against the tree') : ''}\n`);
+    process.stdout.write(`compliance-refactor plan: ${r.ok ? 'passes' : `${s.findings} finding(s)`}; ${s.verbs} verb(s), ${s.fixtures} fixture(s), ${s.entries} repository entr${s.entries === 1 ? 'y' : 'ies'}; ${s.refactor} of ${s.specs} spec(s) to refactor${a.tree ? (a.final ? '; checked against the tree, final use included' : '; checked against the tree') : ''}\n`);
     for (const f of r.findings) process.stderr.write(`[${f.kind}] ${f.id}: ${f.text}\n→ ${f.detail}\n`);
     for (const v of r.review) process.stdout.write(`  to review [${v.kind}] ${v.id}: ${v.text}${v.reason ? ` (${v.reason})` : ''}\n`);
   }
@@ -232,7 +232,7 @@ function pinCmd(root, a) {
   if (a.json) process.stdout.write(`${JSON.stringify(pin, null, 2)}\n`);
   else {
     const checks = pin.tests.reduce((n, t) => n + t.entries.filter((e) => e.type === 'check').length, 0);
-    process.stdout.write(`refactor-check pin: ${rel} at ${head.slice(0, 10)}: ${pin.tests.length} test(s), ${checks} check(s); ${pin.tests.map((t) => `${t.key} ${t.standing}`).join(', ')}; written to ${a.out}\n`);
+    process.stdout.write(`compliance-refactor pin: ${rel} at ${head.slice(0, 10)}: ${pin.tests.length} test(s), ${checks} check(s); ${pin.tests.map((t) => `${t.key} ${t.standing}`).join(', ')}; written to ${a.out}\n`);
   }
   return 0;
 }
@@ -297,7 +297,7 @@ function proveCmd(root, a) {
   const leftover = path.join(backupDir, `${rel.replace(/[\\/]/g, '__')}.before-seeding`);
   if (existsSync(leftover)) { writeFileSync(path.join(root, rel), readFileSync(leftover)); rmSync(leftover, { force: true }); notes.push('an earlier run was stopped while a wrong expectation was seeded: the spec was restored from its backup first'); }
   if (!gitOk(root, 'cat-file', '-e', `${pin.commit}^{commit}`)) return fail(2, `the pin's commit ${pin.commit} is not in this repository`, 'pin the spec again from the commit the refactor starts from');
-  if (blobAt(root, pin.commit, was) !== pin.objectId) return fail(1, `the pin is not the record of ${was} at ${pin.commit.slice(0, 10)}`, 'a pin is written by `achilles-refactor-check pin` before any edit and never by hand: restore the spec and pin it again');
+  if (blobAt(root, pin.commit, was) !== pin.objectId) return fail(1, `the pin is not the record of ${was} at ${pin.commit.slice(0, 10)}`, 'a pin is written by `compliance-refactor pin` before any edit and never by hand: restore the spec and pin it again');
   const claims = a.claims && existsSync(path.resolve(root, a.claims)) ? readJson(path.resolve(root, a.claims), 'the claims file') : {};
   const plan = a.plan ? readJson(path.resolve(root, a.plan), 'the plan') : null;
   const runner = a.runner || pin.runner || DEFAULT_RUNNER;
@@ -363,7 +363,7 @@ function proveCmd(root, a) {
   if (a.json) process.stdout.write(`${JSON.stringify(proof, null, 2)}\n`);
   else {
     const s = result.summary;
-    process.stdout.write(`refactor-check prove: ${rel}: ${proof.ok ? 'proved' : 'NOT proved'}; lint ${lint.ran ? `${lint.blocking} blocking` : 'did not run'}; record ${s.matched} matched, ${s.strengthened} strengthened, ${s.added} added, ${s.dropped} dropped, ${s.softened} softened; live ${liveRows.map((r) => `${r.key} ${r.before}→${r.after}`).join(', ')}; seeded ${seeded ? `${seeded.summary.bites}/${seeded.summary.seeded} turned red${seeded.summary.notShown.length ? `, not shown for ${seeded.summary.notShown.join(', ')}` : ''}` : 'not run'}; written to ${a.out}\n`);
+    process.stdout.write(`compliance-refactor prove: ${rel}: ${proof.ok ? 'proved' : 'NOT proved'}; lint ${lint.ran ? `${lint.blocking} blocking` : 'did not run'}; record ${s.matched} matched, ${s.strengthened} strengthened, ${s.added} added, ${s.dropped} dropped, ${s.softened} softened; live ${liveRows.map((r) => `${r.key} ${r.before}→${r.after}`).join(', ')}; seeded ${seeded ? `${seeded.summary.bites}/${seeded.summary.seeded} turned red${seeded.summary.notShown.length ? `, not shown for ${seeded.summary.notShown.join(', ')}` : ''}` : 'not run'}; written to ${a.out}\n`);
     for (const f of failures) process.stderr.write(`[not proved] ${f}\n`);
     for (const n of notes) process.stdout.write(`  note: ${n}\n`);
     if (lint.waived) process.stdout.write(`  note: ${lint.waived} waived finding(s) in the file: the reviewer decides every waiver\n`);
@@ -435,7 +435,7 @@ function auditCmd(root, a) {
       const afterId = blobAt(root, f.commit, f.path);
       const pin = f.pin && existsSync(at(f.pin)) ? readJson(at(f.pin), 'the pin') : null;
       if (!pin) no('pin-missing', f.pin || '(none)', 'the assertion record written before the edit is kept with the run');
-      else if (schemaErrors('assertion-record', pin).length) no('pin-shape', schemaErrors('assertion-record', pin).slice(0, 3).join('; '), 'a pin is written by `achilles-refactor-check pin`, never by hand');
+      else if (schemaErrors('assertion-record', pin).length) no('pin-shape', schemaErrors('assertion-record', pin).slice(0, 3).join('; '), 'a pin is written by `compliance-refactor pin`, never by hand');
       else if (!pin.runner || pin.tests.some((t) => t.standing === 'not-run')) no('pin-not-run', pin.runner ? 'a test has no live result in the pin' : 'the pin was written without a live run', 'a file is done only when its tests ran before the edit: the result before is what the result after is held to');
       else if (pin.objectId !== beforeId) no('pin-stale', `${pin.objectId.slice(0, 10)} is not ${String(beforeId).slice(0, 10)}`, 'the pin is not the record of the content this commit replaced');
       const claims = f.claims && existsSync(at(f.claims)) ? readJson(at(f.claims), 'the claims file') : {};
@@ -454,7 +454,7 @@ function auditCmd(root, a) {
         if (!proof.lint || proof.lint.blocking !== 0) no('lint-not-clean', proof.lint ? String(proof.lint.blocking) : 'no lint result', 'no blocking finding is left in a file recorded as done');
         if (!proof.live || !proof.live.ok) no('live-not-proved', 'the live run is missing or failed', 'the spec passes on the live application, or keeps its recorded known result');
         if (pin && proof.base !== pin.commit) no('proof-stale', `the proof starts from ${String(proof.base).slice(0, 10)}, the pin from ${String(pin.commit).slice(0, 10)}`, 'the proof compares with the commit the pin was written at');
-        if (!proof.comparison || JSON.stringify(proof.comparison.summary) !== JSON.stringify(result.summary)) no('proof-mismatch', 'the comparison in the proof is not the one the commit gives', 'a proof is written by `achilles-refactor-check prove` on the content that is committed, never by hand');
+        if (!proof.comparison || JSON.stringify(proof.comparison.summary) !== JSON.stringify(result.summary)) no('proof-mismatch', 'the comparison in the proof is not the one the commit gives', 'a proof is written by `compliance-refactor prove` on the content that is committed, never by hand');
         if (!proof.flags || proof.flags.repeat < 3 || proof.flags.seedMax > 0) { no('proof-weakened', proof.flags ? `--repeat ${proof.flags.repeat}, --seed-max ${proof.flags.seedMax}` : 'no flags on record', 'a file is done on a full proof: three runs, every seedable check seeded'); }
         if (proof.live && pin && proof.live.runner !== pin.runner) no('runner-differs', `the proof ran "${proof.live.runner}", the pin "${pin.runner}"`, 'the result after is taken with the command the result before was taken with');
         if (proof.live && pin && pin.runner && state.runner && !sameRunner(pin.runner, state.runner)) no('runner-differs', `the pin ran "${pin.runner}", the run's command is "${state.runner}"`, 'a spec is run with the command the survey recorded for the suite');
@@ -486,7 +486,7 @@ function auditCmd(root, a) {
   if (a.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
   else {
     const s = out.summary;
-    process.stdout.write(`refactor-check audit: ${out.ok ? 'passes' : `${s.findings} finding(s)`}; ${s.doneAndProved} of ${s.done} done file(s) proved from the commits, ${s.notRefactored} not refactored (named), ${s.pending} pending\n`);
+    process.stdout.write(`compliance-refactor audit: ${out.ok ? 'passes' : `${s.findings} finding(s)`}; ${s.doneAndProved} of ${s.done} done file(s) proved from the commits, ${s.notRefactored} not refactored (named), ${s.pending} pending\n`);
     for (const f of findings) process.stderr.write(`[${f.kind}] ${f.file ?? 'run'}: ${f.text}\n→ ${f.detail}\n`);
     for (const r of rows) if (r.rerun) process.stdout.write(`  ${r.path}: the committed content failed its proof ${r.rerun} time(s) before the proof on record\n`);
     process.stdout.write('  re-derived here: each commit and what it touches, the pin against the content replaced, the comparison, the lint of unchanged files, the branch as a whole. Taken from the records: the live results and the seeded runs inside each proof, the review verdicts, the suite runs.\n');
@@ -518,7 +518,7 @@ function restoreCmd(root, a) {
   const left = [...git(root, 'diff', '--name-only', '--relative', 'HEAD').split('\n'), ...git(root, 'ls-files', '--others', '--exclude-standard').split('\n')].filter((p) => p && !kept.has(p));
   const result = { ok: !left.length, file: rel, restored: changed, removed: added, left };
   if (a.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
-  else process.stdout.write(`refactor-check restore: ${rel} is as it was pinned; ${changed.length} changed file(s) restored${changed.length ? ` (${changed.join(', ')})` : ''}, ${added.length} new file(s) removed${added.length ? ` (${added.join(', ')})` : ''}\n`);
+  else process.stdout.write(`compliance-refactor restore: ${rel} is as it was pinned; ${changed.length} changed file(s) restored${changed.length ? ` (${changed.join(', ')})` : ''}, ${added.length} new file(s) removed${added.length ? ` (${added.join(', ')})` : ''}\n`);
   if (left.length) return fail(1, `the tree still differs from HEAD in ${left.join(', ')}`, 'restore or remove these by hand, then go on');
   return 0;
 }
