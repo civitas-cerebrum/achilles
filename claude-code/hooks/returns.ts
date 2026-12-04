@@ -1,7 +1,7 @@
 import type { EngineInterface, On, TurnCompleteInput } from 'claude-code'
 
 import { editExpert, editRun, exists, firstLine, isDisabled, note, readRuns, readText, under, validateDoc, who, type Who } from './context'
-import { readReview } from './compliance-review'
+import { landInResume, readReview } from './compliance-review'
 
 // Hook 5, return review: when an expert's turn ends with an answer, its report (or its final
 // message, when it named none) is read back against the return contract: the status word, the
@@ -66,7 +66,12 @@ export async function reviewReturn($: EngineInterface, w: Who, e: TurnCompleteIn
     if (review && Object.keys(review.records).length === 0 && review.problems.length > 0) gaps.push(...review.problems)
     else if (review && (report === undefined || x.wroteReport !== true)) gaps.push(`its compliance verdict is not recorded: the reviewer did not write the report at ${x.report ?? 'the dispatched path'} itself with the Write tool, so the text there is not its verdict`)
     else if (review) {
-      if (Object.keys(review.records).length > 0) await editRun($, w.run.id, r => ({ ...r, compliance: { ...(r.compliance ?? {}), ...review.records } }))
+      if (Object.keys(review.records).length > 0) {
+        await editRun($, w.run.id, r => ({ ...r, compliance: { ...(r.compliance ?? {}), ...review.records } }))
+        // The verdicts land where the workflows say they are recorded, and the orchestrator is told.
+        const landed = await landInResume($, root, w.run.dir, x.report, review.records).catch(() => false)
+        await note($, w.run.agentId, `${review.summary} for the content reviewed${landed ? `, and written to ${w.run.dir}/resume.json under \`compliance\`` : ` (${w.run.dir}/resume.json could not be updated: add the entry to its \`compliance\` list yourself)`}. Copy the verdict to the workflow's own state file where it names one; a file edited after this review is unreviewed again.`).catch(() => undefined)
+      }
       gaps.push(...review.problems)
     }
     const verdict = judgeVerdict(text)
@@ -93,6 +98,18 @@ export function registerReturnTracking(on: On) {
     }
     return ran
   }).catch(($, e, next) => next(e))
+  // A skill read by its file is loaded too: an expert without the Skill tool's name for it reads skills/<name>/SKILL.md.
+  on('tool.call', { tool: 'Read' }, async ($, e, next) => {
+    if (isDisabled()) return next(e)
+    const path = (e as unknown as { file_path?: unknown }).file_path
+    const skill = typeof path === 'string' ? /(?:^|\/)skills\/([a-z][a-z-]*)\/SKILL\.md$/.exec(path)?.[1] : undefined
+    if (skill !== undefined) {
+      const w = await who($, e.agentId).catch(() => undefined)
+      if (w?.expert) await editExpert($, w.run.id, w.expert.agentId, x => ({ ...x, skills: [...new Set([...(x.skills ?? []), skill])] })).catch(() => undefined)
+    }
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
   // Which skills each expert loaded, for the return review's check against its brief.
   on('tool.call', { tool: 'Skill' }, async ($, e, next) => {
     if (isDisabled()) return next(e)

@@ -10,7 +10,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { EngineInterface } from 'claude-code'
 import { resolve } from '../claude-code/hooks/posix'
-import { readReview, type ReviewRecords } from '../claude-code/hooks/compliance-review'
+import { landInResume, readReview, type ReviewRecords } from '../claude-code/hooks/compliance-review'
 import {
   BASELINE_REF,
   TOUCHED_WAIT_MS,
@@ -50,7 +50,8 @@ export async function recordReview($: EngineInterface, cwd: string, run: string,
   const review = await readReview($, cwd, text, `reviewer-${pid ?? 'unknown'}`, Date.now(), wrote)
   if (!review) return undefined
   Object.assign(reviewRecords, review.records)
-  return `Compliance: ${[review.summary, ...review.problems].filter(Boolean).join('; ')}.`
+  const landed = await landInResume($, cwd, join('.achilles', 'runs', run), report, review.records).catch(() => false)
+  return `Compliance: ${[review.summary ? `${review.summary}${landed ? `, written to .achilles/runs/${run}/resume.json under \`compliance\`` : ''}` : undefined, ...review.problems].filter(Boolean).join('; ')}.`
 }
 
 export type TouchedRow = { role: string; pid: number; rel: string; top: string; objectId?: string; kind?: string; base?: string; via: 'write' | 'shell'; at: number }

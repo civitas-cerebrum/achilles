@@ -7,7 +7,7 @@
 // (pi's has no default, and one command that never returns holds the expert, the orchestrator
 // and the main session with it): ACHILLES_PI_BASH_TIMEOUT seconds, 600 by default, as Claude Code caps.
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import type { EngineInterface } from 'claude-code'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { judgeBash } from '../claude-code/hooks/bash-judge'
@@ -23,7 +23,7 @@ export function engine(root: string, pluginRoot: string): EngineInterface {
     session: { cwd: async () => root },
     env: { get: async (k: string) => process.env[k] },
     plugin: { root: pluginRoot },
-    fs: { read: (p: string) => readFile(p, 'utf8'), exists: async (p: string) => existsSync(p) },
+    fs: { read: (p: string) => readFile(p, 'utf8'), exists: async (p: string) => existsSync(p), write: (p: string, text: string) => writeFile(p, text) },
     process: {
       run: (argv: string[], o: RunInit = {}) => runProcess(argv, o, root),
     },

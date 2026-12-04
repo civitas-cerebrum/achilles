@@ -371,3 +371,56 @@ test('git hooks and git configuration are not written with the file tools by an 
   expect((await write('docs/git/config', author)).deny).toBeUndefined()
   expect((await write('.git/hooks/pre-commit')).deny).toBeUndefined()
 })
+
+test('compliance review: a recorded verdict lands in the run\'s resume file and the orchestrator is told', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const blob = fakeBlob('staged')
+  world(h, { sim: sim({ staged: [{ ...STAGED, blob }] }) })
+  const { orchestrator } = await setup($, h)
+  const dir = [...h.files.keys()].find(p => /\.achilles\/runs\/[^/]+\/briefs\//.test(p))?.replace(/\/briefs\/.*$/, '')
+  const runs = [...new Set(h.spawns.map(s => /Run (qa-[\w-]+)/.exec(s.prompt)?.[1]).filter(Boolean))]
+  const runDir = `${ROOT}/.achilles/runs/${runs[0]}`
+  h.write(`${runDir}/resume.json`, JSON.stringify({ 'run-id': runs[0], workflow: 'author-scenario', compliance: [{ unit: 'older', files: [], report: 'x.md' }] }))
+  await review($, h, orchestrator, 'pass', blob, blob)
+  const doc = JSON.parse(h.files.get(`${runDir}/resume.json`)!) as { workflow: string; compliance: { unit: string; report?: string; files: { path: string; objectId: string; verdict: string }[] }[] }
+  expect(doc.workflow).toBe('author-scenario')
+  expect(doc.compliance.length).toBe(2)
+  expect(doc.compliance[1]).toMatchObject({ unit: 'review', report: REPORT, files: [{ path: SPEC, objectId: blob, verdict: 'pass' }] })
+  const said = notes(session, orchestrator).join('\n')
+  expect(said).toContain('compliance review recorded: 1 file passed, 0 failed')
+  expect(said).toContain('resume.json under `compliance`')
+  // the same report recorded again replaces its entry
+  await review($, h, orchestrator, 'pass', blob, blob)
+  expect((JSON.parse(h.files.get(`${runDir}/resume.json`)!) as { compliance: unknown[] }).compliance.length).toBe(2)
+  void dir
+})
+
+test('skills: the dispatch names the skill to load, a skill read by its file counts, and an author that writes code without it is told once', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  h.write(`${ROOT}/.achilles/runs/x/briefs/a.md`, '# Brief\n\nLoad the `test-composer` skill and read test-baseline.md.\n')
+  const author = await spawnExpert($, h, 'author', orchestrator, 'Read `.achilles/runs/x/briefs/a.md` first; write your report to `.achilles/runs/x/reports/a.md`.')
+  expect(h.spawns[h.spawns.length - 1]!.prompt).toContain('before any other work, load the skill your brief names with the Skill tool (`achilles:test-composer`)')
+  const write = (file: string) => $.tool.call({ tool: 'Write', file_path: `${ROOT}/${file}`, content: "test('TCLG-000001 · opens', async () => {})", agentId: author } as never)
+  let mark = notes(session, author).length
+  await write('tests/e2e/a.spec.ts')
+  const told = notes(session, author).slice(mark).filter(n => n.includes('with the Skill tool now'))
+  expect(told.length).toBe(1)
+  expect(told[0]).toContain('`achilles:test-composer`')
+  expect(told[0]).toContain('References:')
+  mark = notes(session, author).length
+  await write('tests/e2e/b.spec.ts')
+  expect(notes(session, author).slice(mark).filter(n => n.includes('with the Skill tool now'))).toEqual([])
+
+  // an author that read the skill's file first is not told
+  h.write(`${ROOT}/.achilles/runs/x/briefs/b.md`, '# Brief\n\nLoad the `test-composer` skill.\n')
+  const second = await spawnExpert($, h, 'author', orchestrator, 'Read `.achilles/runs/x/briefs/b.md` first; write your report to `.achilles/runs/x/reports/b.md`.')
+  await $.tool.call({ tool: 'Read', file_path: '/plugins/achilles/skills/test-composer/SKILL.md', agentId: second } as never)
+  mark = notes(session, second).length
+  await $.tool.call({ tool: 'Write', file_path: `${ROOT}/tests/e2e/c.spec.ts`, content: "test('TCLG-000002 · opens', async () => {})", agentId: second } as never)
+  expect(notes(session, second).slice(mark).filter(n => n.includes('with the Skill tool now'))).toEqual([])
+  await $.turn.complete(ended(second, 'DONE\nWritten.'))
+  expect(notes(session, orchestrator).join('\n')).not.toContain('b.md names test-composer and it never loaded')
+})

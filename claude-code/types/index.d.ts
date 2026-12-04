@@ -6,6 +6,10 @@ export type AchillesExpert = {
   brief?: string
   /** The report path the dispatch prompt named, when it named one. */
   report?: string
+  /** The skills of its role its brief names: what it loads before any other work. */
+  named?: string[]
+  /** True once it was told, at a write, that it had loaded none of them. */
+  toldToLoad?: boolean
   /** True once this expert itself wrote its report file with the Write or Edit tool. */
   wroteReport?: boolean
   /** The return schema (schemas/subagent-returns/<name>.schema.json) the brief named or the role defaults to. */

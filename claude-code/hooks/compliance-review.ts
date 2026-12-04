@@ -24,6 +24,35 @@ type Emitted = { ok?: boolean; has?: boolean; parse?: string; errors?: string[];
 export const NO_BLOCK =
   'if this was a compliance review, no verdict is recorded: its report speaks of compliance and carries no fenced json or yaml block with a `compliance` object that validates against schemas/subagent-returns/compliance-review.schema.json (per file: path, objectId, kind, verdict, judgment). Re-dispatch a reviewer with that schema named in the brief; until a verdict is recorded the files cannot be committed'
 
+/**
+ * The recorded verdicts of one review, written into the run's resume file (`compliance[]`, one entry per
+ * report, replaced when the same report is recorded again): where the workflows say a compliance verdict is
+ * recorded. The adapter writes it because it holds the records; a resume file that is missing or not JSON
+ * is left alone. Returns true when it was written.
+ */
+export async function landInResume($: EngineInterface, cwd: string, runDir: string, report: string | undefined, records: ReviewRecords): Promise<boolean> {
+  const files = Object.entries(records).map(([abs, r]) => ({ path: abs.startsWith(`${cwd}/`) ? abs.slice(cwd.length + 1) : abs, objectId: r.objectId, verdict: r.verdict, ...(r.rules.length ? { rules: r.rules } : {}) }))
+  if (files.length === 0) return false
+  const path = `${resolve(cwd, runDir)}/resume.json`
+  let doc: Record<string, unknown>
+  try {
+    doc = JSON.parse(await $.fs.read(path)) as Record<string, unknown>
+    if (typeof doc !== 'object' || doc === null || Array.isArray(doc)) return false
+  } catch {
+    return false
+  }
+  const rel = report === undefined ? undefined : report.startsWith(`${cwd}/`) ? report.slice(cwd.length + 1) : report
+  const entry = { unit: (rel ?? 'review').replace(/^.*\//, '').replace(/\.md$/, ''), files, ...(rel ? { report: rel } : {}), recordedBy: 'adapter' }
+  const held = Array.isArray(doc.compliance) ? (doc.compliance as { report?: unknown }[]).filter(x => !(x && typeof x === 'object' && rel !== undefined && x.report === rel)) : []
+  doc.compliance = [...held, entry]
+  try {
+    await $.fs.write(path, `${JSON.stringify(doc, null, 2)}\n`)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export type ReviewRead = { records: ReviewRecords; problems: string[]; summary?: string }
 
 /**
