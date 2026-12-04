@@ -12,6 +12,7 @@
     "commit": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "HEAD when the pin was written" },
     "objectId": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "the git object id of the spec at that commit" },
     "pinnedAt": { "type": "string", "minLength": 10 },
+    "dirty": { "type": "array", "items": { "type": "string" }, "description": "paths that already differed from HEAD when the spec was pinned: restore leaves them alone" },
     "runner": { "type": ["string", "null"], "description": "the command the live results came from; null when the pin was written without a run" },
     "tests": { "type": "array", "items": { "$ref": "#/$defs/test" } }
   },

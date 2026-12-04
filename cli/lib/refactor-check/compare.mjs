@@ -135,7 +135,30 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       out.actions.dropped.push(txt);
       problem(x.type === 'opaque' ? 'call-dropped' : 'action-dropped', txt, 'an action the test always performed is gone; state why in the claims (actions) or put it back');
     }
-    for (const a of aActs) if (!usedA.has(a)) out.actions.added.push(entryText(a));
+    // what the test does now and did not before: a navigation or reload between an action and its check, or the
+    // same action once more, changes what the checks see; anything else is the reviewer's to read
+    const split = pair.after.length > 1;
+    for (const a of aActs) {
+      if (usedA.has(a)) continue;
+      const txt = entryText(a);
+      out.actions.added.push(txt);
+      const repeat = bActs.some((x) => entryText(x) === txt);
+      if (split && repeat) continue; // each part of a split test repeats what its checks need
+      const claim = (claims.actions || []).find((c) => (c.test === key || c.test === b.id) && c.added === txt);
+      if (claim) { usedClaims.push({ kind: 'action', test: key, added: txt, reason: claim.reason || '' }); review.push({ kind: 'action-added-claim', test: key, text: txt, reason: claim.reason || '' }); continue; }
+      if (a.type === 'action' && ['navigateTo', 'refresh', 'backOrForward'].includes(a.kind)) problem('action-added', txt, 'a navigation or reload the test did not have puts a fresh page between an action and its checks, so a check can pass whatever the action did; take it out, or state in the claims (actions, added) why the scenario has it');
+      else if (repeat) problem('action-added', txt, 'the test performs this action once more than before the edit; take it out, or state in the claims (actions, added) why');
+      else review.push({ kind: 'action-added', test: key, text: txt, reason: 'the test performs an action it did not before: it must not stand between an action and the check of its outcome' });
+    }
+    // the actions the test always performed keep their order
+    const lastAt = new Map();
+    for (const x of bActs) {
+      const a = actPair.get(x.seq);
+      if (x.type !== 'action' || x.guards.length || !a || a.guards.length) continue;
+      const prev = lastAt.get(a.part);
+      if (prev && a.seq < prev.seq) problem('action-reordered', entryText(x), `it ran after "${prev.txt}" before the edit and runs before it now`);
+      else lastAt.set(a.part, { seq: a.seq, txt: entryText(x) });
+    }
 
     // checks
     const aChecks = aEntries.filter((e) => e.type === 'check');
@@ -237,6 +260,7 @@ export function renderComparison(r) {
   for (const t of r.tests) {
     for (const x of t.strengthened) out.push(`  stronger  ${t.key}: ${x}`);
     for (const x of t.added) out.push(`  added     ${t.key}: ${x}`);
+    for (const x of t.actions.added) out.push(`  added action ${t.key}: ${x}`);
   }
   for (const v of r.review) out.push(`  to review [${v.kind}] ${v.test ?? ''}: ${v.text}${v.reason ? ` (${v.reason})` : ''}`);
   for (const u of r.claims.unused) out.push(`  unused claim: ${u}`);

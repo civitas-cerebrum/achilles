@@ -604,6 +604,8 @@ export class Extractor {
       case 'arr': {
         const a = argsOf();
         if (['forEach', 'map', 'flatMap', 'filter', 'some', 'every', 'find'].includes(p) && a[0] && a[0].t === 'fn') {
+          // forEach awaits nothing: what an async callback does there is never waited for
+          if (p === 'forEach' && a[0].node && a[0].node.async) { const known = o.items.length <= MAX_UNROLL && o.items.every((x) => x.t !== 'unknown'); this.guarded(cx, 'unawaited', () => { if (known) o.items.forEach((it, i) => this.invoke(a[0], [it, L(i)], cx, null, node)); else this.invoke(a[0], [], cx, null, node); }); return U(text()); }
           if (o.items.length <= MAX_UNROLL && o.items.every((x) => x.t !== 'unknown')) { const out = o.items.map((it, i) => this.invoke(a[0], [it, L(i)], cx, null, node)); return p === 'map' ? { t: 'arr', items: out } : U(text()); }
           this.guarded(cx, 'loop', () => this.invoke(a[0], [], cx, null, node));
         }
@@ -770,7 +772,9 @@ export class Extractor {
       switch (matcher) {
         case 'toHaveText': case 'toContainText': {
           if (arg0 && arg0.t === 'arr') { this.check(cx, node, { family: 'order', target: t, expected: exp(), strength: matcher === 'toHaveText' ? 3 : 2, negated: e.not, guards }, null); return L(undefined); }
-          const strength = matcher === 'toContainText' || isRegex(litv) ? 2 : 3;
+          const o1 = a[1] && a[1].t === 'obj' ? a[1] : null;
+          const loose = o1 && (!isStatic(o1) || Object.keys(toJs(o1)).some((k) => k !== 'timeout'));
+          const strength = matcher === 'toContainText' || isRegex(litv) || loose ? 2 : 3;
           this.check(cx, node, { family: 'text', target: t, expected: exp(), strength, negated: e.not, guards }, m0());
           return L(undefined);
         }
@@ -848,7 +852,12 @@ export class Extractor {
     if (/^verify/.test(p)) {
       const c = (family, t, expected, strength, m, negated = false) => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, negated, guards: optional }, m);
       switch (p) {
-        case 'verifyText': a.length > 2 && !(a[2].t === 'obj') ? c('text', tgt(), exp(2), isRegex(a[2].v) ? 2 : 3, this.mutation(cx, N[2])) : c('text', tgt(), '*', 1, null); return L(undefined);
+        case 'verifyText': {
+          // an option that sets the expected text aside ({ notEmpty: true }) leaves a check of "some text"
+          const opt = a.slice(2).find((v) => v && v.t === 'obj');
+          const loose = opt && (!isStatic(opt) || Object.keys(toJs(opt)).some((k) => k !== 'timeout'));
+          a.length > 2 && !(a[2].t === 'obj') && !loose ? c('text', tgt(), exp(2), isRegex(a[2].v) ? 2 : 3, this.mutation(cx, N[2])) : c('text', tgt(), '*', 1, null); return L(undefined);
+        }
         case 'verifyTextContains': c('text', tgt(), exp(2), 2, this.mutation(cx, N[2])); return L(undefined);
         case 'verifyPresence': c('presence', tgt(), '"visible"', 1, this.swap(nameNode, 'verifyAbsence', 'verifyPresence swapped for verifyAbsence')); return L(undefined);
         case 'verifyAbsence': c('presence', tgt(), '"hidden"', 1, this.swap(nameNode, 'verifyPresence', 'verifyAbsence swapped for verifyPresence')); return L(undefined);
@@ -904,7 +913,8 @@ export class Extractor {
     if (p === 'last' || p === 'random') return { ...o, target: `${o.target}[${p}]` };
     if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? o : { ...o, target: `${o.target}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
     if (p === 'byAttribute') return { ...o, target: `${o.target}[filter=${N.map((n, i) => expectedText(a[i], n, src)).join(',')}]` };
-    if (['first', 'byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]` } : o;
+    if (p === 'first') return { ...o, first: true };
+    if (['byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]` } : o;
     const guards = o.optional ? ['optional'] : undefined;
     const t = { target: o.target, ref: o.ref };
     const c = (family, expected, strength, m) => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, guards }, m);
@@ -918,6 +928,8 @@ export class Extractor {
         const js = a[0] && isStatic(a[0]) ? toJs(a[0]) : null;
         const key = js && typeof js === 'object' ? Object.keys(js).find((k) => typeof js[k] === 'number') : null;
         const op = key ? { exactly: '==', greaterThan: '>', atLeast: '>=', lessThan: '<', atMost: '<=' }[key] : null;
+        // a count of the first match is at most one, whatever the list holds
+        if (o.first) t.target = `${t.target}[first]`;
         op ? c('count', op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[0])) : c('count', expectedText(a[0], N[0], src), 3, null);
         return L(undefined);
       }

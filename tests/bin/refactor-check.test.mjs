@@ -218,6 +218,33 @@ test('compare: a title that changed under the same id is listed for review; the 
   assert.deepEqual(vague.review.map((v) => `${v.kind}: ${v.text}`), ['test-retitled: "the total is shown" → "totals work"']);
 });
 
+test('compare: an added navigation or repeat and reordered actions are refused; another added action is listed for review', () => {
+  const before = T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  const reload = T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('pay', 'CartPage');\n  await steps.refresh();\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  assert.deepEqual(kinds(cmp(before, reload)), ['action-added']);
+  const again = T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('pay', 'CartPage');\n  await steps.navigateTo('/cart');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  assert.deepEqual(kinds(cmp(before, again)), ['action-added']);
+  const claimed = cmp(before, reload, { claims: { actions: [{ test: 'CRT-0001', added: 'refresh', reason: 'the scenario reloads the cart before reading the total' }] } });
+  assert.deepEqual(kinds(claimed), []);
+  assert.deepEqual(claimed.review.map((v) => v.kind), ['action-added-claim']);
+  const swapped = T(`  await steps.navigateTo('/cart');\n  await steps.click('pay', 'CartPage');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  assert.deepEqual(kinds(cmp(before, swapped)), ['action-reordered']);
+  const hover = T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.hover('pay', 'CartPage');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  const h = cmp(before, hover);
+  assert.deepEqual(kinds(h), []);
+  assert.deepEqual(h.review.map((v) => v.kind), ['action-added']);
+});
+
+test('compare: an option that sets the expectation aside, a count of the first match and an async forEach weaken a check', () => {
+  const before = T(`  await steps.verifyText('total', 'CartPage', '12.00');\n  await steps.verifyCount('rows', 'CartPage', { exactly: 1 });`);
+  const loose = T(`  await steps.verifyText('total', 'CartPage', '12.00', { notEmpty: true });\n  await steps.verifyCount('rows', 'CartPage', { exactly: 1 });`);
+  assert.deepEqual(kinds(cmp(before, loose)), ['check-softened']);
+  const first = T(`  await steps.verifyText('total', 'CartPage', '12.00');\n  await steps.on('rows', 'CartPage').first().verifyCount({ exactly: 1 });`);
+  assert.notDeepEqual(kinds(cmp(before, first)), []);
+  const each = T(`  ['12.00'].forEach(async (t) => { await steps.verifyText('total', 'CartPage', t); });\n  await steps.verifyCount('rows', 'CartPage', { exactly: 1 });`);
+  assert.deepEqual(kinds(cmp(before, each)), ['check-now-conditional']);
+});
+
 test('compare: an unconditional action that went missing needs a claim; a conditional one is listed for review', () => {
   const noFill = after(GOOD, `  await steps.navigateTo('/cart');\n  await steps.click('pay', 'CartPage');`);
   assert.deepEqual(kinds(cmp(BEFORE, noFill)), ['action-dropped']);

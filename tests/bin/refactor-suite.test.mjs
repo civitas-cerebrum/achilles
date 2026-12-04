@@ -150,7 +150,7 @@ test('refactor suite: each seeded bad refactor is refused by the comparison', ()
     'dropped-assertion': ['delete', ['check-dropped']],
     'softened-check': ['duplicate', ['check-softened']],
     'vague-check': ['empty', ['check-softened']],
-    'merged-tests': ['validation', ['test-dropped']],
+    'merged-tests': ['validation', ['action-added', 'test-dropped']],
     'hidden-branch': ['complete', ['action-now-conditional', 'check-now-conditional', 'unplanned-helper']],
     'reordered-check': ['count', ['check-reordered']],
     'skipped-test': ['filter', ['test-disabled']],
@@ -203,6 +203,9 @@ test('refactor suite: a whole run, one commit per spec, is re-derived by the aud
   const layer = git(root, 'rev-parse', 'HEAD');
 
   const files = [{ path: 'tests/e2e/tasks-add.spec.ts', order: 1, status: 'left', reason: 'no blocking finding: already at the baseline' }];
+  mkdirSync(path.join(root, R, 'claims'), { recursive: true });
+  mkdirSync(path.join(root, '.achilles/runs/replay/reports'), { recursive: true });
+  writeFileSync(path.join(root, '.achilles/runs/replay/reports/shared-layer-review-1.md'), 'greenlight\n');
   SPECS.forEach((name, i) => {
     const { pin, proof, prove } = refactorOne(root, name, i + 2);
     assert.equal(prove.status, 0, `${name}: ${JSON.stringify(prove.json && prove.json.failures)} ${prove.err}`);
@@ -213,12 +216,15 @@ test('refactor suite: a whole run, one commit per spec, is re-derived by the aud
     // seeding always puts the file back
     assert.equal(readFileSync(path.join(root, E(name)), 'utf8'), readFileSync(path.join(FIXTURE, `refactored/${E(name)}.txt`), 'utf8'));
     const c = commitSpec(root, name);
-    files.push({ path: E(name), order: i + 2, status: 'done', rounds: 1, pin, proof, ...(existsSync(claimsOf(name)) ? { claims: claimsOf(name) } : {}), review: { verdict: 'pass', objectId: c.objectId, report: `.achilles/runs/replay/reports/tasks-${name}-review-1.md`, cycle: 1 }, commit: c.commit, blocking: { before: 1, after: 0 } });
+    const claims = `${R}/claims/tasks-${name}.json`;
+    if (existsSync(claimsOf(name))) writeFileSync(path.join(root, claims), readFileSync(claimsOf(name)));
+    writeFileSync(path.join(root, `.achilles/runs/replay/reports/tasks-${name}-review-1.md`), 'greenlight\n');
+    files.push({ path: E(name), order: i + 2, status: 'done', rounds: 1, pin, proof, ...(existsSync(claimsOf(name)) ? { claims } : {}), review: { verdict: 'pass', objectId: c.objectId, report: `.achilles/runs/replay/reports/tasks-${name}-review-1.md`, cycle: 1 }, commit: c.commit, blocking: { before: 1, after: 0 } });
   });
   const state = {
-    'refactor-suite-state-version': 1, 'run-id': 'replay', mode: 'autonomous', status: 'complete', pass: 1, base: { branch: 'main', commit: base }, branch: 'achilles/refactor-replay', runner: 'fake',
+    'refactor-suite-state-version': 1, 'run-id': 'replay', mode: 'autonomous', status: 'complete', pass: 1, base: { branch: 'main', commit: base }, branch: 'achilles/refactor-replay', runner: RUNNER,
     baseline: { recorded: false, before: { blocking: 163, files: 8 }, after: { blocking: 0, files: 0 } }, plan: `${R}/plan.json`, planStatus: 'approved',
-    shared: [{ id: 'V1', status: 'committed', commit: layer }], files, suiteRuns: [{ after: 'close', green: true, passed: 13, failed: [] }], updatedAt: new Date().toISOString(),
+    shared: [{ id: 'V1', status: 'committed', commit: layer }], sharedReview: { verdict: 'pass', objectId: git(root, 'rev-parse', `${layer}:tests/e2e/flows/tasks.ts`), report: '.achilles/runs/replay/reports/shared-layer-review-1.md', cycle: 1 }, files, suiteRuns: [{ after: 'close', green: true, passed: 13, failed: [] }], updatedAt: new Date().toISOString(),
   };
   const audit = (s) => { writeFileSync(path.join(root, R, 'state.json'), JSON.stringify(s)); const r = check(root, ['audit', `${R}/state.json`, '--json']); assert.ok(r.json, `${r.err}\n${r.out}`); return r; };
   const ok = audit(state);
@@ -259,6 +265,37 @@ test('refactor suite: a whole run, one commit per spec, is re-derived by the aud
   // a done entry without its records does not have the state's shape; a file in flight is not a complete run
   assert.deepEqual(found({ ...state, files: state.files.map((x) => (x.path === E('complete') ? { path: x.path, order: x.order, status: 'done' } : x)) }), ['state-shape']);
   assert.deepEqual(found({ ...state, files: state.files.map((x) => (x.path === E('complete') ? { path: x.path, order: x.order, status: 'proved', pin: x.pin } : x)) }), ['file-unfinished', 'unrecorded-change']);
+  // what the state cannot waive or leave out: a record kept elsewhere, a verdict with no report, a layer nobody reviewed,
+  // a run called green with a failed test, a pin taken without a live run, a file left with findings
+  const one = (name, f) => ({ ...state, files: state.files.map((x) => (x.path === E(name) ? f(x) : x)) });
+  assert.deepEqual(found(one('empty', (x) => ({ ...x, claims: claimsOf('empty') }))), ['record-outside-run']);
+  assert.deepEqual(found(one('clear', (x) => ({ ...x, review: { ...x.review, report: '.achilles/runs/replay/reports/none.md' } }))), ['review-missing']);
+  assert.deepEqual(found({ ...state, sharedReview: undefined }), ['shared-unreviewed']);
+  assert.deepEqual(found({ ...state, suiteRuns: [{ after: 'close', green: true, passed: 12, failed: ['TCTK-0001'] }] }), ['suite-not-green']);
+  assert.deepEqual(found({ ...state, knownRed: ['TCTK-0001'], suiteRuns: [{ after: 'close', green: true, passed: 12, failed: ['TCTK-0001'] }] }), []);
+  assert.deepEqual(found({ ...state, runner: 'npx playwright test' }), ['runner-differs']);
+  const pinFile = path.join(root, by('filter').pin);
+  const pinWas = readFileSync(pinFile, 'utf8');
+  const noRun = JSON.parse(pinWas);
+  writeFileSync(pinFile, JSON.stringify({ ...noRun, runner: null, tests: noRun.tests.map((t) => ({ ...t, standing: 'not-run' })) }));
+  assert.ok(found(state).includes('pin-not-run'));
+  writeFileSync(pinFile, pinWas);
+  // a proof weakened by its flags stays weakened whatever the entry says
+  const proofFile = path.join(root, by('filter').proof);
+  const proofWas = readFileSync(proofFile, 'utf8');
+  writeFileSync(proofFile, JSON.stringify({ ...JSON.parse(proofWas), flags: { repeat: 1, seed: true, seedMax: 1 } }));
+  assert.deepEqual(found(one('filter', (x) => ({ ...x, seedingWaived: 'the application cannot be mutated here' }))), ['proof-weakened']);
+  writeFileSync(proofFile, proofWas);
+  // the same content failing twice before it passed is not a proof run once more
+  const attempts = path.join(root, R, 'proofs', 'attempts.jsonl');
+  const logWas = readFileSync(attempts, 'utf8');
+  assert.equal(logWas.trim().split('\n').length, SPECS.length);
+  const failedOnce = JSON.stringify({ file: E('filter'), objectId: by('filter').review.objectId, ok: false, at: 'x', failures: ['red-elsewhere'] });
+  writeFileSync(attempts, `${failedOnce}\n${logWas}`);
+  assert.deepEqual(found(state), []);
+  writeFileSync(attempts, `${failedOnce}\n${failedOnce}\n${logWas}`);
+  assert.deepEqual(found(state), ['proof-rerun']);
+  writeFileSync(attempts, logWas);
   // the branch the run started from moved; the tree is on another branch than the run's
   git(root, 'branch', '-f', 'main', 'HEAD');
   assert.deepEqual(found(state), ['base-branch-moved']);
@@ -349,6 +386,8 @@ test('refactor suite: restore puts a given-up spec back with everything its roun
   git(root, 'commit', '-q', '-m', 'layer');
   const legacy = readFileSync(path.join(root, E('complete')), 'utf8');
   const layer = readFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), 'utf8');
+  // the person's note was in the tree before the spec was pinned: it is not the rounds'
+  writeFileSync(path.join(root, 'MY-NOTES.md'), 'mine\n');
   // the round: a hidden branch in a new verb file, the shared module loosened, the spec staged
   const bad = refactorOne(root, 'complete', 2, { edit: () => { overlay(root, 'bad/hidden-branch'); writeFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), `${layer}\n// loosened\n`); git(root, 'add', E('complete')); } });
   assert.equal(bad.prove.status, 1);
@@ -356,14 +395,22 @@ test('refactor suite: restore puts a given-up spec back with everything its roun
   assert.equal(existsSync(path.join(root, 'tests/e2e/flows/complete.ts')), true);
   const wrong = check(root, ['restore', E('complete'), '--pin', `${R}/pins/tasks-delete.json`]);
   assert.equal(wrong.status, 2);
+  const onMain = check(root, ['restore', E('complete'), '--pin', bad.pin]);
+  assert.equal(onMain.status, 1);
+  assert.match(onMain.err, /not on a refactor-suite work branch/);
+  assert.equal(existsSync(path.join(root, 'tests/e2e/flows/complete.ts')), true);
+  git(root, 'switch', '-q', '-c', 'achilles/refactor-replay');
   const back = check(root, ['restore', E('complete'), '--pin', bad.pin, '--json']);
   assert.equal(back.status, 0, back.err);
+  assert.equal(readFileSync(path.join(root, 'MY-NOTES.md'), 'utf8'), 'mine\n');
+  assert.equal(existsSync(path.join(root, R, 'restored', 'tests/e2e/flows/complete.ts')), true);
   assert.deepEqual(back.json.removed, ['tests/e2e/flows/complete.ts']);
   assert.deepEqual(back.json.restored.sort(), ['tests/e2e/flows/tasks.ts', E('complete')].sort());
   assert.equal(readFileSync(path.join(root, E('complete')), 'utf8'), legacy);
   assert.equal(readFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), 'utf8'), layer);
   assert.equal(existsSync(path.join(root, 'tests/e2e/flows/complete.ts')), false);
-  assert.equal(git(root, 'status', '--porcelain'), '');
+  assert.equal(git(root, 'status', '--porcelain'), '?? MY-NOTES.md');
+  rmSync(path.join(root, 'MY-NOTES.md'));
   // the next spec is proved in a tree the failed one no longer touches
   const next = refactorOne(root, 'filter', 3);
   assert.equal(next.prove.status, 0, JSON.stringify(next.prove.json && next.prove.json.failures));
@@ -391,6 +438,22 @@ test('refactor suite: a seeded run that fails before its check is run once more;
   assert.equal(always.prove.status, 1);
   assert.match(always.prove.json.failures.join('\n'), /red-elsewhere/);
   assert.equal(readFileSync(path.join(root, E('duplicate')), 'utf8'), readFileSync(path.join(FIXTURE, `refactored/${E('duplicate')}.txt`), 'utf8'));
+});
+
+test('refactor suite: a spec pinned without a live run is not proved by a red test', () => {
+  const root = project();
+  addEntries(root);
+  mkdirSync(path.join(root, 'tests/e2e/flows'), { recursive: true });
+  writeFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), readFileSync(path.join(FIXTURE, 'refactored/tests/e2e/flows/tasks.ts.txt')));
+  git(root, 'add', '-A', 'tests');
+  git(root, 'commit', '-q', '-m', 'layer');
+  const pin = `${R}/pins/tasks-delete.json`;
+  assert.equal(check(root, ['pin', E('delete'), '--out', pin, '--no-run']).status, 0);
+  overlay(root, 'refactored');
+  for (const f of SPECS) if (f !== 'delete') git(root, 'checkout', '--', E(f));
+  const r = check(root, ['prove', E('delete'), '--pin', pin, '--plan', PLAN, '--out', `${R}/proofs/tasks-delete.json`, '--runner', RUNNER, '--json'], { FAKE_RUNNER_RED: 'TCTK-0005' });
+  assert.equal(r.status, 1);
+  assert.match(r.json.failures.join('\n'), /TCTK-0005 was not-run before the edit and is known-red after it/);
 });
 
 test('refactor suite: a check that cannot fail is found by the seeded run', () => {

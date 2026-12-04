@@ -30,7 +30,7 @@
 // Every command takes --json. The project root is $CLAUDE_PROJECT_DIR, else the current directory. Exit 0 = the
 // check passed; 1 = it did not (the findings say what and what to do); 2 = usage, or the check could not run.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv/dist/2020.js';
@@ -217,12 +217,14 @@ function pinCmd(root, a) {
   let live = null; let run = null;
   if (a.run) {
     run = runSpec({ root, runner: a.runner || DEFAULT_RUNNER, target: rel, repeat: a.repeatGiven ? a.repeat : 1 });
-    if (run.error) return fail(2, `the spec could not be run: ${run.error}`, 'make the suite runnable (the survey names the command), or pin with --no-run and say why in the report');
+    if (run.error) return fail(2, `the spec could not be run: ${run.error}`, 'make the suite runnable (the survey names the command); a spec that cannot be run is not refactored: set it skipped with this reason');
     live = standings(record, run);
   }
   const pub = publicRecord(record);
+  // what already differed from HEAD when the spec was pinned is not the rounds' and is never restored or removed
+  const dirty = [...git(root, 'diff', '--name-only', '--relative', 'HEAD').split('\n'), ...git(root, 'ls-files', '--others', '--exclude-standard').split('\n')].filter(Boolean);
   const pin = {
-    'assertion-record-version': RECORD_VERSION, file: rel, commit: head, objectId: blobAt(root, head, rel), pinnedAt: new Date().toISOString(),
+    'assertion-record-version': RECORD_VERSION, file: rel, commit: head, objectId: blobAt(root, head, rel), pinnedAt: new Date().toISOString(), ...(dirty.length ? { dirty } : {}),
     runner: a.run ? (a.runner || DEFAULT_RUNNER) : null,
     tests: pub.tests.map((t) => ({ ...t, standing: live ? live.find((l) => l.key === t.key).standing : 'not-run' })),
   };
@@ -322,6 +324,7 @@ function proveCmd(root, a) {
       const row = { key: k, before: b ? b.standing : 'not-run', after: now, ok: true };
       if (now === 'green') green.add(k);
       if (now === 'not-run') row.ok = false;
+      else if (row.before === 'not-run' && now !== 'green') row.ok = false;
       else if (row.before === 'green' && now !== 'green') row.ok = false;
       else if (row.before === 'sentinel' && now !== 'sentinel') row.ok = false;
       else if (row.before === 'skipped' && now === 'known-red') row.ok = false;
@@ -355,6 +358,8 @@ function proveCmd(root, a) {
     failures, ok: failures.length === 0,
   };
   writeJson(path.resolve(root, a.out), proof);
+  // every attempt is kept: a proof run again until it passes shows in the audit
+  appendFileSync(path.join(path.dirname(path.resolve(root, a.out)), 'attempts.jsonl'), `${JSON.stringify({ file: rel, objectId: proof.objectId, ok: proof.ok, at: proof.provedAt, failures: failures.slice(0, 3) })}\n`);
   if (a.json) process.stdout.write(`${JSON.stringify(proof, null, 2)}\n`);
   else {
     const s = result.summary;
@@ -369,6 +374,9 @@ function proveCmd(root, a) {
 }
 
 // ── audit ──
+
+/** Two runner commands are the same when they differ in spacing only. */
+const sameRunner = (x, y) => String(x).replace(/\s+/g, ' ').trim() === String(y).replace(/\s+/g, ' ').trim();
 
 function auditCmd(root, a) {
   if (a._.length !== 1) throw new Usage('audit needs the state file of the run');
@@ -398,6 +406,11 @@ function auditCmd(root, a) {
       if (!last || last.after !== 'close' || !last.green) bad('suite-not-green', null, last ? `the last suite run (${last.after}) is ${last.green ? 'green' : 'red'}` : 'no suite run on record', 'a run is complete only after the whole suite ran green at the close');
       for (const f of state.files) if (!['done', 'restored', 'skipped', 'left'].includes(f.status)) bad('file-unfinished', f.path, f.status, 'a complete run leaves no file in flight');
     }
+    for (const r of state.suiteRuns || []) { const un = (r.failed || []).filter((t) => !(state.knownRed || []).includes(t)); if (r.green && un.length) bad('suite-not-green', null, `the run after ${r.after} is recorded green with ${un.join(', ')} failed`, 'a suite run is green when every test not recorded as known red passed: record the test in knownRed with the survey\'s evidence, or the run as red'); }
+    if ((state.shared || []).some((s) => s.commit) && !(state.sharedReview && state.sharedReview.verdict === 'pass')) bad('shared-unreviewed', null, 'no passing sharedReview on record', 'the shared layer is committed after a fresh reviewer passed it: record the verdict, the object id and the report in sharedReview');
+    if (!plan && state.files.some((f) => f.status === 'done')) bad('plan-missing', null, state.plan || '(none)', 'a spec is refactored against the approved plan: the state names plan.json and the file is there');
+    const leftLint = lintFiles(root, state.files.filter((f) => f.status === 'left').map((f) => f.path));
+    for (const f of state.files) if (f.status === 'left' && leftLint && leftLint.get(f.path) > 0) bad('left-with-findings', f.path, `${leftLint.get(f.path)} blocking finding(s)`, 'only a file with no blocking finding is left as it is; one that could not be refactored is skipped or restored, with its open findings');
     for (const s of state.shared || []) if (s.commit && !gitOk(root, 'merge-base', '--is-ancestor', s.commit, 'HEAD')) bad('commit-missing', s.home || s.id, `${s.id} ${s.commit}`, 'the commit recorded for a shared piece is not in the history of HEAD');
     if (plan) for (const sp of plan.specs || []) if (sp.action === 'refactor' && !state.files.some((f) => f.path === sp.path)) bad('file-unaccounted', sp.path, sp.path, 'a spec the plan sends through the refactor has no entry in the state file');
     for (const f of state.files) {
@@ -423,20 +436,28 @@ function auditCmd(root, a) {
       const pin = f.pin && existsSync(at(f.pin)) ? readJson(at(f.pin), 'the pin') : null;
       if (!pin) no('pin-missing', f.pin || '(none)', 'the assertion record written before the edit is kept with the run');
       else if (schemaErrors('assertion-record', pin).length) no('pin-shape', schemaErrors('assertion-record', pin).slice(0, 3).join('; '), 'a pin is written by `achilles-refactor-check pin`, never by hand');
+      else if (!pin.runner || pin.tests.some((t) => t.standing === 'not-run')) no('pin-not-run', pin.runner ? 'a test has no live result in the pin' : 'the pin was written without a live run', 'a file is done only when its tests ran before the edit: the result before is what the result after is held to');
       else if (pin.objectId !== beforeId) no('pin-stale', `${pin.objectId.slice(0, 10)} is not ${String(beforeId).slice(0, 10)}`, 'the pin is not the record of the content this commit replaced');
       const claims = f.claims && existsSync(at(f.claims)) ? readJson(at(f.claims), 'the claims file') : {};
       const { result } = comparison(root, f.path, { beforeRef: parent, afterRef: f.commit, was, claims, plan });
       if (!result.ok) no('record-weaker', result.problems.map((p) => `${p.kind}: ${p.text}`).slice(0, 5).join('; '), 'the comparison recomputed from the commit finds the test weaker than before');
+      for (const rec of [f.pin, f.proof, f.claims]) if (rec && !at(rec).startsWith(`${path.dirname(stateFile)}${path.sep}`)) no('record-outside-run', rec, 'the pin, the proof and the claims of a file are kept in the run directory, beside the state file');
       const proof = f.proof && existsSync(at(f.proof)) ? readJson(at(f.proof), 'the proof') : null;
       if (!proof) no('proof-missing', f.proof || '(none)', 'a file is done only with its proof');
       else {
         if (proof.objectId !== afterId) no('proof-stale', `${String(proof.objectId).slice(0, 10)} is not ${String(afterId).slice(0, 10)}`, 'the proof is of another content than the one committed: prove the committed file');
+        const attemptsFile = path.join(path.dirname(at(f.proof)), 'attempts.jsonl');
+        const failedSame = existsSync(attemptsFile) ? readFileSync(attemptsFile, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((x) => x && x.file === f.path && x.objectId === afterId && !x.ok) : [];
+        row.rerun = failedSame.length;
+        if (failedSame.length > 1) no('proof-rerun', `${failedSame.length} failed proofs of the committed content before the one on record`, 'a failed proof is run again unchanged once at most (a slow application); the second failure is a round and goes back to the author');
         if (!proof.ok) no('proof-failed', (proof.failures || []).slice(0, 3).join('; '), 'the proof on record did not pass');
         if (!proof.lint || proof.lint.blocking !== 0) no('lint-not-clean', proof.lint ? String(proof.lint.blocking) : 'no lint result', 'no blocking finding is left in a file recorded as done');
         if (!proof.live || !proof.live.ok) no('live-not-proved', 'the live run is missing or failed', 'the spec passes on the live application, or keeps its recorded known result');
         if (pin && proof.base !== pin.commit) no('proof-stale', `the proof starts from ${String(proof.base).slice(0, 10)}, the pin from ${String(pin.commit).slice(0, 10)}`, 'the proof compares with the commit the pin was written at');
         if (!proof.comparison || JSON.stringify(proof.comparison.summary) !== JSON.stringify(result.summary)) no('proof-mismatch', 'the comparison in the proof is not the one the commit gives', 'a proof is written by `achilles-refactor-check prove` on the content that is committed, never by hand');
-        if (!proof.flags || proof.flags.repeat < 3 || proof.flags.seedMax > 0) { if (!f.seedingWaived) no('proof-weakened', proof.flags ? `--repeat ${proof.flags.repeat}, --seed-max ${proof.flags.seedMax}` : 'no flags on record', 'a file is done on a full proof: three runs, every seedable check seeded'); }
+        if (!proof.flags || proof.flags.repeat < 3 || proof.flags.seedMax > 0) { no('proof-weakened', proof.flags ? `--repeat ${proof.flags.repeat}, --seed-max ${proof.flags.seedMax}` : 'no flags on record', 'a file is done on a full proof: three runs, every seedable check seeded'); }
+        if (proof.live && pin && proof.live.runner !== pin.runner) no('runner-differs', `the proof ran "${proof.live.runner}", the pin "${pin.runner}"`, 'the result after is taken with the command the result before was taken with');
+        if (proof.live && pin && pin.runner && state.runner && !sameRunner(pin.runner, state.runner)) no('runner-differs', `the pin ran "${pin.runner}", the run's command is "${state.runner}"`, 'a spec is run with the command the survey recorded for the suite');
         const shown = proof.seeded && proof.seeded.ran ? proof.seeded.tests.filter((t) => !t.shown && (proof.live.tests.find((l) => l.key === t.key) || {}).after === 'green' && !(proof.seeded.waived || []).some((w) => w.test === t.key)) : [];
         if (shown.length) no('seeding-not-shown', shown.map((t) => t.key).join(', '), 'a green test with no seeded failure is not proved');
         if (!proof.seeded || !proof.seeded.ran) { if (!f.seedingWaived) no('seeding-missing', 'no seeded-failure result', 'each test is shown to fail when it should, or the file entry says why it could not be (seedingWaived)'); }
@@ -445,6 +466,7 @@ function auditCmd(root, a) {
       const lint = linted && linted.has(f.path) ? linted.get(f.path) : null; // edited since: the later commit's own checks cover it
       if (lint !== null && lint > 0) no('lint-not-clean', `${lint} blocking finding(s) in the committed file`, 'no blocking finding is left in a file recorded as done');
       if (!f.review || f.review.verdict !== 'pass') no('review-missing', f.review ? String(f.review.verdict) : '(none)', 'a fresh reviewer passed the committed content before the commit');
+      else if (!f.review.report || !existsSync(at(f.review.report))) no('review-missing', f.review.report || '(no report on record)', 'the reviewer\'s report is kept with the run: a verdict without it is a sentence in a state file');
       else if (f.review.objectId !== afterId) no('review-stale', `${String(f.review.objectId).slice(0, 10)} is not ${String(afterId).slice(0, 10)}`, 'the review verdict is of another content than the one committed');
       row.comparison = result.summary;
     }
@@ -466,6 +488,7 @@ function auditCmd(root, a) {
     const s = out.summary;
     process.stdout.write(`refactor-check audit: ${out.ok ? 'passes' : `${s.findings} finding(s)`}; ${s.doneAndProved} of ${s.done} done file(s) proved from the commits, ${s.notRefactored} not refactored (named), ${s.pending} pending\n`);
     for (const f of findings) process.stderr.write(`[${f.kind}] ${f.file ?? 'run'}: ${f.text}\n→ ${f.detail}\n`);
+    for (const r of rows) if (r.rerun) process.stdout.write(`  ${r.path}: the committed content failed its proof ${r.rerun} time(s) before the proof on record\n`);
     process.stdout.write('  re-derived here: each commit and what it touches, the pin against the content replaced, the comparison, the lint of unchanged files, the branch as a whole. Taken from the records: the live results and the seeded runs inside each proof, the review verdicts, the suite runs.\n');
   }
   return out.ok ? 0 : 1;
@@ -483,11 +506,16 @@ function restoreCmd(root, a) {
   if (pin.file !== rel) return fail(2, `the pin is of ${pin.file}, not of ${rel}`, 'name the pin written for this spec');
   const head = tryGit(root, 'rev-parse', 'HEAD');
   if (!head || blobAt(root, head, rel) !== pin.objectId) return fail(1, `${rel} at HEAD is not the content the pin recorded: the spec was committed since`, 'a committed spec is taken back with git revert (workflow stage 5), not restored');
-  const changed = git(root, 'diff', '--name-only', '--relative', 'HEAD').split('\n').filter(Boolean);
-  const added = git(root, 'ls-files', '--others', '--exclude-standard').split('\n').filter(Boolean);
+  const branch = tryGit(root, 'rev-parse', '--abbrev-ref', 'HEAD') || '';
+  if (!branch.startsWith('achilles/refactor-')) return fail(1, `HEAD is on ${branch || 'no branch'}, not on a refactor-suite work branch`, 'restore works on the run\'s own branch (achilles/refactor-<run-id>) only: on any other branch the changes in the tree are the person\'s');
+  const kept = new Set(pin.dirty || []);
+  const changed = git(root, 'diff', '--name-only', '--relative', 'HEAD').split('\n').filter((p) => p && !kept.has(p));
+  const added = git(root, 'ls-files', '--others', '--exclude-standard').split('\n').filter((p) => p && !kept.has(p));
   if (changed.length) git(root, 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...changed);
-  for (const p of added) rmSync(path.join(root, p), { force: true });
-  const left = [...git(root, 'diff', '--name-only', '--relative', 'HEAD').split('\n'), ...git(root, 'ls-files', '--others', '--exclude-standard').split('\n')].filter(Boolean);
+  // a removed file is kept beside the run's records, so nothing a round wrote is lost
+  const keepDir = path.join(path.dirname(path.dirname(path.resolve(root, a.pin))), 'restored');
+  for (const p of added) { const to = path.join(keepDir, p); mkdirSync(path.dirname(to), { recursive: true }); writeFileSync(to, readFileSync(path.join(root, p))); rmSync(path.join(root, p), { force: true }); }
+  const left = [...git(root, 'diff', '--name-only', '--relative', 'HEAD').split('\n'), ...git(root, 'ls-files', '--others', '--exclude-standard').split('\n')].filter((p) => p && !kept.has(p));
   const result = { ok: !left.length, file: rel, restored: changed, removed: added, left };
   if (a.json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   else process.stdout.write(`refactor-check restore: ${rel} is as it was pinned; ${changed.length} changed file(s) restored${changed.length ? ` (${changed.join(', ')})` : ''}, ${added.length} new file(s) removed${added.length ? ` (${added.join(', ')})` : ''}\n`);
