@@ -10,7 +10,7 @@ import { REPO, tempRoot } from './spec-lint-helpers.mjs';
 import { applyChange, buildMini } from './mini-suite.build.mjs';
 
 const SIM = path.join(REPO, 'claude-code', 'lib', 'commit-sim.mjs');
-const LINT = path.join(REPO, 'bin', 'spec-lint.mjs');
+const LINT = path.join(REPO, 'cli', 'spec-lint.mjs');
 const SANDBOX = tempRoot();
 const GLOBAL = path.join(SANDBOX, 'gitconfig');
 writeFileSync(GLOBAL, '');

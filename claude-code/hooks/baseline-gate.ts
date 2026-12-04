@@ -431,7 +431,7 @@ export async function judgeBaselineGate($: EngineInterface, ctx: GateCtx, all: J
     if (b.step) steps.push(b.step)
   }
 
-  const input = { cwd: j.dir, git: g.dirOpts, steps, commit: { all: args.all, include: args.include, paths: args.paths, cwd: j.dir }, root: ctx.root, lint: `${$.plugin.root}/bin/spec-lint.mjs`, budgetMs: 5000 }
+  const input = { cwd: j.dir, git: g.dirOpts, steps, commit: { all: args.all, include: args.include, paths: args.paths, cwd: j.dir }, root: ctx.root, lint: `${$.plugin.root}/cli/spec-lint.mjs`, budgetMs: 5000 }
   const ran = await run($, ['node', `${$.plugin.root}/claude-code/lib/commit-sim.mjs`], { cwd: isAbsolute(j.dir) ? j.dir : ctx.root, stdin: JSON.stringify(input), timeoutMs: 200000 })
   let sim: Sim
   try {
