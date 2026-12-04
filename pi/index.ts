@@ -193,7 +193,7 @@ export default function (pi: ExtensionAPI) {
         const author = expert === 'achilles-author'
         const head = author ? await headOf(engine(ctx.cwd, ROOT), ctx.cwd).catch(() => undefined) : undefined
         const reviewer = expert === 'achilles-reviewer'
-        const reportAt = reviewer ? reportPath(params.prompt) : undefined
+        const reportAt = reviewer ? reportPath(params.prompt, ctx.cwd) : undefined
         let reportBefore: string | undefined
         if (reportAt) try { reportBefore = readFileSync(resolvePath(ctx.cwd, reportAt), 'utf8') } catch { reportBefore = '' }
         // The skill is where the methodology is: the expert is told which files to read before it works.

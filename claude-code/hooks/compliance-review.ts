@@ -61,7 +61,7 @@ export type ReviewRead = { records: ReviewRecords; problems: string[]; summary?:
  */
 export async function readReview($: EngineInterface, cwd: string, text: string, by: string, at: number, wrote: ReadonlySet<string> = new Set()): Promise<ReviewRead | undefined> {
   if (!/\bcompliance\b/i.test(text)) return undefined
-  const r = await run($, ['node', `${$.plugin.root}/claude-code/lib/validate.mjs`, 'subagent-returns/compliance-review', '--emit', 'compliance'], { stdin: text, timeoutMs: 6000 })
+  const r = await run($, ['node', `${$.plugin.root}/claude-code/lib/validate.mjs`, 'subagent-returns/compliance-review', '--emit', 'compliance'], { stdin: text, timeoutMs: 30000 })
   if (!r.ok) return { records: {}, problems: [`its compliance verdict could not be read (${r.reason}); no verdict is recorded`] }
   let v: Emitted
   try {
