@@ -114,3 +114,14 @@ test('the repository keeps no bin/ folder, and the package lists both folders', 
   assert.match(pkg.scripts.prepack, /pack-compat\.mjs write$/);
   assert.match(pkg.scripts.postpack, /pack-compat\.mjs clean/);
 });
+
+test('the pack script and the mini-suite builder run when they are reached through a symbolic link', () => {
+  const link = path.join(tempRoot(), 'repo');
+  symlinkSync(REPO, link);
+  const usage = spawnSync(process.execPath, [path.join(link, 'scripts', 'pack-compat.mjs'), 'no-such-mode'], { encoding: 'utf8' });
+  assert.equal(usage.status, 2, 'a silent exit 0 would mean the script did nothing');
+  const out = tempRoot();
+  const built = spawnSync(process.execPath, [path.join(link, 'tests', 'bin', 'mini-suite.build.mjs'), out], { encoding: 'utf8', env: env() });
+  assert.equal(built.status, 0, built.stderr);
+  assert.ok(existsSync(path.join(out, 'tests', 'e2e', 'tasks-add.spec.ts')));
+});

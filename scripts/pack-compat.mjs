@@ -9,7 +9,7 @@
 //   node scripts/pack-compat.mjs clean   after it (postpack)
 //   node scripts/pack-compat.mjs check   exit 1 unless the forwarder is in place and current
 // The repository itself keeps no bin/ folder (it is ignored), so `claude plugin validate` sees none.
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -36,7 +36,10 @@ export function clean() {
 }
 export const current = () => existsSync(FORWARDER) && readFileSync(FORWARDER, 'utf8') === FORWARDER_TEXT;
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// compared by real path: reached through a symbolic link this is still the script being run, and a silent
+// no-op here would publish a tarball without the forwarder
+const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+const isMain = !!process.argv[1] && real(process.argv[1]) === real(fileURLToPath(import.meta.url));
 if (isMain) {
   const mode = process.argv[2];
   if (mode === 'write') write();
