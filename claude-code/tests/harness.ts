@@ -186,7 +186,9 @@ const SKILL_OF: Record<string, string> = { inspector: 'journey-mapping', author:
 /** An expert spawn as the orchestrator's Agent tool raises it; the brief the prompt names is written first unless the test wrote one. */
 export async function spawnExpert($: EngineInterface, h: Harness, role: string, parentAgentId: string, prompt = 'Read `.achilles/runs/x/briefs/b.md` first; write your report to `.achilles/runs/x/reports/b.md`.'): Promise<string> {
   const brief = /\.achilles\/runs\/[^\s`]+\/briefs\/[^\s`]+\.md/.exec(prompt)?.[0]
-  if (brief && !h.files.has(`${ROOT}/${brief}`)) h.write(`${ROOT}/${brief}`, `# Brief\n\nLoad the \`${SKILL_OF[role] ?? 'review'}\` skill.\n`)
+  // A brief the harness writes itself is followed: the expert loads the skill it names, as a real one does first.
+  const own = !!brief && !h.files.has(`${ROOT}/${brief}`)
+  if (own) h.write(`${ROOT}/${brief}`, `# Brief\n\nLoad the \`${SKILL_OF[role] ?? 'review'}\` skill.\n`)
   const r = await $.agent.spawn({
     tool_use_id: `tu-${h.spawns.length + 1}`,
     prompt,
@@ -198,6 +200,7 @@ export async function spawnExpert($: EngineInterface, h: Harness, role: string, 
     fork: false,
     parentAgentId,
   } as never)
+  if (own && r.agentId) await $.tool.call({ tool: 'Skill', skill: `achilles:${SKILL_OF[role] ?? 'review'}`, agentId: r.agentId } as never)
   return r.agentId ?? ''
 }
 

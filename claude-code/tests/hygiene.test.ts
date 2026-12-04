@@ -15,6 +15,8 @@ async function setup($: EngineInterface, h: Harness, brief = 'Load `test-compose
   const orchestrator = await startRun($, h)
   h.write(`${ROOT}/.achilles/runs/x/briefs/a.md`, brief)
   const author = await spawnExpert($, h, 'author', orchestrator, 'Read `.achilles/runs/x/briefs/a.md` first; write your report to `.achilles/runs/x/reports/a.md`.')
+  // the author loads the skill its brief names first, as the dispatch tells it to
+  for (const skill of brief.match(/test-composer|failure-diagnosis|selector-development/g) ?? []) await $.tool.call({ tool: 'Skill', skill: `achilles:${skill}`, agentId: author } as never)
   return { orchestrator, author }
 }
 
@@ -105,6 +107,7 @@ test('evidence floor: a composer writing a spec is never gated; a diagnosis that
   h.write(`${ROOT}/.achilles/runs/x/briefs/fd.md`, 'Load `failure-diagnosis`.')
   for (const command of ['unzip -o -q /tmp/ci/test-results/x-retry1/trace.zip -d ./trace-x', 'gh run download 18234771 --dir /tmp/ci', 'npx playwright show-trace ./trace.zip']) {
     const fd = await spawnExpert($, h, 'author', orchestrator, 'Read `.achilles/runs/x/briefs/fd.md` first; write your report to `.achilles/runs/x/reports/fd.md`.')
+    await $.tool.call({ tool: 'Skill', skill: 'achilles:failure-diagnosis', agentId: fd } as never)
     await $.tool.call({ tool: 'Bash', command, agentId: fd })
     await write($, fd, SPEC, 'test')
     expect(notes(session, fd).filter(n => n.includes('Evidence-floor'))).toEqual([])

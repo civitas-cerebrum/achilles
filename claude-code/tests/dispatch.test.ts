@@ -37,7 +37,7 @@ test('a well-formed dispatch starts with the preamble prepended and says nothing
   const r = await spawn($, orchestrator, 'author', prompt)
   expect(r.deny).toBeUndefined()
   const spawned = h.spawns.at(-1)!
-  expect(spawned.prompt.startsWith('[achilles author] Read your brief first (.achilles/runs/x/briefs/composer.md). Write your report to .achilles/runs/x/reports/composer.md before your final message, and start that message with DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED. Your return opens with the handover envelope and validates against schemas/subagent-returns/composer.schema.json.')).toBe(true)
+  expect(spawned.prompt.startsWith('[achilles author] Read your brief first (.achilles/runs/x/briefs/composer.md). Then, before any other work, load the skill your brief names with the Skill tool (`achilles:test-composer`) and read the references the brief lists; write, run and review nothing before that. Write your report to .achilles/runs/x/reports/composer.md before your final message, and start that message with DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED. Your return opens with the handover envelope and validates against schemas/subagent-returns/composer.schema.json.')).toBe(true)
   expect(spawned.prompt.endsWith(prompt)).toBe(true)
   expect(notes(session, orchestrator)).toEqual([])
 })

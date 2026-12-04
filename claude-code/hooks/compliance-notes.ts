@@ -1,7 +1,7 @@
 import type { EngineInterface, On, TurnCompleteInput } from 'claude-code'
 
 import type { AchillesTouched } from '../types'
-import { afterContent, editRun, exists, isDisabled, note, readRuns, who, type Who } from './context'
+import { afterContent, editExpert, editRun, exists, isDisabled, note, readRuns, who, type Who } from './context'
 import { resolve } from './posix'
 import {
   BASELINE_REF,
@@ -68,6 +68,12 @@ export function registerComplianceNotes(on: On) {
     const w = await who($, call.agentId)
     if (!w) return next(e)
     const agentId = call.agentId
+    // An expert about to write code that has loaded none of the skills its brief names is told once, before the write.
+    const x = w.expert
+    if (x && (x.named ?? []).length > 0 && x.toldToLoad !== true && !(x.named ?? []).some(s => (x.skills ?? []).some(l => l === s || l.endsWith(`:${s}`)))) {
+      await editExpert($, w.run.id, x.agentId, y => ({ ...y, toldToLoad: true })).catch(() => undefined)
+      await note($, agentId, `load ${x.named!.map(s => `\`achilles:${s}\``).join(', ')} with the Skill tool now, and read the references your brief lists, before you write more: your brief names ${x.named!.length === 1 ? 'that skill' : 'those skills'} and you have loaded ${x.named!.length === 1 ? 'no part of it' : 'none of them'}, so this file was written from your definition alone. Then check what you wrote against it.\n\nReferences:\n  ${CONTRACT_REF}`).catch(() => undefined)
+    }
     const cwd = await $.session.cwd()
     const abs = resolve(cwd, call.file_path)
     const place = await placeInTree($, abs, cwd)

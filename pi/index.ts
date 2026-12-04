@@ -7,17 +7,18 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Type } from '@earendil-works/pi-ai'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import { engine, registerGuards } from './guards'
-import { complianceParagraph } from './compliance'
+import { complianceParagraph, recordReview, reportPath, skillPreamble } from './compliance'
 import { headOf } from '../claude-code/hooks/spec-lint-child'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const ORCHESTRATOR = 'achilles-orchestrator'
 // Every other agents/achilles-<name>.md is an expert the orchestrator may dispatch.
+const SKILL_NAMES = readdirSync(join(ROOT, 'skills')).filter(d => existsSync(join(ROOT, 'skills', d, 'SKILL.md')))
 const EXPERTS = readdirSync(join(ROOT, 'agents')).map(f => f.replace(/\.md$/, '')).filter(n => n.startsWith('achilles-') && n !== ORCHESTRATOR)
 // Claude Code tool names in agents/*.md → pi's. Skills need no tool on pi: the model reads SKILL.md.
 const TOOLS: Record<string, string[]> = { Read: ['read'], Write: ['write'], Edit: ['edit'], Bash: ['bash'], Grep: ['grep'], Glob: ['find', 'ls'], Agent: ['Agent'], Skill: [] }
@@ -191,10 +192,19 @@ export default function (pi: ExtensionAPI) {
         // An author's hand-back is linted against the commit its dispatch started from, so its own commits count.
         const author = expert === 'achilles-author'
         const head = author ? await headOf(engine(ctx.cwd, ROOT), ctx.cwd).catch(() => undefined) : undefined
-        const { text, pid } = await runAgent(expert, params.prompt, ctx, signal)
+        const reviewer = expert === 'achilles-reviewer'
+        const reportAt = reviewer ? reportPath(params.prompt) : undefined
+        let reportBefore: string | undefined
+        if (reportAt) try { reportBefore = readFileSync(resolvePath(ctx.cwd, reportAt), 'utf8') } catch { reportBefore = '' }
+        // The skill is where the methodology is: the expert is told which files to read before it works.
+        const preamble = skillPreamble(ctx.cwd, ROOT, params.prompt, SKILL_NAMES)
+        const { text, pid } = await runAgent(expert, preamble ? `${preamble}\n\n${params.prompt}` : params.prompt, ctx, signal)
         // The files the author's process wrote, linted with touched-test semantics: a short paragraph, notes only.
         const compliance = author ? await complianceParagraph(engine(ctx.cwd, ROOT), ctx.cwd, process.env.ACHILLES_RUN ?? 'pi', pid, head).catch(() => undefined) : undefined
-        return { content: [{ type: 'text', text: compliance ? `${text}\n\n${compliance}` : text }], details: undefined }
+        // A reviewer's compliance verdicts are recorded here, in the orchestrator's process, for the commit gate.
+        const review = reviewer ? await recordReview(engine(ctx.cwd, ROOT), ctx.cwd, process.env.ACHILLES_RUN ?? 'pi', params.prompt, pid, reportBefore).catch(() => undefined) : undefined
+        const more = compliance ?? review
+        return { content: [{ type: 'text', text: more ? `${text}\n\n${more}` : text }], details: undefined }
       },
     })
   }

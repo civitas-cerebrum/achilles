@@ -1,0 +1,18 @@
+import { test } from './fixtures/base';
+
+test.describe('deleting tasks', () => {
+  test('TCTK-0005 · deleting the first of two tasks leaves the second and one open task', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await steps.fill('newTaskInput', 'TasksPage', 'Buy milk');
+    await steps.click('addTaskButton', 'TasksPage');
+    await steps.fill('newTaskInput', 'TasksPage', 'Call plumber');
+    await steps.click('addTaskButton', 'TasksPage');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 2 });
+
+    await steps.click('taskDeleteButtons', 'TasksPage');
+
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+    await steps.verifyText('taskTitles', 'TasksPage', 'Call plumber');
+    await steps.verifyText('openCount', 'TasksPage', '1 open');
+  });
+});

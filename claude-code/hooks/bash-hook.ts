@@ -19,6 +19,12 @@ export const BACKGROUND_DENY =
   'Run it in the foreground (Bash timeout up to 600000 ms). Split anything longer into calls that each finish within about 9 minutes: ' +
   'one spec file or `--grep` slice per call, one mutation pass per call, `--repeat-each` per test rather than per file.'
 
+// The hooks and configuration inside a git directory decide what a commit records and which checks run:
+// an Achilles agent does not write them (the Bash judge refuses the shell forms).
+export const GIT_STATE = /(^|\/)\.git\/+(\.\/+)*(hooks\/|config(\.worktree)?$|info\/)/i
+export const GIT_STATE_DENY =
+  'achilles: leave the repository\'s git hooks and git configuration as they are, and hand the change back to the person if one is needed: files under `.git/hooks`, `.git/info` and `.git/config` decide what a commit records and which checks run.\n\nReferences:\n  skills/achilles-orchestrator/references/test-baseline.md'
+
 export function registerBashJudge(on: On) {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (isDisabled()) return next(e)
@@ -49,6 +55,7 @@ export function registerBashJudge(on: On) {
     const w = await who($, e.agentId)
     if (!w) return next(e)
     const root = await $.session.cwd()
+    if (GIT_STATE.test(e.file_path)) return { deny: GIT_STATE_DENY }
     const rules = await factoryRules($, root)
     const rule = ruleOf(rules, 'secrets.none')
     if (!rule) return next(e)

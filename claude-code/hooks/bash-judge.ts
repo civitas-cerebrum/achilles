@@ -19,12 +19,14 @@ import { ATTRIBUTION, OUTBOUND_REF, unreachableDeny, unreachableFiles } from './
 import { contentSecret } from './secrets'
 import { commands, gitCall, isReader, nestedCommand, unresolved, type Command } from './shell'
 import { shellWrites } from './shell-writes'
+import { judgeBaselineGate } from './baseline-gate'
 
 // Hook 1, the Bash judge: one parsed-command model, small judges. Denies only what is
 // irreversible or dangerous (a hook or signing bypass, AI attribution on a commit, PR or issue, a
 // force-push, a recursive delete outside the project, a k6 run past the ceilings, a spend-listed
 // spec without its opt-in, a wdio call that could reset, retarget or hold a shared device or reach
-// another expert's session, an orchestrator device session); advises on commit grammar, shell writes
+// another expert's session, an orchestrator device session, a commit that would record a touched test with a
+// blocking test-baseline finding); advises on commit grammar, shell writes
 // to protected state, the factory verify stamp, the wdio inspection form and the platform run form;
 // rewrites a missing playwright-cli slug, a wdio session's name and a snapshot without --all. The
 // main loop is never touched.
@@ -974,6 +976,8 @@ export async function judgeBash($: EngineInterface, command: string, w: Who): Pr
   await judgePlatformRun($, ctx, all, v)
   judgeProtected(ctx, all, v)
   await judgeSpend($, ctx, all, v)
+  // The test-baseline commit gate (baseline-gate.ts): last, so the cheaper refusals come first.
+  if (v.deny === undefined) await judgeBaselineGate($, { root, home, who: w, text: command }, all, v, w.run.compliance)
   if (v.deny === undefined && inserts.length > 0) {
     let out = command
     for (const ins of inserts.sort((a, b) => b.at - a.at)) out = `${out.slice(0, ins.at)}${ins.text}${out.slice(ins.replaceTo ?? ins.at)}`

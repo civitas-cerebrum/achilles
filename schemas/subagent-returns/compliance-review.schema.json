@@ -1,0 +1,596 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/subagent-returns/compliance-review.schema.json",
+  "title": "Compliance review return",
+  "description": "Return shape of a reviewer dispatched in compliance mode (review skill, Mode 5): the test-baseline verdict on every spec and support file a change touched. A combined dispatch (judge or Stage B plus compliance) returns reviewer-inloop.schema.json with this file's `compliance` block added.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "handover",
+    "compliance"
+  ],
+  "properties": {
+    "handover": {
+      "allOf": [
+        {
+          "$ref": "handover.schema.json"
+        }
+      ]
+    },
+    "compliance": {
+      "$ref": "#/$defs/compliance"
+    }
+  },
+  "$defs": {
+    "compliance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "base",
+        "lint",
+        "files"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "greenlight",
+            "improvements-needed"
+          ]
+        },
+        "scope": {
+          "type": "string"
+        },
+        "base": {
+          "type": "string",
+          "minLength": 4,
+          "description": "The commit the change is compared with (the commit the author's dispatch started from)."
+        },
+        "lint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "command",
+            "blocking"
+          ],
+          "properties": {
+            "command": {
+              "type": "string",
+              "pattern": "achilles-spec-lint",
+              "description": "The lint command the reviewer ran itself."
+            },
+            "blocking": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Blocking findings in touched tests the reviewer's own run reported."
+            },
+            "summary": {
+              "type": "string"
+            }
+          }
+        },
+        "files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/file"
+          }
+        },
+        "exempt": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "reason"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "reason": {
+                "enum": [
+                  "deletion",
+                  "tags",
+                  "comments",
+                  "bundle",
+                  "reverted"
+                ]
+              }
+            }
+          }
+        },
+        "must-fix": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "const": "greenlight"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "lint": {
+                "type": "object",
+                "properties": {
+                  "blocking": {
+                    "const": 0
+                  }
+                }
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "verdict": {
+                      "const": "pass"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "type": "object",
+            "required": [
+              "must-fix"
+            ],
+            "properties": {
+              "must-fix": {
+                "type": "array",
+                "minItems": 1
+              },
+              "files": {
+                "type": "array"
+              }
+            },
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "files": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "verdict"
+                      ],
+                      "properties": {
+                        "verdict": {
+                          "const": "fail"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "lint": {
+                    "type": "object",
+                    "properties": {
+                      "blocking": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "objectId",
+        "kind",
+        "verdict",
+        "judgment"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path from the project root."
+        },
+        "objectId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40,64}$",
+          "description": "The git object id (hash-object) of the content that was read."
+        },
+        "kind": {
+          "enum": [
+            "spec",
+            "support",
+            "k6"
+          ]
+        },
+        "verdict": {
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "judgment": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/judged"
+          }
+        },
+        "waivers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "rule",
+              "line",
+              "decision",
+              "why"
+            ],
+            "properties": {
+              "rule": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "gap": {
+                "type": "string"
+              },
+              "decision": {
+                "enum": [
+                  "accepted",
+                  "rejected"
+                ]
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "suspectedFalsePositives": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": [
+              "rule",
+              "line",
+              "why"
+            ],
+            "properties": {
+              "rule": {
+                "type": "string"
+              },
+              "line": {
+                "type": "integer"
+              },
+              "why": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "spec"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "judgment": {
+                "type": "array",
+                "allOf": [
+                  {
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "rule"
+                      ],
+                      "properties": {
+                        "rule": {
+                          "const": "TB-R1"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "rule"
+                      ],
+                      "properties": {
+                        "rule": {
+                          "const": "TB-R4"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "rule"
+                      ],
+                      "properties": {
+                        "rule": {
+                          "const": "TB-R5"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "rule"
+                      ],
+                      "properties": {
+                        "rule": {
+                          "const": "TB-R6"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "rule"
+                      ],
+                      "properties": {
+                        "rule": {
+                          "const": "TB-S1"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "const": "support"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "judgment": {
+                "type": "array",
+                "allOf": [
+                  {
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "rule"
+                      ],
+                      "properties": {
+                        "rule": {
+                          "const": "TB-X1"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "rule"
+                      ],
+                      "properties": {
+                        "rule": {
+                          "const": "TB-R2"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "contains": {
+                      "type": "object",
+                      "required": [
+                        "rule"
+                      ],
+                      "properties": {
+                        "rule": {
+                          "const": "TB-R3"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": [
+              "verdict"
+            ],
+            "properties": {
+              "verdict": {
+                "const": "pass"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "judgment": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "result": {
+                      "enum": [
+                        "pass",
+                        "n/a"
+                      ]
+                    }
+                  }
+                }
+              },
+              "waivers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "decision": {
+                      "const": "accepted"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "judged": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rule",
+        "result"
+      ],
+      "properties": {
+        "rule": {
+          "type": "string",
+          "pattern": "^TB-[A-Z][0-9]+[a-z]?$"
+        },
+        "result": {
+          "enum": [
+            "pass",
+            "fail",
+            "n/a"
+          ]
+        },
+        "test": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "finding": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fix": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "result": {
+                "const": "n/a"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "reason": {}
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "result": {
+                "const": "fail"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "line",
+              "finding",
+              "fix"
+            ],
+            "properties": {
+              "line": {},
+              "finding": {},
+              "fix": {}
+            }
+          }
+        }
+      ]
+    }
+  }
+}

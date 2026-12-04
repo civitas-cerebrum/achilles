@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tasks</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 32rem; margin: 2rem auto; }
+  li.done span { text-decoration: line-through; }
+  [role=alert] { color: #b00020; }
+  nav button[aria-pressed=true] { font-weight: bold; }
+</style>
+</head>
+<body>
+<h1 data-testid="heading">Tasks</h1>
+<form data-testid="add-form">
+  <input data-testid="new-task" aria-label="New task" maxlength="60">
+  <button data-testid="add-task" type="submit">Add</button>
+</form>
+<p data-testid="add-error" role="alert" hidden></p>
+<nav>
+  <button data-testid="filter-all" aria-pressed="true">All</button>
+  <button data-testid="filter-open" aria-pressed="false">Open</button>
+  <button data-testid="filter-done" aria-pressed="false">Done</button>
+</nav>
+<p data-testid="empty-state">Nothing to do yet</p>
+<ul data-testid="task-list"></ul>
+<p data-testid="open-count">0 open</p>
+<button data-testid="clear-done">Clear done</button>
+<script>
+  let tasks = [];
+  let filter = 'all';
+  let nextId = 1;
+  const $ = (id) => document.querySelector(`[data-testid="${id}"]`);
+  function render() {
+    const shown = tasks.filter((t) => filter === 'all' || (filter === 'done') === t.done);
+    $('task-list').innerHTML = '';
+    for (const t of shown) {
+      const li = document.createElement('li');
+      li.dataset.testid = 'task-item';
+      if (t.done) li.className = 'done';
+      li.innerHTML = `<input type="checkbox" data-testid="task-toggle" aria-label="Done" ${t.done ? 'checked' : ''}> <span data-testid="task-title"></span> <button data-testid="task-delete" aria-label="Delete">x</button>`;
+      li.querySelector('span').textContent = t.title;
+      li.querySelector('input').addEventListener('change', () => { t.done = !t.done; render(); });
+      li.querySelector('button').addEventListener('click', () => { tasks = tasks.filter((x) => x !== t); render(); });
+      $('task-list').appendChild(li);
+    }
+    $('empty-state').hidden = shown.length > 0;
+    $('empty-state').textContent = tasks.length === 0 ? 'Nothing to do yet' : 'No tasks match this filter';
+    const open = tasks.filter((t) => !t.done).length;
+    $('open-count').textContent = `${open} open`;
+    for (const f of ['all', 'open', 'done']) $(`filter-${f}`).setAttribute('aria-pressed', String(filter === f));
+  }
+  $('add-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const title = $('new-task').value.trim();
+    const error = $('add-error');
+    if (title === '') { error.textContent = 'Enter a task first'; error.hidden = false; return; }
+    if (tasks.some((t) => t.title.toLowerCase() === title.toLowerCase())) { error.textContent = 'That task is already on the list'; error.hidden = false; return; }
+    error.hidden = true;
+    tasks.push({ id: nextId++, title, done: false });
+    $('new-task').value = '';
+    render();
+  });
+  for (const f of ['all', 'open', 'done']) $(`filter-${f}`).addEventListener('click', () => { filter = f; render(); });
+  $('clear-done').addEventListener('click', () => { tasks = tasks.filter((t) => !t.done); render(); });
+  render();
+</script>
+</body>
+</html>

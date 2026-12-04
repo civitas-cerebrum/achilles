@@ -6,6 +6,12 @@ export type AchillesExpert = {
   brief?: string
   /** The report path the dispatch prompt named, when it named one. */
   report?: string
+  /** The skills of its role its brief names: what it loads before any other work. */
+  named?: string[]
+  /** True once it was told, at a write, that it had loaded none of them. */
+  toldToLoad?: boolean
+  /** True once this expert itself wrote its report file with the Write or Edit tool. */
+  wroteReport?: boolean
   /** The return schema (schemas/subagent-returns/<name>.schema.json) the brief named or the role defaults to. */
   schema?: string
   /** The workflow the brief loads, as far as the brief says: diagnosis, selector, review, compose, perf, platform, other. */
@@ -85,6 +91,8 @@ export type AchillesRun = {
   finished?: AchillesFinished[]
   /** Test-code files the run's agents wrote, the latest write per agent and file. */
   touched?: AchillesTouched[]
+  /** The compliance verdicts reviewers returned in this run, by the absolute path of the file: the content reviewed (git object id), the verdict, the failing rule ids, the reviewer and when. Written only from a reviewer's own return. */
+  compliance?: Record<string, { objectId: string; verdict: 'pass' | 'fail'; rules: string[]; by: string; at: number }>
 }
 
 declare module 'claude-code' {

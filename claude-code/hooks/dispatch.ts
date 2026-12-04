@@ -57,6 +57,8 @@ export async function dispatchAdvice($: EngineInterface, e: AgentSpawnInput, rol
     if (skills.length > 0 && !skills.some(s => new RegExp(`(^|[^a-z-])${s}([^a-z-]|$)`).test(text)))
       notes.push(`the brief ${fields.brief} names no skill for the ${role} to load (one of ${skills.join(', ')}) (${CONTRACT} §"Briefs and reports are files").`)
     fields.kind = KIND.find(([re]) => re.test(text))?.[1] ?? 'other'
+    const named = skills.filter(s => new RegExp(`(^|[^a-z-])${s}([^a-z-]|$)`).test(text))
+    if (named.length > 0) fields.named = named
   }
   const roleSchemas = (SCHEMA_ROLES as Record<string, string[]>)[role] ?? []
   const cited = [...`${text}\n${e.prompt}`.matchAll(/([a-z0-9-]+)\.schema\.json/g)].map(m => m[1]!)
@@ -94,6 +96,8 @@ export async function dispatchAdvice($: EngineInterface, e: AgentSpawnInput, rol
   }
 
   const schema = fields.schema ? ` Your return opens with the handover envelope and validates against schemas/subagent-returns/${fields.schema}.schema.json.` : ''
-  advice.prompt = `[achilles ${role}] Read your brief first${fields.brief ? ` (${fields.brief})` : ''}. Write your report${fields.report ? ` to ${fields.report}` : ''} before your final message, and start that message with DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED.${schema}\n\n${e.prompt}`
+  // The skill is where the methodology is: an expert that skips it works from its definition alone.
+  const load = fields.named?.length ? ` Then, before any other work, load ${fields.named.length === 1 ? 'the skill' : 'the skills'} your brief names with the Skill tool (${fields.named.map(s => `\`achilles:${s}\``).join(', ')}) and read the references the brief lists; write, run and review nothing before that.` : ''
+  advice.prompt = `[achilles ${role}] Read your brief first${fields.brief ? ` (${fields.brief})` : ''}.${load} Write your report${fields.report ? ` to ${fields.report}` : ''} before your final message, and start that message with DONE, DONE_WITH_CONCERNS, NEEDS_CONTEXT or BLOCKED.${schema}\n\n${e.prompt}`
   return advice
 }

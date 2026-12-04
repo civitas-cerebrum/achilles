@@ -27,13 +27,13 @@ All passes + cleanup complete with every journey dispatched in every pass; or co
 2. **Independence graph**: journeys sharing a non-universal page are dependent and serialise; others run in parallel up to the host maximum (the infrastructure audit tags cap it further).
 3. **Scope preview** in the state file: journey count, groups, parallel width, expected wall-clock, the model mix. Informational; no confirmation prompt.
 4. **Roster**: frozen now. Passes 4–5 iterate `journeyRoster − adversarialSkippedJourneys`.
-5. **Dispatch per journey** through the retry loop (below), compositional passes with an author loading `test-composer` (`composer-<slug>-<pass>-c<N>` session; `mode: re-pass` with the trigger evidence on passes 2–3), adversarial passes with an author loading `bug-discovery` plus the negative-case matrix (`probe-<slug>-<pass>`), each followed by a fresh reviewer.
-6. **Collect**: committed paths, `review_status`, cycle counts, `final_must_fix`. Never the spec source or review bodies.
+5. **Dispatch per journey** through the retry loop (below), compositional passes with an author loading `test-composer` (`composer-<slug>-<pass>-c<N>` session; `mode: re-pass` with the trigger evidence on passes 2–3), adversarial passes with an author loading `bug-discovery` plus the negative-case matrix (`probe-<slug>-<pass>`), each followed by a fresh reviewer. On every pass that writes or edits test code (passes 1 to 3 and 5, and a dedup that merges or edits a spec) that reviewer also runs compliance mode over the files the journey's author touched ([`test-composition-standards.md`](../references/test-composition-standards.md) §7); a journey is committed only with `compliance_status: pass`.
+6. **Collect**: committed paths, `review_status`, `compliance_status`, cycle counts, `final_must_fix`. Never the spec source or review bodies.
 7. **Reconcile**: compositional passes append discovered branches, pages and new `j-`/`sj-` blocks to the map and `app-context.md` (reconciliation commit; new journeys join the next roster). Adversarial passes do not touch the map; aggregate the totals counter.
 8. **Commit** per journey ([commit-conventions.md](../references/commit-conventions.md)), then rewrite the state file.
 9. **Whole-suite gate** ([`test-optimization.md`](../references/test-optimization.md) §7). Red → stop the pass; resolve via repair-suite; never advance.
 10. **Per-pass dedup**: one author dispatch (test dedup on 1–3, findings dedup on 4–5), commit even when empty.
-11. **Pass review**: a fresh reviewer (phase-gate mode) confirms every journey dispatched and returned, both stages ran, dedup landed. Advance on approve.
+11. **Pass review**: a fresh reviewer (phase-gate mode) confirms every journey dispatched and returned, both stages ran, every touched test file has its compliance verdict, dedup landed. Advance on approve.
 
 ## Retry loop per journey per pass
 
