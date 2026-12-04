@@ -258,7 +258,7 @@ test('refactor suite: a whole run, one commit per spec, is re-derived by the aud
   const found = (st) => [...new Set(audit(st).json.findings.map((x) => x.kind))].sort();
   // a done entry without its records does not have the state's shape; a file in flight is not a complete run
   assert.deepEqual(found({ ...state, files: state.files.map((x) => (x.path === E('complete') ? { path: x.path, order: x.order, status: 'done' } : x)) }), ['state-shape']);
-  assert.deepEqual(found({ ...state, files: state.files.map((x) => (x.path === E('complete') ? { path: x.path, order: x.order, status: 'proved', pin: x.pin } : x)) }), ['file-unfinished']);
+  assert.deepEqual(found({ ...state, files: state.files.map((x) => (x.path === E('complete') ? { path: x.path, order: x.order, status: 'proved', pin: x.pin } : x)) }), ['file-unfinished', 'unrecorded-change']);
   // the branch the run started from moved; the tree is on another branch than the run's
   git(root, 'branch', '-f', 'main', 'HEAD');
   assert.deepEqual(found(state), ['base-branch-moved']);

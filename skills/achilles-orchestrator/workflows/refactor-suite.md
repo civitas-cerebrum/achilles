@@ -85,7 +85,7 @@ One author, on a brief that edits nothing under `tests/`. It writes `<run>/refac
 One author (guide §"Shared layer") builds every planned piece and nothing else; no spec uses them yet. A new repository entry follows the evidence sequence ([`selector-evidence.md`](../references/selector-evidence.md)). Then, in order:
 
 1. `npx achilles-refactor-check plan … --tree` passes: every planned piece exists at its home, and the homes hold nothing the plan does not have.
-2. A fresh reviewer in compliance mode over the support files and the repository ([`test-composition-standards.md`](../references/test-composition-standards.md) §7), with the plan: each verb does its chore and checks its own effect, holds no outcome check, takes no flag.
+2. A fresh reviewer in compliance mode over the support files and the repository ([`test-composition-standards.md`](../references/test-composition-standards.md) §7), with the plan: each verb does its chore and checks its own effect, holds no outcome check, takes no flag. The brief names the return schema (`compliance-review.schema.json`) and its two status words, `greenlight` and `improvements-needed`.
 3. The whole suite, run by you with the survey's command: every test that was green is green. Red where it was green goes back to the author with the failing ids.
 4. Commit the layer alone: `refactor(suite): shared layer — <n> verbs, <m> fixtures, <k> repository entries`.
 
