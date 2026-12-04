@@ -60,7 +60,7 @@ jobs:
       # run where the Claude Code CLI is installed (the step below) and are skipped elsewhere.
       - name: 🔌  Claude Code CLI
         if: ${{ !cancelled() && steps.install.conclusion == 'success' }}
-        run: npm install -g @anthropic-ai/claude-code && claude --version
+        run: npm install -g @anthropic-ai/claude-code@2.1.335 && claude --version
         continue-on-error: true
 
       - name: 🧪  Adapter tests
