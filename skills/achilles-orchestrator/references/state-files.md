@@ -13,6 +13,7 @@ Every workflow resumes from a file, never from the conversation. The orchestrato
 | `tests/platform/docs/platform-onboarding-status.json` | platform pipeline | no |
 | `tests/e2e/docs/flake-quarantine.md` | repair-suite (authors add, the workflow releases) | yes |
 | `.achilles/self-repair/<run-id>/` | repair-suite | no |
+| `.achilles/runs/<run-id>/refactor/` (`state.json`, the ledger, the plan, pins, claims, proofs, the report) | refactor-suite | no |
 | `tests/e2e/docs/.subagent-returns/*.md` | spill files, every workflow | no |
 | `.achilles/runs/<run-id>/briefs/<slug>.md` | briefs, every workflow | no |
 | `.achilles/runs/<run-id>/reports/<slug>.md` | expert reports, every workflow | no |
@@ -115,6 +116,49 @@ A phase that wrote or edited test code carries `"compliance": { "status": "pass"
 `tests/e2e/docs/onboarding-status.json` and `tests/perf/docs/perf-onboarding-status.json` follow `schemas/onboarding-status.schema.json` and `schemas/perf-onboarding-status.schema.json`. One row per phase with `status` (`pending → in-progress → completed`, or `skipped` with an `approvedDeviations[]` entry whose `authorizer` is a verbatim quote), `reviewerVerdict` (`pending | approved | rejected | escalated-to-user`), `reviewerCycles` (0..3), `handoverEnvelope` (the closing expert's envelope, required for `approved`), and `runMode` with its `modeAuthorizer`. The pipeline `status` says `complete`; a phase says `completed`. The third rejection is `escalated-to-user` and the pipeline `status` becomes `blocked`.
 
 `tests/platform/docs/platform-onboarding-status.json` follows `schemas/platform-onboarding-status.schema.json` with the same row semantics as the perf ledger, `runMode` (and its `modeAuthorizer`) required as there. Its seven phases carry a numeric `id` 1-7 and a fixed Title-Case `name` (`Preflight`, `Scaffold`, `Inspect`, `Selectors`, `Compose`, `Review`, `Report`), and it adds `devices[]`: one entry per capabilities file (`capabilities`, `platform`, `osVersion`, `real`, optional `model`), recorded at preflight. Ownership: the orchestrator writes phase `status`, `handoverEnvelope` and `devices[]`; the reviewer writes only the reviewer fields (`reviewerVerdict`, `reviewerCycles`, `reviewerFindings`) from its platform phase-gate return (`schemas/subagent-returns/platform-reviewer.schema.json`); no other expert writes it.
+
+## Refactor-suite state
+
+`.achilles/runs/<run-id>/refactor/state.json` (`schemas/refactor-suite-state.schema.json`), written by the orchestrator after every landed step of a [refactor-suite](../workflows/refactor-suite.md) run and named as `state-file` in the run's `resume.json`.
+
+```json
+{
+  "refactor-suite-state-version": 1,
+  "run-id": "<run-id>",
+  "mode": "standard",
+  "status": "files",
+  "pass": 1,
+  "base": { "branch": "main", "commit": "<sha>" },
+  "branch": "achilles/refactor-<run-id>",
+  "runner": "npx playwright test",
+  "baseline": { "recorded": true, "before": { "blocking": 163, "files": 8 }, "after": null },
+  "knownRed": ["CHK-0031"],
+  "ledger": ".achilles/runs/<run-id>/refactor/ledger.json",
+  "plan": ".achilles/runs/<run-id>/refactor/plan.json",
+  "planStatus": "approved",
+  "planReview": { "verdict": "approve", "report": ".achilles/runs/<run-id>/reports/plan-review-1.md", "cycle": 1 },
+  "shared": [ { "id": "V1", "kind": "verb", "name": "addTask", "home": "tests/e2e/flows/tasks.ts", "status": "committed", "commit": "<sha>" } ],
+  "files": [
+    { "path": "tests/e2e/cart.spec.ts", "order": 2, "status": "done", "rounds": 1,
+      "pin": ".achilles/runs/<run-id>/refactor/pins/cart.spec.json",
+      "claims": ".achilles/runs/<run-id>/refactor/claims/cart.spec.json",
+      "proof": ".achilles/runs/<run-id>/refactor/proofs/cart.spec.json",
+      "review": { "verdict": "pass", "objectId": "<git object id>", "report": ".achilles/runs/<run-id>/reports/cart-review-1.md", "cycle": 1 },
+      "commit": "<sha>", "baselineCommit": "<sha>", "blocking": { "before": 17, "after": 0 } },
+    { "path": "tests/e2e/search.spec.ts", "order": 3, "status": "restored", "rounds": 3,
+      "reason": "the check on the result count is red once its swallowed failure is gone", "openFindings": ["search-c3-C-01"] }
+  ],
+  "suiteRuns": [ { "after": "shared-layer", "green": true, "passed": 41, "failed": [] } ],
+  "updatedAt": "<ISO-8601>"
+}
+```
+
+- `mode` ∈ `standard | stepwise | autonomous`; `status` is the stage in flight (`preflight`, `survey`, `plan`, `plan-checkpoint`, `shared-layer`, `files`, `close`, `complete`, `blocked`); `pass` is 1, or 2 for the one second pass.
+- Per file, `status` moves `pending → pinned → refactored → proved → reviewed → done`, or ends `restored` (three rounds failed; the file is as it was), `skipped` (not attempted) or `left` (already at the baseline), each with a `reason`. `rounds` counts 0 to 3. A `done` file carries its pin, its proof, its review verdict with the object id of the committed content, and its commit.
+- A status is a claim. `npx achilles-refactor-check audit <state.json>` re-derives every `done` file from its commit (the commit touches that spec alone, the pin is of the content it replaced, the comparison recomputed between the commit and its parent still holds, the proof and the verdict are of the content committed) and checks that every file that was not refactored is unchanged. The orchestrator runs it on every resume and at the close.
+- Resume: read the file, run the audit, continue with the first file that is not `done`, `restored`, `skipped` or `left`. A file left `pinned`, `refactored`, `proved` or `reviewed` with uncommitted edits in the tree is restored and started again from its pin.
+- Corrupt: a `done` file whose commit is absent from the history of `HEAD`; a pin that does not match the content its commit replaced; a file in the plan with no entry; the work branch missing. Stop with `BLOCKED`; never self-repair.
+- Lifecycle: kept with the run directory; nothing under `.achilles/` is committed.
 
 ## Quarantine ledger
 
