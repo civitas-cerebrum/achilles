@@ -27,7 +27,7 @@ you    /achilles onboard this project; the app runs at http://localhost:3000, lo
 
 You need Node 20+, a web app with a reachable URL, and Claude Code 2.1.287+ (or [pi](docs/harness/pi.md)).
 
-A native iOS or Android app needs an Appium server and a capabilities file in place of the URL, and element-interactions and element-repository 0.4.0 (not published yet); see [`platform-testing`](skills/platform-testing/SKILL.md).
+A native iOS or Android app needs an Appium server and a capabilities file in place of the URL, and element-interactions 0.4.0 or later (it brings element-repository 0.3.5); see [`platform-testing`](skills/platform-testing/SKILL.md).
 
 ```bash
 npm i -D @civitas-cerebrum/achilles   # registers the Claude Code plugin in place, fetches Chromium
@@ -247,7 +247,7 @@ The contract the module implements is [docs/harness/claude-code.md](docs/harness
 ## What Achilles is not
 
 - **Not a hosted service.** No runner, no dashboard; everything runs on your machine or your CI.
-- **Not finished on every platform.** Native iOS and Android apps are tested through the `platform-testing` skill: Appium via WebdriverIO, inspected with `wdio session`, on the same Steps API and page repository as web. iOS has been verified on a real device; Android is implemented and has not yet been verified on a live device. Desktop (macOS, Windows) is declared but not implemented yet. Platform testing requires `@civitas-cerebrum/element-interactions` 0.4.0 and `@civitas-cerebrum/element-repository` 0.4.0, which are not published yet, so it cannot run in a consumer project today; it also needs `@wdio/cli` 10.2.0 in the tested project. "Mobile variants" still mean the 375x812 viewport emulation in Playwright.
+- **Not finished on every platform.** Native iOS and Android apps are tested through the `platform-testing` skill: Appium via WebdriverIO, inspected with `wdio session`, on the same Steps API and page repository as web. Android has been verified on a real device. On iOS, read-only use has been verified on a real device and the state-changing paths (gestures, switches, keyboard, text entry) on the iOS simulator only. Desktop (macOS, Windows) is declared but not implemented yet. Platform testing requires `@civitas-cerebrum/element-interactions` 0.4.0 or later and `@civitas-cerebrum/element-repository` 0.3.5 or later, both published; it also needs `@wdio/cli` 10.2.0 in the tested project. "Mobile variants" still mean the 375x812 viewport emulation in Playwright.
 - **Not runtime self-healing.** Repair happens in an agent session or through `achilles-self-repair`; a CI run never asks a model to retry a step.
 - **Not enforced outside Claude Code.** On pi the skills state the same rules; keeping them is the operator's job.
 - **Not benchmarked yet.** Detection rate, cost and duration haven't been measured and published. Onboarding dispatches many subagents and uses a large share of a plan's usage window.
