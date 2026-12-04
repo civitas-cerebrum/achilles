@@ -14,6 +14,7 @@ shape that validates against the JSON Schema for its role.
 | workflow-reviewer | `workflow-reviewer.schema.json` | (verdict: approve, reject, escalate) |
 | perf-reviewer (reviewer, performance pipeline) | `perf-reviewer.schema.json` | approved, rejected, escalated-to-user (verdict: approve, reject, escalate) |
 | platform-reviewer (reviewer, platform pipeline) | `platform-reviewer.schema.json` | approved, rejected, escalated-to-user (verdict: approve, reject, escalate; tied one-to-one to the status; `phase` equals the N of `platform-reviewer-phase<N>`) |
+| compliance-review (reviewer, compliance mode) | `compliance-review.schema.json` | greenlight, improvements-needed (per file: pass, fail); its `compliance` block also rides in a `reviewer-inloop` return of a combined dispatch |
 
 All schemas reference the shared `handover.schema.json` envelope via `$ref`.
 

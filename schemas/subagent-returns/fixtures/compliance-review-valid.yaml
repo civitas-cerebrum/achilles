@@ -1,0 +1,35 @@
+handover:
+  role: compliance-reviewer-checkout
+  cycle: 1
+  status: improvements-needed
+  next-action: redispatch the author with the must-fix list, then a new compliance reviewer
+compliance:
+  status: improvements-needed
+  scope: qa-1/checkout
+  base: 4f2a9c1
+  lint:
+    command: npx achilles-spec-lint --base 4f2a9c1 --json tests/e2e/checkout.spec.ts tests/e2e/flows/cart.ts
+    blocking: 0
+    summary: "spec-lint: 2 file(s), 0 blocking, 1 advisory, 0 waived, 3 legacy"
+  files:
+    - path: tests/e2e/checkout.spec.ts
+      objectId: 3b18e512dba79e4c8300dd08aeb37f8e728b8dad
+      kind: spec
+      verdict: fail
+      tests: [TCCK-000301, TCCK-000302]
+      judgment:
+        - { rule: TB-R1, result: fail, test: TCCK-000301, line: 14, finding: the whole scenario sits behind one helper call, fix: write the four steps of the scenario inline and keep only the sign-in chore in the helper }
+        - { rule: TB-R4, result: pass }
+        - { rule: TB-R5, result: pass }
+        - { rule: TB-R6, result: pass }
+        - { rule: TB-S1, result: pass }
+    - path: tests/e2e/flows/cart.ts
+      objectId: 9c0a1b2c3d4e5f60718293a4b5c6d7e8f9012345
+      kind: support
+      verdict: pass
+      judgment:
+        - { rule: TB-X1, result: pass }
+        - { rule: TB-R2, result: pass }
+        - { rule: TB-R3, result: pass }
+        - { rule: TB-X4, result: n/a, reason: the verb has no loop and no branch }
+  must-fix: [qa-1-checkout-c1-C-01]

@@ -1,0 +1,23 @@
+import { test } from './fixtures/base';
+
+test.describe('adding tasks', () => {
+  test('TCTK-0001 · a new task appears on the list and is counted as open', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+
+    await steps.fill('newTaskInput', 'TasksPage', 'Buy milk');
+    await steps.click('addTaskButton', 'TasksPage');
+
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+    await steps.verifyText('taskTitles', 'TasksPage', 'Buy milk');
+    await steps.verifyText('openCount', 'TasksPage', '1 open');
+  });
+
+  test('TCTK-0002 · an empty title is refused with a message and adds nothing', { tag: ['@e2e', '@negative'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+
+    await steps.click('addTaskButton', 'TasksPage');
+
+    await steps.verifyText('addError', 'TasksPage', 'Enter a task first');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 0 });
+  });
+});

@@ -2,12 +2,14 @@
 // validate.mjs — schema validation for the adapter's ledger and return-review hooks, which run
 // where no npm package can be imported and so call this as a child process.
 //
-// Usage: node validate.mjs <schema> < text
+// Usage: node validate.mjs <schema> [--emit <key>] < text
 //   <schema>  onboarding-status | perf-onboarding-status | platform-onboarding-status | subagent-returns/<role> (a file under
 //             schemas/, without .schema.json)
 //   stdin     the document: JSON, YAML, or Markdown whose first ```json / ```yaml fence (or a
 //             leading YAML front block) holds it
 // Prints {"ok":true} or {"ok":false,"parse":"…"} or {"ok":false,"errors":["<path> <message>", …]}.
+// With --emit <key> the verdict also carries "has" (the document holds <key>) and, when it validates,
+// the value of <key> itself, for a caller that cannot parse YAML.
 // Exit 0 whatever the verdict; exit 2 when the schema name is unknown.
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -18,6 +20,7 @@ import { parse as parseYaml } from 'yaml';
 
 const schemas = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'schemas');
 const name = process.argv[2] ?? '';
+const emit = process.argv[3] === '--emit' ? (process.argv[4] ?? '') : '';
 const file = join(schemas, `${name}.schema.json`);
 if (!/^[a-z0-9-]+(\/[a-z0-9-]+)?$/.test(name) || !existsSync(file)) {
   process.stderr.write(`validate.mjs: unknown schema ${name}\n`);
@@ -43,8 +46,9 @@ process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => { text += c; });
 process.stdin.on('end', () => {
   const { doc, parse } = documentOf(text);
-  if (parse !== undefined) return void process.stdout.write(JSON.stringify({ ok: false, parse }));
-  if (validate(doc)) return void process.stdout.write(JSON.stringify({ ok: true }));
+  if (parse !== undefined) return void process.stdout.write(JSON.stringify({ ok: false, parse, ...(emit ? { has: false } : {}) }));
+  const has = emit ? { has: !!doc && typeof doc === 'object' && Object.hasOwn(doc, emit) } : {};
+  if (validate(doc)) return void process.stdout.write(JSON.stringify({ ok: true, ...has, ...(emit && has.has ? { [emit]: doc[emit] } : {}) }));
   const errors = (validate.errors ?? []).slice(0, 8).map((e) => `${e.instancePath || '/'} ${e.message}${e.params?.allowedValues ? ` (${e.params.allowedValues.join(', ')})` : ''}`);
-  process.stdout.write(JSON.stringify({ ok: false, errors }));
+  process.stdout.write(JSON.stringify({ ok: false, errors, ...has }));
 });

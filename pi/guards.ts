@@ -7,7 +7,7 @@
 // (pi's has no default, and one command that never returns holds the expert, the orchestrator
 // and the main session with it): ACHILLES_PI_BASH_TIMEOUT seconds, 600 by default, as Claude Code caps.
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import type { EngineInterface } from 'claude-code'
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
 import { judgeBash } from '../claude-code/hooks/bash-judge'
@@ -15,7 +15,7 @@ import { factoryRules, placeFile, ruleOf, threeLine } from '../claude-code/hooks
 import { contentSecret } from '../claude-code/hooks/secrets'
 import { capabilityLiteral, capabilityNote } from '../claude-code/hooks/capabilities'
 import type { Who } from '../claude-code/hooks/context'
-import { shellRecorder, writeRecorder, type Settle } from './compliance'
+import { reviewRecords, shellRecorder, writeRecorder, type Settle } from './compliance'
 import { runProcess, type RunInit } from './run'
 
 export function engine(root: string, pluginRoot: string): EngineInterface {
@@ -23,7 +23,7 @@ export function engine(root: string, pluginRoot: string): EngineInterface {
     session: { cwd: async () => root },
     env: { get: async (k: string) => process.env[k] },
     plugin: { root: pluginRoot },
-    fs: { read: (p: string) => readFile(p, 'utf8'), exists: async (p: string) => existsSync(p) },
+    fs: { read: (p: string) => readFile(p, 'utf8'), exists: async (p: string) => existsSync(p), write: (p: string, text: string) => writeFile(p, text) },
     process: {
       run: (argv: string[], o: RunInit = {}) => runProcess(argv, o, root),
     },
@@ -54,7 +54,7 @@ export function registerGuards(pi: ExtensionAPI, role: string, pluginRoot: strin
   const short = role.replace(/^achilles-/, '')
   const runId = process.env.ACHILLES_RUN ?? 'pi'
   const w: Who = {
-    run: { id: runId, task: '', dir: `.achilles/runs/${runId}`, agentId: runId, experts: [] },
+    run: { id: runId, task: '', dir: `.achilles/runs/${runId}`, agentId: runId, experts: [], compliance: reviewRecords },
     role: short,
     ...(short === 'orchestrator' ? {} : { expert: { agentId: `${short}-${process.pid}`, role: short } }),
   } as Who
@@ -81,6 +81,7 @@ export function registerGuards(pi: ExtensionAPI, role: string, pluginRoot: strin
     }
     if ((e.toolName === 'write' || e.toolName === 'edit') && typeof input.path === 'string') {
       const { abs, rel } = placeFile(ctx.cwd, input.path)
+      if (/(^|\/)\.git\/+(\.\/+)*(hooks\/|config(\.worktree)?$|info\/)/i.test(abs)) return { block: true, reason: "achilles: leave the repository's git hooks and git configuration as they are, and hand the change back to the person if one is needed: files under `.git/hooks`, `.git/info` and `.git/config` decide what a commit records and which checks run." }
       try {
         const landed = e.toolName === 'write' ? (input.content ?? '') : await edited(abs, input.edits ?? [])
         const settle = landed === undefined ? undefined : await writeRecorder($, ctx.cwd, runId, short, abs, landed)

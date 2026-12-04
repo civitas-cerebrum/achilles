@@ -10,6 +10,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { EngineInterface } from 'claude-code'
 import { resolve } from '../claude-code/hooks/posix'
+import { landInResume, readReview, type ReviewRecords } from '../claude-code/hooks/compliance-review'
 import {
   BASELINE_REF,
   TOUCHED_WAIT_MS,
@@ -30,6 +31,46 @@ import {
   type LintFinding,
   type LintRun,
 } from '../claude-code/hooks/spec-lint-child'
+
+/** The compliance verdicts reviewers returned to this (orchestrator) process, by absolute path: what the commit gate reads on pi. Gone on a resume. */
+export const reviewRecords: ReviewRecords = {}
+
+/**
+ * The line put in front of an expert's dispatch on pi: the skills its brief names, by the files to read first.
+ * `skills` are the skill directory names the package ships; undefined when the brief names none.
+ */
+export function skillPreamble(cwd: string, pluginRoot: string, prompt: string, skills: readonly string[]): string | undefined {
+  const brief = [...prompt.matchAll(/(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/briefs\/[^\s`'")]+\.md)/g)][0]?.[1]
+  if (!brief) return undefined
+  let text = ''
+  try {
+    text = readFileSync(resolve(cwd, brief), 'utf8')
+  } catch {
+    return undefined
+  }
+  const named = skills.filter(s => s !== 'achilles-orchestrator' && new RegExp(`(^|[^a-z-])${s}([^a-z-]|$)`).test(text))
+  if (named.length === 0) return undefined
+  return `[achilles] Read your brief first (${brief}). Then, before any other work, read in full ${named.length === 1 ? 'the skill' : 'the skills'} it names (${named.map(s => `${pluginRoot}/skills/${s}/SKILL.md`).join(', ')}) and the references it lists; write, run and review nothing before that.`
+}
+
+/** The report path a dispatch prompt names: the last `…/reports/<slug>.md` in it (the brief comes first). */
+export const reportPath = (prompt: string) => [...prompt.matchAll(/(?:^|[\s`'"(])((?:\/|\.achilles\/)[^\s`'")]*\/reports\/[^\s`'")]+\.md)/g)].pop()?.[1]
+
+/** A reviewer's hand-back: its report read for compliance verdicts, recorded, and the one line to append. */
+export async function recordReview($: EngineInterface, cwd: string, run: string, prompt: string, pid: number | undefined, before?: string): Promise<string | undefined> {
+  const report = reportPath(prompt)
+  if (!report) return undefined
+  const text = await readFile(resolve(cwd, report), 'utf8').catch(() => undefined)
+  if (text === undefined) return undefined
+  // A report that was already there, unchanged, is not this reviewer's verdict.
+  if (before !== undefined && before === text) return /\bcompliance\b/.test(text) ? `Compliance: no verdict recorded: the report at ${report} was written before this reviewer started and it did not change it.` : undefined
+  const wrote = new Set(pid === undefined ? [] : touchedRows(cwd, run).filter(r => r.pid === pid).map(r => `${r.top}/${r.rel}`))
+  const review = await readReview($, cwd, text, `reviewer-${pid ?? 'unknown'}`, Date.now(), wrote)
+  if (!review) return undefined
+  Object.assign(reviewRecords, review.records)
+  const landed = await landInResume($, cwd, join('.achilles', 'runs', run), report, review.records).catch(() => false)
+  return `Compliance: ${[review.summary ? `${review.summary}${landed ? `, written to .achilles/runs/${run}/resume.json under \`compliance\`` : ''}` : undefined, ...review.problems].filter(Boolean).join('; ')}.`
+}
 
 export type TouchedRow = { role: string; pid: number; rel: string; top: string; objectId?: string; kind?: string; base?: string; via: 'write' | 'shell'; at: number }
 
