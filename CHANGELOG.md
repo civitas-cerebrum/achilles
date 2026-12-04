@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **CI:** the Claude Code CLI is pinned to a known version for the adapter job, and the plugin validation runs without `--strict`, so a new advisory warning from a newer CLI no longer fails the build.
+
 - **`@civitas-cerebrum/element-interactions` floor `>=0.3.12` → `>=0.4.0`** (with `@civitas-cerebrum/element-repository` `0.3.5`). 0.4.0 carries the platform (Android, iOS) Steps the platform modality uses; it also changes three web behaviours (fluent `getCount` / `getAllTexts` read the whole collection, `verifyCount` bounds, a `byText` `verifyAbsence` checks the selection's own match): see that package's changelog. The spec lint ships the 0.4.0 surface.
 
 ### Added
