@@ -1,0 +1,19 @@
+import { test } from './fixtures/base';
+import { addTask } from './flows/tasks';
+
+test.describe('clearing completed tasks', () => {
+  test('TCTK-0007 · Clear done removes completed tasks and keeps open ones', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Write report');
+    await addTask(steps, 'Call plumber');
+    await addTask(steps, 'Water plants');
+    await steps.check('taskToggles', 'TasksPage');
+
+    await steps.click('clearDoneButton', 'TasksPage');
+
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 2 });
+    await steps.verifyTextContains('taskList', 'TasksPage', 'Call plumber');
+    await steps.verifyTextContains('taskList', 'TasksPage', 'Water plants');
+    await steps.verifyText('openCount', 'TasksPage', '2 open');
+  });
+});

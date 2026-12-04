@@ -1,0 +1,7 @@
+import type { Steps } from '@civitas-cerebrum/element-interactions';
+
+/** Adds one task through the form: types the title and presses Add. */
+export async function addTask(steps: Steps, title: string): Promise<void> {
+  await steps.fill('newTaskInput', 'TasksPage', title);
+  await steps.click('addTaskButton', 'TasksPage');
+}

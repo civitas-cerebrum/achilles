@@ -1,0 +1,23 @@
+import { test, expect } from './fixtures/base';
+
+test.describe('empty states', () => {
+  test('TCTK-0012 · a fresh list says there is nothing to do', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('h1')).toHaveText('Tasks');
+    await expect(page.locator('[data-testid="empty-state"]')).toHaveText('Nothing to do yet');
+    await expect(page.locator('nav button[aria-pressed="true"]')).toHaveText('All');
+  });
+
+  test('TCTK-0013 · a filter with no matches says so', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('[data-testid="new-task"]').fill('Write report');
+    await page.locator('[data-testid="add-task"]').click();
+    try {
+      await page.locator('[data-testid="filter-done"]').click({ timeout: 2000 });
+    } catch (e) {
+      console.log('the Done filter could not be clicked', e);
+    }
+    await expect(page.locator('nav button[aria-pressed="true"]')).toHaveText('Done');
+    await expect(page.locator('[data-testid="empty-state"]')).toHaveText('No tasks match this filter');
+  });
+});

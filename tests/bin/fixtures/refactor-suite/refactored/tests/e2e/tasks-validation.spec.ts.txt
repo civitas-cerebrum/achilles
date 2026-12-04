@@ -1,0 +1,28 @@
+import { test } from './fixtures/base';
+import { addTask } from './flows/tasks';
+
+test.describe('title validation', () => {
+  test('TCTK-0009 · adding the same title twice shows the duplicate message', { tag: ['@e2e', '@negative'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Buy milk');
+
+    await steps.fill('newTaskInput', 'TasksPage', 'Buy milk');
+    await steps.click('addTaskButton', 'TasksPage');
+
+    await steps.verifyText('addError', 'TasksPage', 'That task is already on the list');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+    await steps.verifyText('openCount', 'TasksPage', '1 open');
+  });
+
+  test('TCTK-0010 · a title that differs only in case is a duplicate', { tag: ['@e2e', '@negative'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Buy milk');
+
+    await steps.fill('newTaskInput', 'TasksPage', 'BUY MILK');
+    await steps.click('addTaskButton', 'TasksPage');
+
+    await steps.verifyText('addError', 'TasksPage', 'That task is already on the list');
+    await steps.verifyInputValue('newTaskInput', 'TasksPage', 'BUY MILK');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+  });
+});

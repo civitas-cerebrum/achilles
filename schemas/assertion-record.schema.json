@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/assertion-record.schema.json",
+  "title": "Assertion record (pin)",
+  "description": "The record `achilles-refactor-check pin` writes for one spec before a refactor touches it: per test, the actions it performs and the outcomes it checks, read from the code, and the test's result on the live application. The comparison after the edit reads the before side from the commit again; this file is the record kept with the run, and its objectId ties it to the content it describes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["assertion-record-version", "file", "commit", "objectId", "pinnedAt", "runner", "tests"],
+  "properties": {
+    "assertion-record-version": { "const": 1 },
+    "file": { "type": "string", "minLength": 1 },
+    "commit": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "HEAD when the pin was written" },
+    "objectId": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "the git object id of the spec at that commit" },
+    "pinnedAt": { "type": "string", "minLength": 10 },
+    "runner": { "type": ["string", "null"], "description": "the command the live results came from; null when the pin was written without a run" },
+    "tests": { "type": "array", "items": { "$ref": "#/$defs/test" } }
+  },
+  "$defs": {
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "title", "standing", "entries"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "description": "the test id, else title:<normalised title>" },
+        "id": { "type": ["string", "null"] },
+        "title": { "type": "string" },
+        "describes": { "type": "array", "items": { "type": "string" } },
+        "tags": { "type": "array", "items": { "type": "string" } },
+        "modifiers": { "type": "array", "items": { "type": "string" } },
+        "generated": { "type": "boolean" },
+        "line": { "type": "integer", "minimum": 1 },
+        "endLine": { "type": "integer", "minimum": 1 },
+        "standing": { "enum": ["green", "known-red", "sentinel", "sentinel-passed", "skipped", "not-run"], "description": "the result on the live application before the edit" },
+        "entries": { "type": "array", "items": { "$ref": "#/$defs/entry" } }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["seq", "type", "guards", "via", "line"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 0 },
+        "type": { "enum": ["action", "check", "wait", "opaque"] },
+        "kind": { "type": "string" },
+        "family": { "type": "string" },
+        "target": { "type": ["string", "null"] },
+        "ref": { "type": "string" },
+        "value": { "type": ["string", "null"] },
+        "expected": { "type": "string" },
+        "strength": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "negated": { "type": "boolean" },
+        "text": { "type": "string" },
+        "fixed": { "type": "boolean" },
+        "guards": { "type": "array", "items": { "type": "string" }, "description": "what the entry runs under: branch, loop, try, catch, retry, callback, soft, optional" },
+        "via": { "type": "array", "items": { "type": "string" }, "description": "the helpers, verbs, hooks and fixtures the entry was reached through; empty for the test body" },
+        "line": { "type": "integer", "minimum": 1 },
+        "endLine": { "type": "integer", "minimum": 1 },
+        "seedable": { "type": "boolean" }
+      }
+    }
+  }
+}

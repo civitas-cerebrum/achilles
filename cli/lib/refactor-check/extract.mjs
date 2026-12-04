@@ -1,0 +1,1021 @@
+// The assertion record of a spec file: per test, the actions it performs and the outcomes it checks, read
+// statically from the code. Raw Playwright calls and Steps API calls are reduced to one vocabulary (the Steps
+// method name as the action kind, a canonical selector as the target), so a test written with locators and
+// its rewrite through the Steps API produce records that can be compared line by line.
+//
+// The reader is a small static interpreter: it follows the test body in order, steps into the helpers, verbs,
+// page-object methods, hooks and fixtures it can resolve (same file or a relative import), substitutes literal
+// arguments, unrolls loops over literal lists, and marks everything that runs under a branch, a loop it cannot
+// unroll, a try with a catch, a `.catch(…)`, a soft expectation or an optional step as guarded. What it
+// cannot resolve is recorded as an opaque call or an `expr:` value, never guessed.
+import path from 'node:path';
+import { parserFor, parseCode, unwrap, isMember, isCall, isFn, propName } from '../spec-lint/ast.mjs';
+import { testBindings, classifyCall, idOfTitle } from '../spec-lint/bindings.mjs';
+import { tagsOf } from '../spec-lint/shapes.mjs';
+
+export const RECORD_VERSION = 1;
+const MAX_DEPTH = 8;
+const MAX_UNROLL = 64;
+const EXTENSIONS = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.jsx', '/index.ts', '/index.js', '/index.mjs'];
+const REPOSITORY_DEFAULTS = ['tests/e2e/page-repository.json', 'tests/platform/page-repository.json', 'tests/page-repository.json', 'page-repository.json'];
+
+// raw method → the Steps method that names the action
+const ACTION_KIND = {
+  click: 'click', tap: 'click', fill: 'fill', type: 'typeSequentially', pressSequentially: 'typeSequentially', press: 'pressKey',
+  check: 'check', uncheck: 'uncheck', setChecked: 'check', selectOption: 'selectDropdown', hover: 'hover', dblclick: 'doubleClick',
+  setInputFiles: 'uploadFile', dragTo: 'dragAndDrop', clear: 'clearInput', dispatchEvent: 'dispatchEvent', focus: 'focus',
+  scrollIntoViewIfNeeded: 'scrollIntoView', blur: 'blur', selectText: 'selectText',
+};
+const LOCATOR_CTORS = new Set(['locator', 'getByRole', 'getByText', 'getByTestId', 'getByLabel', 'getByPlaceholder', 'getByAltText', 'getByTitle', 'frameLocator', '$', '$$']);
+const LOCATOR_PICKS = new Set(['first', 'last', 'nth', 'and', 'or', 'contentFrame', 'owner', 'describe', 'all']);
+const LOCATOR_READS = {
+  textContent: 'text', innerText: 'text', inputValue: 'value', count: 'count', isVisible: 'visible', isHidden: 'hidden',
+  isChecked: 'state:checked', isEnabled: 'state:enabled', isDisabled: 'state:disabled', isEditable: 'state:editable',
+  allTextContents: 'texts', allInnerTexts: 'texts', innerHTML: 'html', getAttribute: 'attribute',
+};
+const STEPS_READS = {
+  getText: 'text', getCount: 'count', getInputValue: 'value', getAttribute: 'attribute', isVisible: 'visible', isPresent: 'visible',
+  getAll: 'texts', getAllTexts: 'texts', getUrl: 'url', getPageText: 'pagetext', getHtml: 'html',
+};
+const BUILTIN_FIXTURES = new Set(['page', 'steps', 'context', 'browser', 'request', 'repo', 'interactions', 'contextStore', 'browserName', 'baseURL', 'playwright']);
+
+const U = (text) => ({ t: 'unknown', text });
+const L = (v) => ({ t: 'lit', v });
+const isStatic = (v) => !!v && (v.t === 'lit' || (v.t === 'arr' && v.items.every(isStatic)) || (v.t === 'obj' && [...v.props.values()].every(isStatic)));
+const toJs = (v) => (v.t === 'lit' ? v.v : v.t === 'arr' ? v.items.map(toJs) : Object.fromEntries([...v.props].map(([k, x]) => [k, toJs(x)])));
+const isRegex = (x) => !!x && typeof x === 'object' && typeof x.re === 'string';
+
+/** One attribute quote style and no stray whitespace, so the same CSS selector always reads the same. */
+export function normCss(s) {
+  return String(s).trim().replace(/\s+/g, ' ')
+    .replace(/\[\s*([^\]=~|^$*\s]+)\s*([~|^$*]?=)\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]+))\s*\]/g, (_, a, op, d, q, bare) => `[${a}${op}'${d ?? q ?? bare}']`)
+    .replace(/\s*([>+~])\s*/g, ' $1 ').replace(/\s+/g, ' ');
+}
+
+/** The canonical form of a selector string as Playwright reads it. */
+export function canonSelector(s) {
+  const t = String(s).trim();
+  if (/^xpath=/.test(t) || t.startsWith('//') || t.startsWith('(//')) return `xpath=${t.replace(/^xpath=/, '')}`;
+  if (/^text=/.test(t)) return `text='${t.slice(5).replace(/^["']|["']$/g, '')}'`;
+  if (/^data-testid=/.test(t)) return `css=[data-testid='${t.slice(12)}']`;
+  if (/^id=/.test(t)) return `css=#${t.slice(3)}`;
+  return `css=${normCss(t.replace(/^css=/, ''))}`;
+}
+
+/** The canonical selector of a page-repository entry, or null when its shape is not a plain web selector. */
+export function canonEntry(selector) {
+  if (typeof selector === 'string') return canonSelector(selector);
+  if (!selector || typeof selector !== 'object') return null;
+  const keys = Object.keys(selector);
+  if (keys.length !== 1) return null;
+  const [k] = keys;
+  const v = selector[k];
+  if (typeof v !== 'string') return null;
+  if (k === 'css') return `css=${normCss(v)}`;
+  if (k === 'xpath') return `xpath=${v.trim()}`;
+  if (k === 'id') return `css=#${v}`;
+  if (k === 'testId' || k === 'testid' || k === 'data-testid') return `css=[data-testid='${v}']`;
+  if (k === 'text') return `text='${v}'`;
+  return `${k}=${v}`;
+}
+
+export const stripId = (title) => String(title || '').replace(/^\s*[A-Z][A-Z0-9]*-[A-Za-z0-9][A-Za-z0-9-]*\s*(?:[·:|–—-]\s*)?/, '').replace(/\s*@[\w-]+/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+const expectedText = (v, node, src) => {
+  if (!v) return node ? `expr:${src(node)}` : '*';
+  if (isStatic(v)) {
+    const js = toJs(v);
+    if (isRegex(js)) return `/${js.re}/${js.flags}`;
+    return JSON.stringify(js);
+  }
+  return `expr:${node ? src(node) : v.text ?? '?'}`;
+};
+
+class Scope {
+  constructor(parent = null) { this.vars = new Map(); this.parent = parent; }
+  get(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.vars.get(name); return undefined; }
+  has(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return true; return false; }
+  set(name, v) { this.vars.set(name, v); }
+  assign(name, v) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); return; } this.vars.set(name, v); }
+}
+
+/**
+ * Reads assertion records. `read(rel)` returns the text of a project file (posix path from the root) or null;
+ * the working tree and a git commit are both read this way.
+ */
+export class Extractor {
+  constructor({ root, read, repository = null }) {
+    this.root = root;
+    const seen = new Map();
+    this.read = (rel) => { if (!seen.has(rel)) seen.set(rel, read(rel) ?? null); return seen.get(rel); };
+    this.parser = parserFor(root);
+    this.modules = new Map();
+    this.repositoryPath = repository;
+    this.helperHomes = new Map();
+    this.repo = undefined;
+  }
+
+  module(rel) {
+    if (this.modules.has(rel)) return this.modules.get(rel);
+    const text = this.read(rel);
+    if (text === null || text === undefined) { this.modules.set(rel, null); return null; }
+    let ast;
+    try { ast = parseCode(this.parser, text, rel); } catch (e) { const m = { rel, text, error: e.message }; this.modules.set(rel, m); return m; }
+    const mod = { rel, text, ast, scope: new Scope(), exports: new Map(), stars: [], names: testBindings(ast) };
+    this.modules.set(rel, mod);
+    this.bindModule(mod);
+    return mod;
+  }
+
+  resolve(fromRel, spec) {
+    if (!spec.startsWith('.')) return null;
+    const base = path.posix.normalize(path.posix.join(path.posix.dirname(fromRel), spec));
+    const bases = [base, base.replace(/\.(js|mjs|cjs)$/, '')];
+    for (const b of bases) for (const ext of EXTENSIONS) {
+      const cand = b + ext;
+      if (/\.json$/.test(cand)) continue;
+      const m = this.modules.has(cand) ? this.modules.get(cand) : (this.read(cand) !== null && this.read(cand) !== undefined ? this.module(cand) : null);
+      if (m) return cand;
+    }
+    return null;
+  }
+
+  bindModule(mod) {
+    const sc = mod.scope;
+    const declare = (d, exported) => {
+      if (!d) return;
+      if (d.type === 'FunctionDeclaration' && d.id) { sc.set(d.id.name, { t: 'fn', node: d, scope: sc, mod, name: d.id.name }); if (exported) mod.exports.set(d.id.name, d.id.name); }
+      else if (d.type === 'ClassDeclaration' && d.id) { sc.set(d.id.name, { t: 'class', node: d, scope: sc, mod, name: d.id.name }); if (exported) mod.exports.set(d.id.name, d.id.name); }
+      else if (d.type === 'VariableDeclaration') for (const v of d.declarations) {
+        if (v.id.type === 'Identifier') { sc.set(v.id.name, { t: 'lazy', node: v.init, scope: sc, mod, name: v.id.name }); if (exported) mod.exports.set(v.id.name, v.id.name); }
+        else if (v.id.type === 'ObjectPattern') for (const p of v.id.properties) if (p.type === 'ObjectProperty' && p.value.type === 'Identifier') {
+          sc.set(p.value.name, { t: 'lazy-member', node: v.init, key: propKeyOf(p), scope: sc, mod });
+          if (exported) mod.exports.set(p.value.name, p.value.name);
+        }
+      }
+    };
+    for (const st of mod.ast.program.body) {
+      if (st.type === 'ImportDeclaration') {
+        if (st.importKind === 'type') continue;
+        const from = this.resolve(mod.rel, st.source.value);
+        for (const sp of st.specifiers) {
+          const name = sp.type === 'ImportDefaultSpecifier' ? 'default' : sp.type === 'ImportNamespaceSpecifier' ? '*' : (sp.imported.name ?? sp.imported.value);
+          sc.set(sp.local.name, { t: 'import', from, pkg: st.source.value, name });
+        }
+      } else if (st.type === 'ExportNamedDeclaration') {
+        if (st.declaration) declare(st.declaration, true);
+        else for (const sp of st.specifiers) {
+          const exp = sp.exported.name ?? sp.exported.value;
+          const local = sp.local.name ?? sp.local.value;
+          if (st.source) mod.exports.set(exp, { from: this.resolve(mod.rel, st.source.value), name: local });
+          else mod.exports.set(exp, local);
+        }
+      } else if (st.type === 'ExportAllDeclaration') mod.stars.push(this.resolve(mod.rel, st.source.value));
+      else if (st.type === 'ExportDefaultDeclaration') {
+        const d = st.declaration;
+        if ((d.type === 'FunctionDeclaration' || d.type === 'ClassDeclaration') && d.id) { declare(d, false); mod.exports.set('default', d.id.name); }
+        else { sc.set('%default', isFn(d) ? { t: 'fn', node: d, scope: sc, mod, name: 'default' } : { t: 'lazy', node: d, scope: sc, mod }); mod.exports.set('default', '%default'); }
+      } else declare(st, false);
+    }
+  }
+
+  exportOf(rel, name, seen = new Set()) {
+    const mod = rel ? this.module(rel) : null;
+    if (!mod || mod.error || seen.has(`${rel}:${name}`)) return undefined;
+    seen.add(`${rel}:${name}`);
+    if (mod.exports.has(name)) {
+      const e = mod.exports.get(name);
+      if (typeof e === 'string') return this.force(mod.scope.get(e));
+      return this.exportOf(e.from, e.name, seen);
+    }
+    for (const s of mod.stars) { const v = this.exportOf(s, name, seen); if (v !== undefined) return v; }
+    return undefined;
+  }
+
+  /** A lazy module binding or an import, resolved to its value. */
+  force(v) {
+    if (!v) return v;
+    if (v.t === 'lazy' || v.t === 'lazy-member') {
+      if (v.value === undefined) {
+        v.value = U(v.name || '?'); // a cycle reads as unknown
+        const cx = this.context(v.mod, v.scope, { record: false });
+        let val = v.node ? this.ev(v.node, cx) : L(undefined);
+        if (v.t === 'lazy-member') val = val.t === 'obj' ? (val.props.get(v.key) ?? U(v.key)) : U(v.key);
+        if (val.t === 'fn' && !val.name) val.name = v.name;
+        v.value = val;
+      }
+      return v.value;
+    }
+    if (v.t === 'import') {
+      if (v.value !== undefined) return v.value;
+      let val;
+      if (v.pkg === '@playwright/test' || v.pkg === 'playwright/test') {
+        val = v.name === 'test' ? { t: 'test', fixtures: new Map(), auto: [] } : v.name === 'expect' ? { t: 'expect' } : v.name === 'mergeTests' ? { t: 'mergeTests' } : U(v.name);
+      } else if (/^@civitas-cerebrum\/element-interactions/.test(v.pkg) && v.name === 'baseFixture') val = { t: 'baseFixture' };
+      else if (v.from) val = v.name === '*' ? { t: 'ns', rel: v.from } : (this.exportOf(v.from, v.name) ?? U(v.name));
+      else val = { t: 'unknown', text: v.name, pkg: v.pkg };
+      v.value = val;
+      return val;
+    }
+    return v;
+  }
+
+  repository(hint) {
+    if (this.repo !== undefined && (!hint || this.repoFrom === hint)) return this.repo;
+    const candidates = [hint, this.repositoryPath, ...REPOSITORY_DEFAULTS].filter(Boolean);
+    this.repo = null;
+    for (const c of candidates) {
+      const text = this.read(c.replace(/^\.\//, ''));
+      if (!text) continue;
+      try {
+        const json = JSON.parse(text);
+        const map = new Map();
+        for (const p of json.pages || []) for (const e of p.elements || []) map.set(`${p.name}.${e.elementName}`, canonEntry(e.selector));
+        this.repo = map; this.repoFrom = c;
+        break;
+      } catch { /* an unreadable repository resolves nothing */ }
+    }
+    return this.repo;
+  }
+
+  context(mod, scope, { record = true, repoPath = null } = {}) {
+    return { mod, scope, record, out: [], guards: [], via: [], stack: [], pos: { site: null }, spec: mod.rel, thisVal: undefined, repoPath, modifiers: [] };
+  }
+
+  src(cx, node) { return cx.mod.text.slice(node.start, node.end).replace(/\s+/g, ' '); }
+
+  // ── recording ──
+
+  push(cx, entry, node) {
+    if (!cx.record) return;
+    const e = { ...entry, guards: [...new Set([...(entry.guards || []), ...cx.guards])], via: [...cx.via], line: cx.pos.site ?? node.loc.start.line, ...(cx.pos.site === null && entry.type === "check" ? { endLine: node.loc.end.line } : {}) };
+    if (cx.via.length || e.guards.length || cx.mod.rel !== cx.spec || !e.bite || e.bite.start === undefined) delete e.bite;
+    cx.out.push(e);
+  }
+
+  guarded(cx, kind, fn) { cx.guards.push(kind); try { return fn(); } finally { cx.guards.pop(); } }
+
+  stepsTarget(cx, elV, pageV, elNode, pageNode) {
+    if (elV && pageV && elV.t === 'lit' && pageV.t === 'lit' && typeof elV.v === 'string' && typeof pageV.v === 'string') {
+      const ref = `${pageV.v}.${elV.v}`;
+      const repo = this.repository(cx.repoPath);
+      const sel = repo ? repo.get(ref) : null;
+      return { target: sel || `repo=${ref}`, ref };
+    }
+    return { target: `expr:${elNode ? this.src(cx, elNode) : '?'}${pageNode ? `,${this.src(cx, pageNode)}` : ''}` };
+  }
+
+  // ── expressions ──
+
+  ev(node, cx) {
+    node = unwrap(node);
+    if (!node) return L(undefined);
+    switch (node.type) {
+      case 'AwaitExpression': return this.ev(node.argument, cx);
+      case 'StringLiteral': case 'NumericLiteral': case 'BooleanLiteral': return L(node.value);
+      case 'NullLiteral': return L(null);
+      case 'RegExpLiteral': return L({ re: node.pattern, flags: node.flags });
+      case 'TemplateLiteral': {
+        const parts = node.expressions.map((e) => this.ev(e, cx));
+        if (parts.every((p) => p.t === 'lit' && (typeof p.v === 'string' || typeof p.v === 'number'))) return L(node.quasis.map((q, i) => q.value.cooked + (i < parts.length ? parts[i].v : '')).join(''));
+        return U(this.src(cx, node));
+      }
+      case 'Identifier': {
+        if (node.name === 'undefined') return L(undefined);
+        const v = cx.scope.get(node.name);
+        if (v === undefined) return node.name === 'expect' ? { t: 'expect' } : U(node.name);
+        return this.force(v);
+      }
+      case 'ThisExpression': return cx.thisVal ?? U('this');
+      case 'ObjectExpression': {
+        const props = new Map();
+        for (const p of node.properties) {
+          if (p.type === 'SpreadElement') { const s = this.ev(p.argument, cx); if (s.t === 'obj') for (const [k, v] of s.props) props.set(k, v); continue; }
+          const k = propKeyOf(p);
+          if (k === null) continue;
+          props.set(k, p.type === 'ObjectMethod' ? { t: 'fn', node: p, scope: cx.scope, mod: cx.mod, name: k, getter: p.kind === 'get' } : this.ev(p.value, cx));
+        }
+        return { t: 'obj', props };
+      }
+      case 'ArrayExpression': {
+        const items = [];
+        for (const e of node.elements) {
+          if (e && e.type === 'SpreadElement') { const s = this.ev(e.argument, cx); if (s.t === 'arr') items.push(...s.items); else items.push(U('…')); } else items.push(e ? this.ev(e, cx) : L(undefined));
+        }
+        return { t: 'arr', items };
+      }
+      case 'ArrowFunctionExpression': case 'FunctionExpression': return { t: 'fn', node, scope: cx.scope, mod: cx.mod, thisVal: node.type === 'ArrowFunctionExpression' ? cx.thisVal : undefined, name: node.id ? node.id.name : null };
+      case 'ClassExpression': return { t: 'class', node, scope: cx.scope, mod: cx.mod, name: node.id ? node.id.name : null };
+      case 'BinaryExpression': {
+        const a = this.ev(node.left, cx); const b = this.ev(node.right, cx);
+        if (node.operator === '+' && a.t === 'lit' && b.t === 'lit' && ['string', 'number'].includes(typeof a.v) && ['string', 'number'].includes(typeof b.v)) return L(a.v + b.v);
+        return U(this.src(cx, node));
+      }
+      case 'UnaryExpression': {
+        const a = this.ev(node.argument, cx);
+        if (node.operator === '-' && a.t === 'lit' && typeof a.v === 'number') return L(-a.v);
+        if (node.operator === '!' && a.t === 'lit' && typeof a.v === 'boolean') return L(!a.v);
+        return U(this.src(cx, node));
+      }
+      case 'LogicalExpression': {
+        const a = this.ev(node.left, cx);
+        const b = this.guarded(cx, 'branch', () => this.ev(node.right, cx));
+        if (node.operator === '??' && a.t === 'lit' && a.v !== null && a.v !== undefined) return a;
+        void b;
+        return U(this.src(cx, node));
+      }
+      case 'ConditionalExpression': {
+        this.ev(node.test, cx);
+        this.guarded(cx, 'branch', () => { this.ev(node.consequent, cx); this.ev(node.alternate, cx); });
+        return U(this.src(cx, node));
+      }
+      case 'AssignmentExpression': {
+        const v = this.ev(node.right, cx);
+        const left = unwrap(node.left);
+        if (left.type === 'Identifier') cx.scope.assign(left.name, v);
+        else if (isMember(left)) { const o = this.ev(left.object, cx); const k = propName(left); if (k !== null && o.t === 'inst') o.fields.set(k, v); else if (k !== null && o.t === 'obj') o.props.set(k, v); }
+        return v;
+      }
+      case 'SequenceExpression': { let v = L(undefined); for (const e of node.expressions) v = this.ev(e, cx); return v; }
+      case 'MemberExpression': case 'OptionalMemberExpression': return this.member(node, cx);
+      case 'CallExpression': case 'OptionalCallExpression': return this.call(node, cx);
+      case 'NewExpression': {
+        const c = this.ev(node.callee, cx);
+        const args = node.arguments.map((a) => this.ev(a, cx));
+        if (c.t === 'class') return this.instantiate(c, args, cx, node);
+        if (args.some(carries)) this.push(cx, { type: 'opaque', text: `new ${this.src(cx, node.callee)}` }, node);
+        return U(this.src(cx, node));
+      }
+      case 'SpreadElement': return this.ev(node.argument, cx);
+      case 'UpdateExpression': return U(this.src(cx, node));
+      default: return U(this.src(cx, node));
+    }
+  }
+
+  member(node, cx) {
+    const o = this.ev(node.object, cx);
+    let k = propName(node);
+    if (k === null && node.computed) { const kv = this.ev(node.property, cx); if (kv.t === 'lit') k = String(kv.v); }
+    if (k === null) return U(this.src(cx, node));
+    switch (o.t) {
+      case 'obj': { const v = o.props.get(k); if (v && v.t === 'fn' && v.getter) return this.invoke(v, [], cx, null, node, o); return v ?? U(this.src(cx, node)); }
+      case 'arr': return k === 'length' ? L(o.items.length) : /^\d+$/.test(k) ? (o.items[Number(k)] ?? L(undefined)) : { t: 'member', obj: o, prop: k };
+      case 'ns': return this.exportOf(o.rel, k) ?? U(this.src(cx, node));
+      case 'inst': {
+        if (o.fields.has(k)) return o.fields.get(k);
+        const m = this.method(o.cls, k);
+        if (!m) return U(this.src(cx, node));
+        if (m.node.kind === 'get') return this.invoke(m, [], cx, null, node, o);
+        return { t: 'bound', fn: m, self: o };
+      }
+      case 'expectation': return ['not', 'resolves', 'rejects'].includes(k) ? { ...o, not: k === 'not' ? !o.not : o.not } : { t: 'member', obj: o, prop: k };
+      case 'page': return k === 'keyboard' || k === 'mouse' || k === 'touchscreen' ? { t: 'input', device: k } : { t: 'member', obj: o, prop: k };
+      case 'stepsEl': return ['text', 'count', 'value', 'attributes', 'visible', 'css', 'enabled', 'checked'].includes(k) ? { t: 'matcher', target: o.target, path: [k], optional: o.optional, not: false } : { t: 'member', obj: o, prop: k };
+      case 'matcher': return k === 'not' ? { ...o, not: !o.not } : { t: 'member', obj: o, prop: k };
+      case 'lit': return typeof o.v === 'string' && k === 'length' ? L(o.v.length) : { t: 'member', obj: o, prop: k };
+      case 'read': return k === 'length' && o.family === 'texts' && !o.derived ? { ...o, family: 'count' } : { t: 'member', obj: o, prop: k };
+      default: return { t: 'member', obj: o, prop: k };
+    }
+  }
+
+  method(cls, name) {
+    for (let c = cls, n = 0; c && n < 6; n++) {
+      for (const m of c.node.body.body) if ((m.type === 'ClassMethod' || m.type === 'ClassPrivateMethod') && m.kind !== 'constructor' && keyOf(m) === name) return { t: 'fn', node: m, scope: c.scope, mod: c.mod, name };
+      for (const m of c.node.body.body) if ((m.type === 'ClassProperty' || m.type === 'ClassPrivateProperty') && keyOf(m) === name && isFn(unwrap(m.value))) return null; // an arrow property is a field
+      c = this.superOf(c);
+    }
+    return null;
+  }
+
+  superOf(cls) {
+    if (!cls.node.superClass) return null;
+    const v = this.ev(cls.node.superClass, this.context(cls.mod, cls.scope, { record: false }));
+    return v.t === 'class' ? v : null;
+  }
+
+  instantiate(cls, args, cx, node) {
+    const inst = { t: 'inst', cls, fields: new Map() };
+    const chain = [];
+    for (let c = cls, n = 0; c && n < 6; n++) { chain.unshift(c); c = this.superOf(c); }
+    for (const c of chain) {
+      const ctor = c.node.body.body.find((m) => m.type === 'ClassMethod' && m.kind === 'constructor');
+      const sub = { ...cx, mod: c.mod, scope: new Scope(c.scope), thisVal: inst };
+      // parameter properties (`constructor(private page: Page)`) and the constructor body run before field initialisers that read them
+      if (ctor && c === cls) {
+        ctor.params.forEach((p, i) => { if (p.type === 'TSParameterProperty') { const id = p.parameter.type === 'AssignmentPattern' ? p.parameter.left : p.parameter; inst.fields.set(id.name, args[i] ?? L(undefined)); } });
+      }
+      for (const m of c.node.body.body) if ((m.type === 'ClassProperty' || m.type === 'ClassPrivateProperty') && !m.static && m.value && !readsThis(m.value)) inst.fields.set(keyOf(m), this.ev(m.value, sub));
+      if (ctor) this.invoke({ t: 'fn', node: ctor, scope: c.scope, mod: c.mod, name: null }, c === cls ? args : [], cx, null, node, inst);
+      for (const m of c.node.body.body) if ((m.type === 'ClassProperty' || m.type === 'ClassPrivateProperty') && !m.static && m.value && readsThis(m.value)) inst.fields.set(keyOf(m), this.ev(m.value, sub));
+    }
+    return inst;
+  }
+
+  /** Runs a function value inline. `label` names it on the entries it records (null for transparent calls). */
+  invoke(f, args, cx, label, node, self) {
+    if (cx.stack.length >= MAX_DEPTH || cx.stack.includes(f.node)) {
+      this.push(cx, { type: 'opaque', text: `call:${label || 'function'} (not followed: too deep or recursive)` }, node);
+      return U(label || 'call');
+    }
+    const scope = new Scope(f.scope);
+    const sub = { ...cx, mod: f.mod, scope, thisVal: self ?? f.thisVal, frame: { ret: undefined } };
+    f.node.params.forEach((p, i) => this.bind(p, args[i], sub, i, args));
+    cx.stack.push(f.node);
+    if (label) { cx.via.push(label); if (cx.record) this.helperHomes.set(label, f.mod.rel); }
+    const sited = cx.pos.site === null && label !== null && node && cx.mod.rel === cx.spec ? node.loc.start.line : null;
+    if (sited !== null) cx.pos.site = sited;
+    try {
+      if (f.node.body.type === 'BlockStatement') this.block(f.node.body.body, sub);
+      else sub.frame.ret = this.ev(f.node.body, sub);
+    } finally {
+      cx.stack.pop();
+      if (label) cx.via.pop();
+      if (sited !== null) cx.pos.site = null;
+    }
+    return sub.frame.ret ?? L(undefined);
+  }
+
+  bind(p, v, cx, i = 0, all = []) {
+    if (!p) return;
+    if (p.type === 'TSParameterProperty') p = p.parameter;
+    if (p.type === 'AssignmentPattern') { this.bind(p.left, v === undefined || (v.t === 'lit' && v.v === undefined) ? this.ev(p.right, cx) : v, cx); return; }
+    if (p.type === 'RestElement') { if (p.argument.type === 'Identifier') cx.scope.set(p.argument.name, { t: 'arr', items: all.slice(i) }); return; }
+    if (p.type === 'Identifier') { cx.scope.set(p.name, v ?? U(p.name)); return; }
+    if (p.type === 'ObjectPattern') {
+      for (const pr of p.properties) {
+        if (pr.type === 'RestElement') { if (pr.argument.type === 'Identifier') cx.scope.set(pr.argument.name, U(pr.argument.name)); continue; }
+        const k = propKeyOf(pr);
+        let pv;
+        if (v && v.t === 'obj') pv = v.props.get(k);
+        else if (v && v.t === 'inst') pv = v.fields.get(k);
+        else if (v && v.t === 'bag') pv = v.get(k);
+        this.bind(pr.value, pv, { ...cx, scope: cx.scope }, 0, []);
+        if (pv === undefined && pr.value.type === 'Identifier' && !(pr.value.type === 'AssignmentPattern')) cx.scope.set(pr.value.name, U(pr.value.name));
+      }
+      return;
+    }
+    if (p.type === 'ArrayPattern') p.elements.forEach((e, j) => e && this.bind(e, v && v.t === 'arr' ? v.items[j] : undefined, cx));
+  }
+
+  block(stmts, cx) { for (const st of stmts) this.exec(st, cx); }
+
+  exec(st, cx) {
+    if (!st) return;
+    switch (st.type) {
+      case 'VariableDeclaration': for (const d of st.declarations) this.bind(d.id, d.init ? this.ev(d.init, cx) : L(undefined), cx); return;
+      case 'ExpressionStatement': this.ev(st.expression, cx); return;
+      case 'ReturnStatement': { const v = st.argument ? this.ev(st.argument, cx) : L(undefined); if (cx.frame && cx.frame.ret === undefined) cx.frame.ret = v; return; }
+      case 'IfStatement': this.ev(st.test, cx); this.guarded(cx, 'branch', () => { this.exec(st.consequent, cx); this.exec(st.alternate, cx); }); return;
+      case 'SwitchStatement': this.ev(st.discriminant, cx); this.guarded(cx, 'branch', () => { for (const c of st.cases) this.block(c.consequent, cx); }); return;
+      case 'TryStatement':
+        if (st.handler) { this.guarded(cx, 'try', () => this.exec(st.block, cx)); this.guarded(cx, 'catch', () => this.exec(st.handler.body, cx)); } else this.exec(st.block, cx);
+        this.exec(st.finalizer, cx);
+        return;
+      case 'ForOfStatement': {
+        const it = this.ev(st.right, cx);
+        const decl = st.left.type === 'VariableDeclaration' ? st.left.declarations[0].id : st.left;
+        if (it.t === 'arr' && it.items.length <= MAX_UNROLL && it.items.every((x) => x.t !== 'unknown')) {
+          for (const item of it.items) { const sub = { ...cx, scope: new Scope(cx.scope) }; this.bind(decl, item, sub); this.exec(st.body, sub); }
+        } else this.guarded(cx, 'loop', () => { const sub = { ...cx, scope: new Scope(cx.scope) }; this.bind(decl, it.t === 'loc' ? it : undefined, sub); this.exec(st.body, sub); }); // each element of a locator list is that locator
+        return;
+      }
+      case 'ForStatement': case 'WhileStatement': case 'DoWhileStatement': case 'ForInStatement':
+        this.guarded(cx, 'loop', () => {
+          const sub = { ...cx, scope: new Scope(cx.scope) };
+          if (st.init) (st.init.type === 'VariableDeclaration' ? this.exec(st.init, sub) : this.ev(st.init, sub));
+          if (st.test) this.ev(st.test, sub);
+          this.exec(st.body, sub);
+        });
+        return;
+      case 'BlockStatement': this.block(st.body, { ...cx, scope: new Scope(cx.scope) }); return;
+      case 'FunctionDeclaration': if (st.id) cx.scope.set(st.id.name, { t: 'fn', node: st, scope: cx.scope, mod: cx.mod, name: st.id.name }); return;
+      case 'ClassDeclaration': if (st.id) cx.scope.set(st.id.name, { t: 'class', node: st, scope: cx.scope, mod: cx.mod, name: st.id.name }); return;
+      case 'ThrowStatement': this.ev(st.argument, cx); return;
+      case 'LabeledStatement': this.exec(st.body, cx); return;
+      default:
+    }
+  }
+
+  // ── calls ──
+
+  call(node, cx) {
+    const callee = unwrap(node.callee);
+    const args = () => node.arguments.map((a) => this.ev(a, cx));
+    if (isMember(callee)) {
+      const p = propName(callee);
+      // a swallowed rejection: everything the chain did is conditional
+      if (p === 'catch') { this.guarded(cx, 'catch', () => this.ev(callee.object, cx)); return U(this.src(cx, node)); }
+      if (p === 'then' || p === 'finally') {
+        const v = this.ev(callee.object, cx);
+        const a = args();
+        if (a[0] && a[0].t === 'fn') this.invoke(a[0], [v], cx, null, node);
+        if (a[1] && a[1].t === 'fn') this.guarded(cx, 'catch', () => this.invoke(a[1], [], cx, null, node));
+        return U(this.src(cx, node));
+      }
+    }
+    const f = this.ev(callee, cx);
+    switch (f.t) {
+      case 'fn': return this.invoke(f, args(), cx, f.name || calleeName(callee), node);
+      case 'bound': return this.invoke(f.fn, args(), cx, `${f.self.cls.name || 'object'}.${f.fn.name}`, node, f.self);
+      case 'expect': { const a = args(); return { t: 'expectation', subject: a[0] ?? U('?'), node: node.arguments[0], not: false, soft: false, message: node.arguments[1] }; }
+      case 'baseFixture': { const a = args(); return { t: 'test', fixtures: new Map(), auto: [], repoPath: a[1] && a[1].t === 'lit' && typeof a[1].v === 'string' ? a[1].v : null }; }
+      case 'mergeTests': { const out = { t: 'test', fixtures: new Map(), auto: [], repoPath: null }; for (const a of args()) if (a.t === 'test') { for (const [k, v] of a.fixtures) out.fixtures.set(k, v); out.auto.push(...a.auto); out.repoPath ??= a.repoPath; } return out; }
+      case 'use': { const a = args(); if (cx.useState) { cx.useState.value = a[0]; cx.useState.used = true; cx.useState.switch(); } return L(undefined); }
+      case 'test': return L(undefined);
+      case 'member': return this.memberCall(f, node, cx, args);
+      default: {
+        const a = args();
+        const text = this.src(cx, callee);
+        if (/^Promise\.(all|race|any)$/.test(text)) return U(text);
+        if (text === 'Promise.allSettled') { /* evaluated above without a guard; the swallowed form is the lint's */ return U(text); }
+        for (const v of a) if (v.t === 'fn' && a.some(carries)) this.guarded(cx, 'callback', () => this.invoke(v, [], cx, null, node));
+        if (a.some(carries) || (f.t === 'unknown' && /^(expect|assert|verify|check|should)/i.test(text))) this.push(cx, { type: 'opaque', text: `call:${text}` }, node);
+        return U(this.src(cx, node));
+      }
+    }
+  }
+
+  memberCall(f, node, cx, argsOf) {
+    const o = f.obj; const p = f.prop;
+    const text = () => this.src(cx, unwrap(node.callee));
+    switch (o.t) {
+      case 'expect': {
+        const a = argsOf();
+        if (p === 'soft') return { t: 'expectation', subject: a[0] ?? U('?'), node: node.arguments[0], not: false, soft: true };
+        if (p === 'poll') { const v = a[0] && a[0].t === 'fn' ? this.invoke(a[0], [], cx, null, node) : (a[0] ?? U('?')); return { t: 'expectation', subject: v, node: node.arguments[0], not: false, soft: false }; }
+        return U(text());
+      }
+      case 'expectation': return this.expectCall(o, p, node, cx, argsOf());
+      case 'page': return this.pageCall(p, node, cx, argsOf());
+      case 'loc': return this.locCall(o, p, node, cx, argsOf());
+      case 'input': { const a = argsOf(); this.push(cx, { type: 'action', kind: p === 'press' || p === 'type' ? (p === 'press' ? 'pressKey' : 'typeSequentially') : `${o.device}.${p}`, target: null, value: valueText(a[0]) }, node); return L(undefined); }
+      case 'steps': return this.stepsCall(p, node, cx, argsOf());
+      case 'stepsEl': return this.stepsElCall(o, p, node, cx, argsOf());
+      case 'matcher': return this.matcherCall(o, p, node, cx, argsOf());
+      case 'test': return this.testCall(o, p, node, cx, argsOf);
+      case 'arr': {
+        const a = argsOf();
+        if (['forEach', 'map', 'flatMap', 'filter', 'some', 'every', 'find'].includes(p) && a[0] && a[0].t === 'fn') {
+          if (o.items.length <= MAX_UNROLL && o.items.every((x) => x.t !== 'unknown')) { const out = o.items.map((it, i) => this.invoke(a[0], [it, L(i)], cx, null, node)); return p === 'map' ? { t: 'arr', items: out } : U(text()); }
+          this.guarded(cx, 'loop', () => this.invoke(a[0], [], cx, null, node));
+        }
+        if (p === 'join' && isStatic(o)) return L(toJs(o).join(a[0] && a[0].t === 'lit' ? a[0].v : ','));
+        if (p === 'includes' || p === 'indexOf') return U(text());
+        return U(text());
+      }
+      case 'read': { argsOf(); return ['trim', 'toString', 'toLowerCase', 'toUpperCase'].includes(p) ? o : (p === 'length' ? o : { ...o, derived: `${o.derived || ''}.${p}(…)` }); }
+      case 'lit': {
+        const a = argsOf();
+        if (typeof o.v === 'string' && a.every((x) => x.t === 'lit')) {
+          try { const r = String.prototype[p] && ['trim', 'toLowerCase', 'toUpperCase', 'replace', 'slice', 'concat', 'padStart', 'padEnd'].includes(p) ? o.v[p](...a.map((x) => x.v)) : undefined; if (r !== undefined) return L(r); } catch { /* not static */ }
+        }
+        return U(text());
+      }
+      default: {
+        const a = argsOf();
+        if (o.t === 'unknown' && /^Promise$/.test(o.text || '')) return U(text());
+        if (['forEach', 'map'].includes(p) && a[0] && a[0].t === 'fn') { this.guarded(cx, 'loop', () => this.invoke(a[0], [], cx, null, node)); return U(text()); }
+        for (const v of a) if (v.t === 'fn' && (carries(o) || a.some(carries))) this.guarded(cx, 'callback', () => this.invoke(v, [], cx, null, node));
+        if (carries(o) || a.some(carries)) this.push(cx, { type: 'opaque', text: `call:${text()}` }, node);
+        return U(this.src(cx, node));
+      }
+    }
+  }
+
+  testCall(o, p, node, cx, argsOf) {
+    if (p === 'extend') {
+      const a = argsOf();
+      const out = { t: 'test', fixtures: new Map(o.fixtures), auto: [...o.auto], repoPath: o.repoPath ?? null };
+      if (a[0] && a[0].t === 'obj') for (const [k, v] of a[0].props) {
+        if (v.t === 'fn') out.fixtures.set(k, v);
+        else if (v.t === 'arr' && v.items[0] && v.items[0].t === 'fn') { out.fixtures.set(k, v.items[0]); const opt = v.items[1]; if (opt && opt.t === 'obj' && opt.props.get('auto') && opt.props.get('auto').v === true) out.auto.push(k); }
+      }
+      return out;
+    }
+    if (p === 'step') { const a = argsOf(); const fn = a.find((x) => x.t === 'fn'); return fn ? this.invoke(fn, [], cx, null, node) : L(undefined); }
+    if (['skip', 'fixme', 'fail', 'slow'].includes(p)) {
+      argsOf();
+      if (cx.record && p !== 'slow') cx.modifiers.push({ kind: p, conditional: node.arguments.length > 0 && !(node.arguments.length === 1 && isFn(unwrap(node.arguments[0]))) || cx.guards.length > 0, text: this.src(cx, node), line: node.loc.start.line });
+      return L(undefined);
+    }
+    argsOf();
+    return U(this.src(cx, node));
+  }
+
+  locator(base, ctor, node, cx, a) {
+    const arg = a[0];
+    const s = (v, n) => (v && v.t === 'lit' && typeof v.v === 'string' ? v.v : null);
+    let sel;
+    const str = s(arg);
+    if (ctor === 'locator' || ctor === 'frameLocator' || ctor === '$' || ctor === '$$') sel = str !== null ? canonSelector(str) : `expr:${node.arguments[0] ? this.src(cx, node.arguments[0]) : '?'}`;
+    else if (ctor === 'getByTestId') sel = str !== null ? `css=[data-testid='${str}']` : `expr:${this.src(cx, node)}`;
+    else if (ctor === 'getByRole') {
+      const name = a[1] && a[1].t === 'obj' ? a[1].props.get('name') : null;
+      sel = str !== null ? `role=${str}${name ? `[name=${expectedText(name, null, () => '')}]` : ''}` : `expr:${this.src(cx, node)}`;
+    } else sel = `${ctor.replace(/^getBy/, '').toLowerCase()}=${arg ? expectedText(arg, node.arguments[0], (n) => this.src(cx, n)) : '?'}`;
+    return { t: 'loc', sel: base ? `${base.sel} >> ${sel}` : sel };
+  }
+
+  pageCall(p, node, cx, a) {
+    if (LOCATOR_CTORS.has(p)) return this.locator(null, p, node, cx, a);
+    const lit = (i) => (a[i] && a[i].t === 'lit' ? a[i].v : undefined);
+    if (p === 'goto') { this.push(cx, { type: 'action', kind: 'navigateTo', target: null, value: valueText(a[0], node.arguments[0], (n) => this.src(cx, n)) }, node); return L(undefined); }
+    if (p === 'reload') { this.push(cx, { type: 'action', kind: 'refresh', target: null, value: null }, node); return L(undefined); }
+    if (p === 'goBack' || p === 'goForward') { this.push(cx, { type: 'action', kind: 'backOrForward', target: null, value: JSON.stringify(p === 'goBack' ? 'back' : 'forward') }, node); return L(undefined); }
+    if (p === 'waitForTimeout') { this.push(cx, { type: 'wait', fixed: true, text: `fixed wait ${lit(0) ?? '?'} ms` }, node); return L(undefined); }
+    if (/^waitFor/.test(p)) { this.push(cx, { type: 'wait', fixed: false, text: `${p} ${typeof lit(0) === 'string' ? (p === 'waitForSelector' ? canonSelector(lit(0)) : lit(0)) : ''}`.trim() }, node); return p === 'waitForSelector' && typeof lit(0) === 'string' ? { t: 'loc', sel: canonSelector(lit(0)) } : U(p); }
+    if (p === 'url') return { t: 'read', family: 'url', target: 'page' };
+    if (p === 'title') return { t: 'read', family: 'title', target: 'page' };
+    if (p === 'content') return { t: 'read', family: 'pagetext', target: 'page' };
+    if ((ACTION_KIND[p] || LOCATOR_READS[p]) && typeof lit(0) === 'string') return this.locCall({ t: 'loc', sel: canonSelector(lit(0)) }, p, node, cx, a.slice(1), 1);
+    if (p === 'screenshot' || p === 'setViewportSize' || p === 'bringToFront' || p === 'close' || p === 'pause') return U(p);
+    for (const v of a) if (v.t === 'fn' && p !== 'evaluate' && p !== 'evaluateHandle' && p !== 'addInitScript') this.guarded(cx, 'callback', () => this.invoke(v, [], cx, null, node));
+    this.push(cx, { type: 'opaque', text: `page.${p}` }, node);
+    return U(`page.${p}`);
+  }
+
+  locCall(o, p, node, cx, a, shift = 0) {
+    if (LOCATOR_CTORS.has(p)) return this.locator(o, p, node, cx, a);
+    if (LOCATOR_PICKS.has(p)) return o;
+    if (p === 'filter') { const h = a[0] && a[0].t === 'obj' ? (a[0].props.get('hasText') || a[0].props.get('has')) : null; return { t: 'loc', sel: `${o.sel}[filter=${h ? expectedText(h, null, () => '') : this.src(cx, node.arguments[0] || node)}]` }; }
+    if (ACTION_KIND[p]) {
+      const valued = ['fill', 'type', 'pressSequentially', 'press', 'selectOption', 'setInputFiles', 'dispatchEvent'].includes(p);
+      const value = p === 'dragTo' ? (a[0] && a[0].t === 'loc' ? a[0].sel : 'expr:?') : valued ? valueText(a[0], node.arguments[shift], (n) => this.src(cx, n)) : null;
+      const kind = p === 'setChecked' && a[0] && a[0].t === 'lit' && a[0].v === false ? 'uncheck' : ACTION_KIND[p];
+      this.push(cx, { type: 'action', kind, target: o.sel, value }, node);
+      return L(undefined);
+    }
+    if (LOCATOR_READS[p]) {
+      const fam = LOCATOR_READS[p];
+      return { t: 'read', family: fam === 'attribute' ? `attribute:${a[0] && a[0].t === 'lit' ? a[0].v : '?'}` : fam, target: o.sel };
+    }
+    if (p === 'waitFor') { this.push(cx, { type: 'wait', fixed: false, text: `waitFor ${o.sel}` }, node); return L(undefined); }
+    if (p === 'screenshot' || p === 'boundingBox' || p === 'highlight') return U(p);
+    this.push(cx, { type: 'opaque', text: `locator.${p} ${o.sel}` }, node);
+    return U(`locator.${p}`);
+  }
+
+  // A check record. `m` describes the literal the bite check may change.
+  check(cx, node, c, m) {
+    const text = `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.target} ${c.expected}`.trim();
+    this.push(cx, { type: 'check', family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : {}) }, node);
+  }
+
+  mutation(cx, argNode, methodNode) {
+    const n = unwrap(argNode);
+    if (!n) return null;
+    if (n.type === 'StringLiteral' || (n.type === 'TemplateLiteral' && n.expressions.length === 0)) {
+      const v = n.type === 'StringLiteral' ? n.value : n.quasis[0].value.cooked;
+      return { start: n.start, end: n.end, text: JSON.stringify(`${v} (seeded wrong)`), what: 'expected text changed' };
+    }
+    if (n.type === 'NumericLiteral') return { start: n.start, end: n.end, text: String(n.value + 1), what: `expected ${n.value} changed to ${n.value + 1}` };
+    if (n.type === 'BooleanLiteral') return { start: n.start, end: n.end, text: String(!n.value), what: `expected ${n.value} flipped` };
+    if (n.type === 'RegExpLiteral') return { start: n.start, end: n.end, text: '/seeded wrong expectation that matches nothing/', what: 'expected pattern changed' };
+    if (n.type === 'ObjectExpression') for (const pr of n.properties) {
+      const k = propKeyOf(pr);
+      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: String(v.value + (k === 'exactly' ? 1 : 100000)), what: `${k} ${v.value} raised` }; }
+      if (pr.type === 'ObjectProperty' && ['lessThan', 'atMost', 'max'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: '0', what: `${k} ${v.value} lowered to 0` }; }
+    }
+    return null;
+  }
+
+  swap(nameNode, to, what) { return nameNode ? { start: nameNode.start, end: nameNode.end, text: to, what } : null; }
+
+  expectCall(e, matcher, node, cx, a) {
+    const s = e.subject;
+    const src = (n) => this.src(cx, n);
+    const exp = (i = 0) => expectedText(a[i], node.arguments[i], src);
+    const nameNode = unwrap(node.callee).property;
+    const guards = e.soft ? ['soft'] : undefined;
+    const arg0 = a[0];
+    const litv = arg0 && arg0.t === 'lit' ? arg0.v : undefined;
+    const m0 = () => this.mutation(cx, node.arguments[0]);
+    const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, e.not ? null : this.swap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`));
+    const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, m0());
+    if (matcher === 'toPass') { if (s.t === 'fn') this.invoke(s, [], cx, null, node); return L(undefined); }
+    if (s.t === 'loc') {
+      const t = s.sel;
+      switch (matcher) {
+        case 'toHaveText': case 'toContainText': {
+          if (arg0 && arg0.t === 'arr') { this.check(cx, node, { family: 'order', target: t, expected: exp(), strength: matcher === 'toHaveText' ? 3 : 2, negated: e.not, guards }, null); return L(undefined); }
+          const strength = matcher === 'toContainText' || isRegex(litv) ? 2 : 3;
+          this.check(cx, node, { family: 'text', target: t, expected: exp(), strength, negated: e.not, guards }, m0());
+          return L(undefined);
+        }
+        case 'toBeVisible': presence(t, true, 'toBeHidden'); return L(undefined);
+        case 'toBeHidden': presence(t, false, 'toBeVisible'); return L(undefined);
+        case 'toBeAttached': this.check(cx, node, { family: 'presence', target: t, expected: e.not ? '"detached"' : '"attached"', strength: 1, guards }, null); return L(undefined);
+        case 'toHaveCount': count(t, '==', litv ?? exp()); return L(undefined);
+        case 'toHaveValue': this.check(cx, node, { family: 'value', target: t, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined);
+        case 'toHaveAttribute': this.check(cx, node, { family: `attribute:${litv ?? '?'}`, target: t, expected: a.length > 1 ? exp(1) : '*', strength: a.length > 1 ? 3 : 1, negated: e.not, guards }, this.mutation(cx, node.arguments[1])); return L(undefined);
+        case 'toHaveClass': this.check(cx, node, { family: 'attribute:class', target: t, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined);
+        case 'toHaveCSS': this.check(cx, node, { family: `css:${litv ?? '?'}`, target: t, expected: exp(1), strength: 3, negated: e.not, guards }, this.mutation(cx, node.arguments[1])); return L(undefined);
+        case 'toBeChecked': case 'toBeEnabled': case 'toBeDisabled': case 'toBeEditable': case 'toBeFocused': case 'toBeEmpty': case 'toBeInViewport':
+          this.check(cx, node, { family: 'state', target: t, expected: JSON.stringify(matcher.slice(4).replace(/^./, (c) => c.toLowerCase())), strength: 3, negated: e.not, guards }, null); return L(undefined);
+        case 'toHaveScreenshot': this.check(cx, node, { family: 'visual', target: t, expected: a.length ? exp() : '*', strength: 3, negated: e.not, guards }, null); return L(undefined);
+        default:
+      }
+    }
+    if (s.t === 'page') {
+      if (matcher === 'toHaveURL' || matcher === 'toHaveTitle') { this.check(cx, node, { family: matcher === 'toHaveURL' ? 'url' : 'title', target: 'page', expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined); }
+      if (matcher === 'toHaveScreenshot') { this.check(cx, node, { family: 'visual', target: 'page', expected: a.length ? exp() : '*', strength: 3, negated: e.not, guards }, null); return L(undefined); }
+    }
+    if (s.t === 'read' && !s.derived) {
+      const t = s.target; const fam = s.family;
+      const exact = ['toBe', 'toEqual', 'toStrictEqual'].includes(matcher);
+      if (fam === 'visible' || fam === 'hidden') {
+        const truthy = matcher === 'toBeTruthy' || (exact && litv === true);
+        const falsy = matcher === 'toBeFalsy' || (exact && litv === false);
+        if (truthy || falsy) { this.check(cx, node, { family: 'presence', target: t, expected: ((fam === 'visible') === truthy) !== e.not ? '"visible"' : '"hidden"', strength: 1, guards, ref: s.ref }, exact ? m0() : null); return L(undefined); }
+      }
+      if (fam === 'count' || (fam === 'texts' && matcher === 'toHaveLength')) {
+        const ops = { toBe: '==', toEqual: '==', toStrictEqual: '==', toHaveLength: '==', toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' };
+        if (ops[matcher] && typeof litv === 'number') { count(t, ops[matcher], litv, s.ref); return L(undefined); }
+      }
+      if (fam.startsWith('state:') && (exact || matcher === 'toBeTruthy' || matcher === 'toBeFalsy')) {
+        const yes = matcher === 'toBeTruthy' || litv === true;
+        this.check(cx, node, { family: 'state', target: t, expected: JSON.stringify(fam.slice(6)), strength: 3, negated: yes === e.not, guards, ref: s.ref }, exact ? m0() : null); return L(undefined);
+      }
+      if (['text', 'value', 'url', 'title', 'pagetext', 'html'].includes(fam) || fam.startsWith('attribute:')) {
+        if (exact) { this.check(cx, node, { family: fam, target: t, expected: exp(), strength: 3, negated: e.not, guards, ref: s.ref }, m0()); return L(undefined); }
+        if (matcher === 'toContain' || matcher === 'toMatch') { this.check(cx, node, { family: fam, target: t, expected: exp(), strength: 2, negated: e.not, guards, ref: s.ref }, m0()); return L(undefined); }
+        if (matcher === 'toBeTruthy' || matcher === 'toBeDefined') { this.check(cx, node, { family: fam, target: t, expected: '*', strength: 1, negated: e.not, guards, ref: s.ref }, null); return L(undefined); }
+      }
+      if (fam === 'texts' && (exact || matcher === 'toContain')) { this.check(cx, node, { family: 'order', target: t, expected: exp(), strength: exact ? 3 : 2, negated: e.not, guards, ref: s.ref }, exact ? null : m0()); return L(undefined); }
+    }
+    // any other expectation is kept as text: the same subject and the same matcher call must be there after the edit
+    const subject = s.t === 'read' ? `${s.family}${s.derived || ''}(${s.target})` : s.t === 'loc' ? s.sel : isStatic(s) ? JSON.stringify(toJs(s)) : `expr:${e.node ? src(e.node) : '?'}`;
+    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.mutation(cx, node.arguments[0]));
+    return L(undefined);
+  }
+
+  stepsCall(p, node, cx, a) {
+    const src = (n) => this.src(cx, n);
+    const N = node.arguments;
+    const nameNode = unwrap(node.callee).property;
+    const tgt = () => this.stepsTarget(cx, a[0], a[1], N[0], N[1]);
+    const exp = (i) => expectedText(a[i], N[i], src);
+    const optional = a.some((v) => v && v.t === 'obj' && v.props.get('optional') && v.props.get('optional').v === true) ? ['optional'] : undefined;
+    if (p === 'on' || p === 'expect') { const t = tgt(); return { t: 'stepsEl', target: t.target, ref: t.ref, optional: false }; }
+    if (p === 'navigateTo') { this.push(cx, { type: 'action', kind: 'navigateTo', target: null, value: valueText(a[0], N[0], src) }, node); return L(undefined); }
+    if (p === 'refresh' || p === 'backOrForward') { this.push(cx, { type: 'action', kind: p, target: null, value: a[0] ? valueText(a[0], N[0], src) : null }, node); return L(undefined); }
+    if (p === 'pace') { this.push(cx, { type: 'wait', fixed: true, text: `pace ${a[0] && a[0].t === 'lit' ? a[0].v : '?'} ms` }, node); return L(undefined); }
+    if (/^waitFor/.test(p)) { this.push(cx, { type: 'wait', fixed: false, text: `${p} ${a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' ? tgt().target : ''}`.trim() }, node); return L(undefined); }
+    if (p === 'repeat' || p === 'retryUntil') {
+      const fn = a.find((v) => v.t === 'fn');
+      if (fn) (p === 'repeat' ? this.invoke(fn, [], cx, null, node) : this.guarded(cx, 'retry', () => this.invoke(fn, [], cx, null, node)));
+      return L(undefined);
+    }
+    if (STEPS_READS[p]) {
+      if (['getUrl', 'getPageText'].includes(p)) return { t: 'read', family: STEPS_READS[p], target: 'page' };
+      const t = tgt();
+      const fam = STEPS_READS[p];
+      return { t: 'read', family: fam === 'attribute' ? `attribute:${a[2] && a[2].t === 'lit' ? a[2].v : '?'}` : fam, target: t.target, ref: t.ref };
+    }
+    if (/^(get|is)[A-Z]/.test(p)) { const t = a[0] && a[1] ? tgt() : { target: 'page' }; return { t: 'read', family: p, target: t.target, ref: t.ref }; }
+    if (/^verify/.test(p)) {
+      const c = (family, t, expected, strength, m, negated = false) => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, negated, guards: optional }, m);
+      switch (p) {
+        case 'verifyText': a.length > 2 && !(a[2].t === 'obj') ? c('text', tgt(), exp(2), isRegex(a[2].v) ? 2 : 3, this.mutation(cx, N[2])) : c('text', tgt(), '*', 1, null); return L(undefined);
+        case 'verifyTextContains': c('text', tgt(), exp(2), 2, this.mutation(cx, N[2])); return L(undefined);
+        case 'verifyPresence': c('presence', tgt(), '"visible"', 1, this.swap(nameNode, 'verifyAbsence', 'verifyPresence swapped for verifyAbsence')); return L(undefined);
+        case 'verifyAbsence': c('presence', tgt(), '"hidden"', 1, this.swap(nameNode, 'verifyPresence', 'verifyAbsence swapped for verifyPresence')); return L(undefined);
+        case 'verifyCount': {
+          const o = a[2];
+          const t = tgt();
+          if (o && o.t === 'obj' && isStatic(o)) {
+            const js = toJs(o);
+            const key = Object.keys(js).find((k) => typeof js[k] === 'number');
+            const op = { exactly: '==', greaterThan: '>', atLeast: '>=', min: '>=', lessThan: '<', atMost: '<=', max: '<=' }[key];
+            if (op) { c('count', t, op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[2])); return L(undefined); }
+          }
+          if (o && o.t === 'lit' && typeof o.v === 'number') { c('count', t, String(o.v), 3, this.mutation(cx, N[2])); return L(undefined); }
+          c('count', t, exp(2), 3, null); return L(undefined);
+        }
+        case 'verifyInputValue': c('value', tgt(), exp(2), 3, this.mutation(cx, N[2])); return L(undefined);
+        case 'verifyAttribute': c(`attribute:${a[2] && a[2].t === 'lit' ? a[2].v : '?'}`, tgt(), a.length > 3 ? exp(3) : '*', a.length > 3 ? 3 : 1, this.mutation(cx, N[3])); return L(undefined);
+        case 'verifyCssProperty': c(`css:${a[2] && a[2].t === 'lit' ? a[2].v : '?'}`, tgt(), exp(3), 3, this.mutation(cx, N[3])); return L(undefined);
+        case 'verifyState': {
+          const st = a[2] && a[2].t === 'lit' ? a[2].v : null;
+          if (st === 'visible' || st === 'hidden') { const m = this.mutation(cx, N[2]); c('presence', tgt(), JSON.stringify(st), 1, m ? { ...m, text: JSON.stringify(st === 'visible' ? 'hidden' : 'visible'), what: `state ${st} flipped` } : null); }
+          else c('state', tgt(), exp(2), 3, null);
+          return L(undefined);
+        }
+        case 'verifyEnabled': c('state', tgt(), '"enabled"', 3, null); return L(undefined);
+        case 'verifyUrlContains': c('url', { target: 'page' }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
+        case 'verifyPageTitle': c('title', { target: 'page' }, exp(0), 3, this.mutation(cx, N[0])); return L(undefined);
+        case 'verifyPageContainsText': c('pagetext', { target: 'page' }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
+        case 'verifyPageNotContainsText': c('pagetext', { target: 'page' }, exp(0), 2, null, true); return L(undefined);
+        case 'verifyOrder': case 'verifyListOrder': c('order', tgt(), exp(2), 3, null); return L(undefined);
+        default: {
+          const two = a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' && typeof a[0].v === 'string' && typeof a[1].v === 'string' && this.repository(cx.repoPath)?.has(`${a[1].v}.${a[0].v}`);
+          const t = two ? tgt() : { target: 'page' };
+          const rest = N.slice(two ? 2 : 0);
+          c(p, t, rest.length ? rest.map((n, i) => exp(i + (two ? 2 : 0))).join(', ') : '*', 3, rest.length ? this.mutation(cx, rest[rest.length - 1]) : null);
+          return L(undefined);
+        }
+      }
+    }
+    // every other Steps call acts
+    const targeted = a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' && typeof a[0].v === 'string' && typeof a[1].v === 'string';
+    const t = targeted ? tgt() : { target: null };
+    const rest = N.slice(targeted ? 2 : 0).filter((n, i) => { const v = a[i + (targeted ? 2 : 0)]; return !(v && v.t === 'obj' && [...v.props.keys()].every((k) => ['optional', 'timeout', 'force', 'strategy'].includes(k))); });
+    const value = rest.length ? rest.map((n) => valueText(this.ev(n, { ...cx, record: false }), n, src)).join(', ') : null;
+    this.push(cx, { type: 'action', kind: p === 'clickIfPresent' ? 'click' : p, target: t.target, ...(t.ref ? { ref: t.ref } : {}), value, guards: p === 'clickIfPresent' ? ['optional'] : optional }, node);
+    return U(`steps.${p}`);
+  }
+
+  stepsElCall(o, p, node, cx, a) {
+    const N = node.arguments;
+    const src = (n) => this.src(cx, n);
+    if (p === 'ifVisible') return { ...o, optional: true };
+    if (['first', 'last', 'nth', 'random', 'byText', 'findByText', 'byAttribute', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]` } : o;
+    const guards = o.optional ? ['optional'] : undefined;
+    const t = { target: o.target, ref: o.ref };
+    const c = (family, expected, strength, m) => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, guards }, m);
+    const nameNode = unwrap(node.callee).property;
+    switch (p) {
+      case 'verifyText': a.length ? c('text', expectedText(a[0], N[0], src), 3, this.mutation(cx, N[0])) : c('text', '*', 1, null); return L(undefined);
+      case 'verifyTextContains': c('text', expectedText(a[0], N[0], src), 2, this.mutation(cx, N[0])); return L(undefined);
+      case 'verifyPresence': c('presence', '"visible"', 1, this.swap(nameNode, 'verifyAbsence', 'verifyPresence swapped for verifyAbsence')); return L(undefined);
+      case 'verifyAbsence': c('presence', '"hidden"', 1, this.swap(nameNode, 'verifyPresence', 'verifyAbsence swapped for verifyPresence')); return L(undefined);
+      case 'verifyCount': {
+        const js = a[0] && isStatic(a[0]) ? toJs(a[0]) : null;
+        const key = js && typeof js === 'object' ? Object.keys(js).find((k) => typeof js[k] === 'number') : null;
+        const op = key ? { exactly: '==', greaterThan: '>', atLeast: '>=', lessThan: '<', atMost: '<=' }[key] : null;
+        op ? c('count', op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[0])) : c('count', expectedText(a[0], N[0], src), 3, null);
+        return L(undefined);
+      }
+      case 'verifyState': { const st = a[0] && a[0].t === 'lit' ? a[0].v : null; (st === 'visible' || st === 'hidden') ? c('presence', JSON.stringify(st), 1, null) : c('state', expectedText(a[0], N[0], src), 3, null); return L(undefined); }
+      default:
+    }
+    if (/^verify/.test(p)) { c(p, N.length ? N.map((n, i) => expectedText(a[i], n, src)).join(', ') : '*', 3, N.length ? this.mutation(cx, N[N.length - 1]) : null); return L(undefined); }
+    if (STEPS_READS[p] || /^(get|is)[A-Z]/.test(p)) return { t: 'read', family: STEPS_READS[p] || p, target: t.target, ref: t.ref };
+    this.push(cx, { type: 'action', kind: p, target: t.target, ...(t.ref ? { ref: t.ref } : {}), value: N.length ? N.map((n, i) => valueText(a[i], n, src)).join(', ') : null, guards }, node);
+    return o;
+  }
+
+  matcherCall(o, p, node, cx, a) {
+    const N = node.arguments;
+    const src = (n) => this.src(cx, n);
+    if (p === 'get') return { ...o, path: [...o.path, a[0] && a[0].t === 'lit' ? String(a[0].v) : '?'] };
+    const fam = { text: 'text', count: 'count', value: 'value', attributes: `attribute:${o.path[1] ?? '?'}`, css: `css:${o.path[1] ?? '?'}` }[o.path[0]] || o.path.join('.');
+    const exact = ['toBe', 'toEqual', 'toStrictEqual'].includes(p);
+    let expected = N.length ? expectedText(a[0], N[0], src) : '*';
+    let strength = exact ? 3 : N.length ? 2 : 1;
+    if (fam === 'count' && !exact && a[0] && a[0].t === 'lit') { const op = { toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' }[p]; if (op) expected = `${op}${a[0].v}`; }
+    if (!exact && !['toContain', 'toMatch', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual'].includes(p)) { expected = `${p}(${N.map((n, i) => expectedText(a[i], n, src)).join(', ')})`; strength = 3; }
+    this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, this.mutation(cx, N[0]));
+    return L(undefined);
+  }
+
+  // ── tests ──
+
+  /** The record of one spec file: `{ file, tests[], problems[] }`. */
+  record(rel) {
+    const mod = this.module(rel);
+    if (!mod) return { file: rel, tests: [], helpers: {}, problems: [{ kind: 'unreadable', text: `${rel} cannot be read` }] };
+    if (mod.error) return { file: rel, tests: [], helpers: {}, problems: [{ kind: 'unparsable', text: `${rel} does not parse: ${mod.error}` }] };
+    const found = [];
+    const scopeOf = (stmts, parent) => {
+      const sc = new Scope(parent);
+      for (const st of stmts) {
+        if (st.type === 'FunctionDeclaration' && st.id) sc.set(st.id.name, { t: 'fn', node: st, scope: sc, mod, name: st.id.name });
+        else if (st.type === 'ClassDeclaration' && st.id) sc.set(st.id.name, { t: 'class', node: st, scope: sc, mod, name: st.id.name });
+        else if (st.type === 'VariableDeclaration') for (const d of st.declarations) if (d.id.type === 'Identifier') sc.set(d.id.name, { t: 'lazy', node: d.init, scope: sc, mod, name: d.id.name });
+      }
+      return sc;
+    };
+    const visit = (n, frame, generated) => {
+      if (!n || typeof n.type !== 'string') return;
+      if (isCall(n)) {
+        const c = classifyCall(n, mod.names);
+        if (c && c.type === 'describe') {
+          const body = c.fn.body.type === 'BlockStatement' ? c.fn.body.body : [];
+          const sub = { title: c.title ? c.title.text : '', parent: frame, scope: scopeOf(body, frame.scope), hooks: [], mods: [...frame.mods, ...(['skip', 'fixme', 'fail'].includes(c.mod) ? [c.mod] : [])], tags: new Set([...frame.tags, ...tagsOf(n)]) };
+          for (const st of body) visit(st, sub, generated);
+          return;
+        }
+        if (c && c.type === 'test') { found.push({ call: n, cls: c, frame, generated }); return; }
+        if (c && c.type === 'hook') { frame.hooks.push({ mod: c.mod, fn: c.fn, call: n }); return; }
+        if (c && c.type === 'annotation' && ['skip', 'fixme', 'fail'].includes(c.mod)) { frame.mods.push(c.mod); return; }
+        if (c && c.type === 'configure') { const o = unwrap(n.arguments[0]); if (o && o.type === 'ObjectExpression' && o.properties.some((p) => propKeyOf(p) === 'retries' && !(unwrap(p.value).type === 'NumericLiteral' && unwrap(p.value).value === 0))) frame.mods.push('retries'); return; }
+      }
+      const loops = generated || ['ForStatement', 'ForOfStatement', 'ForInStatement', 'WhileStatement', 'DoWhileStatement'].includes(n.type) || (isCall(n) && isMember(unwrap(n.callee)) && ['forEach', 'map'].includes(propName(unwrap(n.callee))));
+      if (isFn(n) && n.type === 'FunctionDeclaration') return; // helpers are read when called
+      for (const k of Object.keys(n)) {
+        if (k === 'loc' || k.endsWith('Comments')) continue;
+        const v = n[k];
+        if (Array.isArray(v)) { for (const x of v) if (x && typeof x.type === 'string') visit(x, frame, loops); } else if (v && typeof v.type === 'string') visit(v, frame, loops);
+      }
+    };
+    const top = { title: null, parent: null, scope: mod.scope, hooks: [], mods: [], tags: new Set() };
+    for (const st of mod.ast.program.body) visit(st, top, false);
+
+    const tests = [];
+    const seen = new Map();
+    for (const t of found) {
+      const title = t.cls.title ? t.cls.title.text : '…';
+      const dynamic = !!(t.cls.title && t.cls.title.dynamic);
+      const frames = [];
+      for (let f = t.frame; f; f = f.parent) frames.unshift(f);
+      const testVal = this.testValueOf(t.call, mod, t.frame.scope);
+      const cx = this.context(mod, new Scope(t.frame.scope), { repoPath: testVal ? testVal.repoPath : null });
+      const setup = []; const body = []; const teardown = [];
+      const run = (fn, sink, label, isBody) => {
+        const bag = new Map();
+        const sub = { ...cx, scope: new Scope(t.frame.scope), out: sink, via: label ? [label] : [], frame: { ret: undefined } };
+        this.fixturesInto(fn, testVal, bag, sub, setup, teardown, new Set());
+        const first = fn.params[0];
+        if (first) this.bind(first, { t: 'bag', get: (k) => bag.get(k) }, sub);
+        if (fn.body.type === 'BlockStatement') this.block(fn.body.body, sub); else this.ev(fn.body, sub);
+      };
+      const before = []; const after = [];
+      for (const f of frames) for (const h of f.hooks) (h.mod.startsWith('before') ? before : after).push(h);
+      for (const h of before) run(h.fn, body, h.mod, false);
+      run(t.cls.fn, body, null, true);
+      for (const h of after.reverse()) run(h.fn, body, h.mod, false);
+      const entries = [...setup, ...body, ...teardown].map((e, i) => ({ seq: i, ...e }));
+      const mods = new Set([...t.frame.mods, ...(['skip', 'fixme', 'fail'].includes(t.cls.mod) ? [t.cls.mod] : [])]);
+      for (const m of cx.modifiers) mods.add(m.conditional ? `${m.kind}-if` : m.kind);
+      const id = idOfTitle(title);
+      let key = id || `title:${stripId(title)}`;
+      const n = (seen.get(key) || 0) + 1; seen.set(key, n);
+      if (n > 1) key = `${key}#${n}`;
+      tests.push({
+        key, id, title, describes: frames.map((f) => f.title).filter((x) => x !== null), tags: [...new Set([...t.frame.tags, ...tagsOf(t.call)])].sort(),
+        modifiers: [...mods].sort(), generated: t.generated || dynamic, line: t.call.loc.start.line, endLine: t.call.loc.end.line, entries,
+      });
+    }
+    const helpers = {};
+    for (const t of tests) for (const v of new Set(t.entries.flatMap((e) => e.via))) {
+      if (!this.helperHomes.has(v)) continue;
+      (helpers[v] ??= { file: this.helperHomes.get(v), tests: 0 }).tests++;
+    }
+    return { file: rel, tests, helpers, problems: [] };
+  }
+
+  testValueOf(call, mod, scope) {
+    let c = unwrap(call.callee);
+    while (isMember(c)) c = unwrap(c.object);
+    if (!c || c.type !== 'Identifier') return null;
+    const v = this.force(scope.get(c.name));
+    return v && v.t === 'test' ? v : null;
+  }
+
+  /** Runs the project fixtures a callback asks for (and the automatic ones) and fills `bag` with their values. */
+  fixturesInto(fn, testVal, bag, cx, setup, teardown, running) {
+    const first = fn.params[0] && fn.params[0].type === 'ObjectPattern' ? fn.params[0] : null;
+    const wanted = first ? first.properties.map((p) => (p.type === 'ObjectProperty' ? propKeyOf(p) : null)).filter(Boolean) : [];
+    const names = [...new Set([...(testVal ? testVal.auto : []), ...wanted])];
+    for (const name of names) {
+      if (bag.has(name)) continue;
+      if (name === 'page') { bag.set(name, { t: 'page' }); continue; }
+      if (name === 'steps') { bag.set(name, { t: 'steps' }); continue; }
+      const fx = testVal ? testVal.fixtures.get(name) : null;
+      if (!fx || running.has(name)) { bag.set(name, BUILTIN_FIXTURES.has(name) ? { t: 'fixture', name } : { t: 'fixture', name }); continue; }
+      running.add(name);
+      const inner = new Map();
+      const state = { value: undefined, used: false, switch: null };
+      const pre = []; const post = [];
+      const sub = { ...cx, mod: fx.mod, scope: new Scope(fx.scope), out: pre, via: [`fixture:${name}`], guards: [], frame: { ret: undefined }, useState: state };
+      state.switch = () => { sub.out = post; };
+      this.fixturesInto(fx.node, testVal, inner, sub, setup, teardown, running);
+      if (fx.node.params[0]) this.bind(fx.node.params[0], { t: 'bag', get: (k) => inner.get(k) }, sub);
+      if (fx.node.params[1] && fx.node.params[1].type === 'Identifier') sub.scope.set(fx.node.params[1].name, { t: 'use' });
+      // `use` switches the sink: what follows it is teardown
+      if (fx.node.body.type === 'BlockStatement') for (const st of fx.node.body.body) this.exec(st, sub); else this.ev(fx.node.body, sub);
+      setup.push(...pre); teardown.unshift(...post);
+      bag.set(name, state.used && state.value ? state.value : { t: 'fixture', name });
+      running.delete(name);
+    }
+  }
+
+}
+
+function propKeyOf(p) {
+  if (!p || !p.key) return null;
+  if (p.computed) { const k = unwrap(p.key); return k.type === 'StringLiteral' ? k.value : null; }
+  return p.key.type === 'Identifier' ? p.key.name : p.key.type === 'StringLiteral' ? p.key.value : p.key.type === 'NumericLiteral' ? String(p.key.value) : null;
+}
+const keyOf = (m) => (m.key.type === 'Identifier' ? m.key.name : m.key.type === 'PrivateName' ? `#${m.key.id.name}` : m.key.type === 'StringLiteral' ? m.key.value : null);
+const calleeName = (c) => (c.type === 'Identifier' ? c.name : isMember(c) ? propName(c) : null);
+/** The value carries the driver, the Steps API or something built from them: a call that receives it may act. */
+const carries = (v) => !!v && ['page', 'steps', 'loc', 'inst', 'fixture', 'stepsEl', 'input'].includes(v.t);
+function readsThis(node) {
+  let hit = false;
+  const walk = (n) => {
+    if (!n || hit || typeof n.type !== 'string') return;
+    if (n.type === 'ThisExpression') { hit = true; return; }
+    if (n.type === 'FunctionExpression' || n.type === 'FunctionDeclaration') return;
+    for (const k of Object.keys(n)) { if (k === 'loc' || k.endsWith('Comments')) continue; const v = n[k]; if (Array.isArray(v)) v.forEach((x) => x && typeof x.type === 'string' && walk(x)); else if (v && typeof v.type === 'string') walk(v); }
+  };
+  walk(node);
+  return hit;
+}
+function valueText(v, node, src) {
+  if (!v) return null;
+  if (isStatic(v)) { const js = toJs(v); return isRegex(js) ? `/${js.re}/${js.flags}` : JSON.stringify(js); }
+  if (v.t === 'loc') return v.sel;
+  return `expr:${node && src ? src(node) : v.text ?? '?'}`;
+}

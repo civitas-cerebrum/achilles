@@ -22,7 +22,8 @@
     "achilles-scenario-lint": "cli/scenario-lint.mjs",
     "achilles-selector-evidence": "cli/selector-evidence.mjs",
     "achilles-video": "cli/evidence-video.mjs",
-    "achilles-spec-lint": "cli/spec-lint.mjs"
+    "achilles-spec-lint": "cli/spec-lint.mjs",
+    "achilles-refactor-check": "cli/refactor-check.mjs"
   },
   "exports": {
     "./reporter": "./reporter/index.js",

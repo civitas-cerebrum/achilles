@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/refactor-plan.schema.json",
+  "title": "Refactor-suite plan",
+  "description": "The suite plan of the refactor-suite workflow (skills/achilles-orchestrator/workflows/refactor-suite.md), written by the planning author from the suite ledger and checked by `achilles-refactor-check plan`: which repeated step sequences become verbs or fixtures, which selectors become repository entries, the order of the specs, the near-duplicate tests to report, and the repeats left as they are with the reason. A page-object class is not a kind, and the only decision on near-duplicate tests is to report them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["refactor-plan-version", "shared", "specs", "nearDuplicates", "declined"],
+  "properties": {
+    "refactor-plan-version": { "const": 1 },
+    "run-id": { "type": "string", "minLength": 1 },
+    "ledger": { "type": "string", "minLength": 1, "description": "the ledger the plan was made from" },
+    "shared": { "type": "array", "items": { "$ref": "#/$defs/shared" } },
+    "specs": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/spec" } },
+    "nearDuplicates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "decision"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^D[0-9]+$" },
+          "decision": { "const": "report" },
+          "note": { "type": "string" }
+        }
+      }
+    },
+    "declined": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repeat", "why"],
+        "properties": {
+          "repeat": { "type": "string", "pattern": "^[SR][0-9]+$" },
+          "why": { "type": "string", "minLength": 15 }
+        }
+      }
+    },
+    "existing": {
+      "type": "object",
+      "description": "exports a planned home already had before the run, per file: they are not charged to the plan",
+      "additionalProperties": { "type": "array", "items": { "type": "string" } }
+    }
+  },
+  "$defs": {
+    "shared": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "name", "home", "usedBy"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Z][0-9]+$" },
+        "kind": { "enum": ["verb", "fixture", "repository-entry", "constant"] },
+        "name": { "type": "string", "minLength": 1, "description": "the exported function, the fixture, the constant, or Page.element for a repository entry" },
+        "home": { "type": "string", "minLength": 1, "description": "the file the piece lives in, from the project root" },
+        "signature": { "type": "string" },
+        "replaces": { "type": "array", "items": { "type": "string", "pattern": "^[SR][0-9]+$" }, "description": "the ledger repeats this piece takes" },
+        "usedBy": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "tests"],
+            "properties": {
+              "file": { "type": "string", "minLength": 1 },
+              "tests": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+            }
+          }
+        },
+        "holds": { "enum": ["branch", "retry", "poll", null], "description": "what the verb holds that a spec may not; null for a plain shared chore" },
+        "why": { "type": "string" }
+      },
+      "allOf": [
+        { "if": { "properties": { "holds": { "enum": ["branch", "retry", "poll"] } }, "required": ["holds"] }, "then": { "required": ["why"], "properties": { "why": { "type": "string", "minLength": 15 } } } }
+      ]
+    },
+    "spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "order", "action"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "order": { "type": "integer", "minimum": 1 },
+        "action": { "enum": ["refactor", "leave"], "description": "leave: the file already meets the baseline and is not rewritten for style" },
+        "uses": { "type": "array", "items": { "type": "string" } },
+        "blocking": { "type": "integer", "minimum": 0 },
+        "note": { "type": "string" }
+      }
+    }
+  }
+}

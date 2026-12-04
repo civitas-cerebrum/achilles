@@ -1,0 +1,34 @@
+{
+  "refactor-suite-state-version": 1,
+  "run-id": "refactor-20260101-000000",
+  "mode": "standard",
+  "status": "preflight",
+  "pass": 1,
+  "base": {
+    "branch": "main",
+    "commit": "0123456789abcdef0123456789abcdef01234567"
+  },
+  "branch": "achilles/refactor-refactor-20260101-000000",
+  "runner": "npx playwright test",
+  "scope": [
+    "tests/e2e"
+  ],
+  "framework": "0.4.0",
+  "baseline": {
+    "recorded": true,
+    "before": {
+      "blocking": 163,
+      "files": 8
+    },
+    "after": null
+  },
+  "knownRed": [],
+  "ledger": ".achilles/runs/refactor-20260101-000000/refactor/ledger.json",
+  "plan": ".achilles/runs/refactor-20260101-000000/refactor/plan.json",
+  "planStatus": "none",
+  "shared": [],
+  "files": [],
+  "suiteRuns": [],
+  "rulings": [],
+  "updatedAt": "2026-01-01T00:10:00.000Z"
+}

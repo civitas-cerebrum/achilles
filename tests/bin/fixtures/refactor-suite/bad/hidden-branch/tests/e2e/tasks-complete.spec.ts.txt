@@ -1,0 +1,14 @@
+import { test } from './fixtures/base';
+import { addTask } from './flows/tasks';
+import { completeFirstTask } from './flows/complete';
+
+test.describe('completing tasks', () => {
+  test('TCTK-0003 · completing a task lowers the open count', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Water plants');
+
+    await completeFirstTask(steps);
+
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+  });
+});

@@ -1,0 +1,22 @@
+import { test } from './fixtures/base';
+import { addTask } from './flows/tasks';
+
+test.describe('empty states', () => {
+  test('TCTK-0012 · a fresh list says there is nothing to do', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+
+    await steps.verifyText('heading', 'TasksPage', 'Tasks');
+    await steps.verifyText('emptyState', 'TasksPage', 'Nothing to do yet');
+    await steps.verifyText('activeFilter', 'TasksPage', 'All');
+  });
+
+  test('TCTK-0013 · a filter with no matches says so', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Write report');
+
+    await steps.click('filterDone', 'TasksPage');
+
+    await steps.verifyText('activeFilter', 'TasksPage', 'Done');
+    await steps.verifyPresence('emptyState', 'TasksPage');
+  });
+});

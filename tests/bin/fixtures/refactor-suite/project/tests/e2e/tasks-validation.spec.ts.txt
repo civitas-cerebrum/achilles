@@ -1,0 +1,25 @@
+import { test, expect } from './fixtures/base';
+
+test.describe('title validation', () => {
+  test('TCTK-0009 · adding the same title twice shows the duplicate message', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('[data-testid="new-task"]').fill('Buy milk');
+    await page.locator('[data-testid="add-task"]').click();
+    await page.locator('[data-testid="new-task"]').fill('Buy milk');
+    await page.locator('[data-testid="add-task"]').click();
+    await expect(page.locator('[data-testid="add-error"]')).toHaveText('That task is already on the list');
+    await expect(page.locator('[data-testid="task-item"]')).toHaveCount(1);
+    await expect(page.locator('[data-testid="open-count"]')).toHaveText('1 open');
+  });
+
+  test('TCTK-0010 · a title that differs only in case is a duplicate', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('[data-testid="new-task"]').fill('Buy milk');
+    await page.locator('[data-testid="add-task"]').click();
+    await page.locator('[data-testid="new-task"]').fill('BUY MILK');
+    await page.locator('[data-testid="add-task"]').click();
+    await expect(page.locator('[data-testid="add-error"]')).toHaveText('That task is already on the list');
+    await expect(page.locator('[data-testid="new-task"]')).toHaveValue('BUY MILK');
+    await expect(page.locator('[data-testid="task-item"]')).toHaveCount(1);
+  });
+});
