@@ -1,0 +1,198 @@
+{
+  "schema": "mod-profile-1",
+  "mod": { "name": "acme-qa", "title": "Acme QA", "owner": "Acme QA guild", "roles": ["qa", "dev"], "devCommand": "qa", "marketplace": "acme/qa-mods", "minClaudeCode": "2.1.292",
+    "legacyEnv": [{ "from": "LEDGER_QA_JIRA_EMAIL", "to": "TRACKER_EMAIL" }, { "from": "LEDGER_QA_JIRA_TOKEN_FILE", "to": "TRACKER_API_TOKEN_FILE" }],
+    "replaces": [
+      { "plugin": "ledger-qa@ledger-pilot", "role": "qa", "settings": { "LEDGER_QA_WORKSPACE": "ACME_QA_WORKSPACE", "LEDGER_QA_TESTER": "ACME_QA_TESTER" }, "state": "ledger-qa" },
+      { "plugin": "ledger-qa-stage@ledger-pilot", "role": "dev", "settings": { "jiraEmail": "trackerEmail", "jiraToken": "trackerToken" }, "state": "ledger-stage" }
+    ] },
+  "product": {
+    "name": "Ledgerline",
+    "summary": "Invoicing for small agencies: an owner sends invoices, clients pay by card, and the books reconcile themselves. Owners use the web app; clients mostly pay from the phone app.",
+    "platforms": ["web", "ios", "api"],
+    "journeys": [
+      { "id": "J1", "name": "Sign up and connect a bank account", "priority": "critical", "revenue": true },
+      { "id": "J2", "name": "Create and send an invoice", "priority": "critical", "revenue": true },
+      { "id": "J3", "name": "Client pays an invoice", "priority": "critical", "revenue": true, "note": "Web and the iOS app" },
+      { "id": "J4", "name": "Reconcile payments", "priority": "high" },
+      { "id": "J5", "name": "Team members and permissions", "priority": "normal" }
+    ],
+    "journeyMap": "tests/e2e/docs/journey-map.md",
+    "integrations": [
+      { "name": "Card payments", "testService": "the payment provider's test mode", "owner": "Noor Haddad", "state": "a payment event" },
+      { "name": "Bank feeds", "testService": "the bank aggregator's sandbox", "owner": "Noor Haddad", "note": "Slow; feeds refresh every few minutes", "state": "a bank transaction" }
+    ],
+    "flags": {
+      "system": "Flags live in the flag service.",
+      "where": "the ticket's Rollout section",
+      "perRunOverride": "the data service sets a flag for one account and removes the override when the run ends",
+      "flagOffRegression": true
+    },
+    "metered": [{ "name": "Receipt scans", "budgetPerRun": "5", "cap": "200 per account per month" }]
+  },
+  "team": {
+    "name": "Payments",
+    "members": [
+      { "name": "Ines Moreau", "role": "product" },
+      { "name": "Tomasz Lind", "role": "design" },
+      { "name": "Kofi Mensah", "role": "developer" },
+      { "name": "Priya Raman", "role": "developer" },
+      { "name": "Noor Haddad", "role": "domain", "domain": "Payment provider and bank feeds" },
+      { "name": "Sam Okafor", "role": "qa" }
+    ],
+    "tagging": [
+      { "about": "Design: layout, copy, visuals, a design frame", "tag": ["Tomasz Lind"] },
+      { "about": "Product: behaviour, scope, what the feature should do", "tag": ["Ines Moreau"] },
+      { "about": "The implementation: how it was built, a technical choice", "tag": ["the developer"] },
+      { "about": "Payments or bank feeds", "tag": ["Noor Haddad"] },
+      { "about": "A mismatch between spec, design and build", "tag": ["Ines Moreau", "Tomasz Lind", "the developer"] }
+    ],
+    "whenUnsure": ["Ines Moreau", "Tomasz Lind", "the developer"],
+    "conventions": [
+      { "topic": "Invoices", "text": "A sent invoice is never edited in place; a correction creates a credit note.", "who": "Ines Moreau", "ticket": "LED-412", "date": "2026-10-02" },
+      { "topic": "Shared components", "text": "Small differences between tables built on the shared table component are accepted.", "who": "Tomasz Lind", "date": "2026-10-20" },
+      { "topic": "Who to tag", "text": "Refund questions go to Noor Haddad as well as Ines Moreau.", "who": "Ines Moreau", "ticket": "LED-455", "date": "2026-10-28" }
+    ],
+    "developerResolution": "the work item's assignee, else the ticket's"
+  },
+  "tracker": {
+    "kind": "jira",
+    "label": "Jira",
+    "site": "acme.example",
+    "project": "LED",
+    "keyPattern": "^[A-Z][A-Z0-9]+-\\d+$",
+    "model": "split",
+    "types": { "tested": ["Story", "Bug"], "work": ["Task", "Rework"], "rework": "Rework", "bug": "Bug", "container": "Epic" },
+    "flow": {
+      "tested": ["Open", "In development", "In test", "Tested", "Released", "Closed"],
+      "work": ["To do", "In development", "In review", "Merged", "Released", "Closed"]
+    },
+    "statuses": { "development": ["In development", "In review"], "merged": ["Merged", "Released", "Closed"], "test": "In test", "tested": "Tested", "ignored": ["Closed", "Released"] },
+    "fields": { "tester": "customfield_10050", "team": "customfield_10001", "readiness": "customfield_10060" },
+    "teamId": "team-payments",
+    "readyValue": "Ready",
+    "fence": "tester-field",
+    "automation": ["Creating a Rework under a story moves the story back to In development and raises its priority."],
+    "notes": ["The Component field (customfield_10070) names the repository; nothing reads it yet."],
+    "connector": "the Jira connector"
+  },
+  "code": {
+    "host": "github",
+    "repos": [
+      { "name": "acme/web", "role": "Web frontend", "prBuild": true },
+      { "name": "acme/api", "role": "Backend", "prBuild": false },
+      { "name": "acme/ios", "role": "iOS app", "prBuild": true }
+    ],
+    "branchPattern": "<work item key in lower case>-<short-description>",
+    "mainBranch": "main",
+    "prFlow": { "draftFirst": true, "review": "One approving review and green checks." },
+    "ci": "Unit tests and the smoke suite on every PR; the regression suite nightly.",
+    "devAgents": "CLAUDE.md in each repository and a shared PR skill",
+    "tests": { "project": "acme/e2e", "inRepo": false, "commits": "person", "cloneRepo": "acme/quality", "cloneSubmodule": "e2e", "cloneInto": "~/code/acme-quality", "temporary": "the team moves its end-to-end tests into the web repository", "style": "page objects from tests/pages, data from fixtures/recipes, no raw selectors in a spec.", "protected": ["the person's own uncommitted specs", "the local `.cache/` folder", "running containers"] }
+  },
+  "environments": [
+    { "id": "local", "kind": "pr", "name": "Local stack", "access": "the compose stack on your machine with the PR branch built", "machine": "dev", "data": "an account created per run", "account": "Run-owned", "appUrlDefault": "https://app.acme.localhost:8443", "needsAccount": false, "rules": ["The run creates its own accounts."] },
+    { "id": "staging", "kind": "shared", "name": "staging", "url": "https://staging.acme.example", "access": "the VPN", "machine": "qa", "data": "the data service, shared profile", "account": "Your own staging account, under the account lock", "rules": ["Never switch the billing plan of a shared account."] }
+  ],
+  "variables": [
+    { "name": "E2E_ENV", "where": "the shell", "purpose": "Which environment a run targets", "secret": false },
+    { "name": "STAGING_EMAIL, STAGING_PASSWORD", "where": ".env.staging in the test project", "purpose": "Your staging account", "secret": true },
+    { "name": "APPIUM_URL", "where": ".env.devices in the test project", "purpose": "The Appium server", "secret": false }
+  ],
+  "testData": {
+    "service": "the data service (a local HTTP service every run starts)",
+    "strategy": "Each scenario gets an account of its own from a recipe; shared accounts hold only reference data nobody changes.",
+    "create": "Through data-service recipes, never by clicking through the app in a setup step.",
+    "cleanup": "The run's account is deleted when the run ends; a failed run keeps it for an hour for inspection.",
+    "leftovers": "Leftovers from earlier runs may be removed without asking, once no running test owns them.",
+    "never": ["The demo account is never used.", "Production is never a test target."],
+    "thirdParty": "integration-only",
+    "portable": true,
+    "envSwitch": "E2E_ENV",
+    "idKinds": ["account", "invoice", "client"]
+  },
+  "stages": {
+    "owners": { "prework": "qa", "pr": "dev", "pr-fix": "dev", "shared": "qa", "shared-fix": "qa", "signoff": "qa" },
+    "negativeControl": "On a PR the merge-base is built and shown to fail; on staging the comment says when no pre-change build exists.",
+    "devMachineLean": true,
+    "reuseFirst": true,
+    "keepPolicy": "A scenario is kept when its failure would lock users out or cost revenue, or when the ticket asks for the test. The developer decides on a PR; QA decides after merge.",
+    "browsers": ["Chromium", "WebKit", "the phone viewport"],
+    "preworkLook": "staging, your own account, read-only",
+    "briefDetail": [
+      { "rule": "reuse", "text": "List them with `npx playwright test --list` and the `@known-defect` tag." },
+      { "rule": "portable", "text": "Each kind of test has a home environment where it must be strongest: smokes on the local stack, regression on staging." }
+    ]
+  },
+  "routing": {
+    "blocker": "A defect is a blocker only when it stops the user from going on with the journey.",
+    "rows": [
+      { "foundAt": "On the PR", "finding": "Inside the work item's scope", "destination": "PR comment, one finding per comment, steps and evidence inline", "also": "Summarised in the ticket comment after merge" },
+      { "foundAt": "On the PR", "finding": "Outside the work item", "destination": "PR comment, marked as outside the change; no ticket filed" },
+      { "foundAt": "After merge", "finding": "Inside the feature", "destination": "A Rework under the ticket, naming the criterion", "also": "The tracker moves the ticket back to In development" },
+      { "foundAt": "After merge", "finding": "Outside the feature", "destination": "A standalone Bug, linked to the ticket" },
+      { "foundAt": "Any", "finding": "A spec ambiguity, or a question for the product owner", "destination": "The ticket comment, by question priority", "also": "Never a ticket", "verdict": "spec-ambiguity" }
+    ],
+    "severity": "QA proposes a severity; priority is left to the product owner."
+  },
+  "reporting": {
+    "language": "English",
+    "brevity": {
+      "ticketComment": { "maxWords": 180, "maxParagraphWords": 60, "maxSentenceWords": 30, "maxQuestions": 4 },
+      "prComment": { "maxWords": 150, "maxParagraphWords": 60, "maxSentenceWords": 30, "maxQuestions": 3 }
+    },
+    "refuseAutomationTalk": true,
+    "templates": [
+      { "type": "Bug", "audience": "product readers", "required": ["Summary", "Environment", "Evidence"],
+        "allowed": ["Summary", "Steps to reproduce", "Environment", "Actual result", "Expected result", "Evidence", "Open questions", "Notes"],
+        "maxWords": 300, "summaryHeading": "Summary", "summaryMaxWords": 25, "noCodeIdentifiers": true,
+        "title": "The problem as a client meets it, never the fix location.", "allowedIdentifiers": ["quoted user-visible text", "the feature flag key"],
+        "mapping": [
+          { "heading": "Summary", "content": "What breaks, and for whom." },
+          { "heading": "Steps to reproduce", "content": "The reproducer's steps, through the app only, from a known state." },
+          { "heading": "Environment", "content": "Environment and address, account (the login is shared on request, never written), build, device and browser, the flag state when it matters." },
+          { "heading": "Actual result", "content": "What happened, with user-visible text quoted." },
+          { "heading": "Expected result", "content": "What should happen, quoting the criterion or the agreed convention." },
+          { "heading": "Evidence", "content": "The video and screenshots, by attachment name." },
+          { "heading": "Open questions", "content": "Critical and high questions only, numbered and tagged." },
+          { "heading": "Notes", "content": "Reproduction rate, severity proposed, where the technical analysis lives." }
+        ] },
+      { "type": "Rework", "audience": "engineers", "required": ["Test notes"], "allowed": ["Summary", "Root cause", "Touchpoints", "Test notes", "Open questions"], "noCodeIdentifiers": false,
+        "mapping": [
+          { "heading": "Summary", "content": "One line: what breaks, and which criterion." },
+          { "heading": "Root cause", "content": "Why it happens, from the reproducer's source reading. Omit it if no one looked; never invent one." },
+          { "heading": "Touchpoints", "content": "The work item or PR that introduced it, and the code involved." },
+          { "heading": "Test notes", "content": "Steps, expected with the criterion, actual, environment, build, reproduction rate, attachments, severity proposed." },
+          { "heading": "Open questions", "content": "Critical and high questions only." }
+        ] }
+    ],
+    "templateSource": "the team's ticket-writing skill",
+    "questionExamples": [
+      { "priority": "critical", "text": "Ines, Tomasz: the currency on a sent invoice changes when the owner changes theirs. Should it?", "why": "a silent data change" },
+      { "priority": "high", "text": "Tomasz: should the reminder date show the client's time zone?", "why": "decides a criterion" },
+      { "priority": "medium", "text": "Kofi: should a second Send while the first is queued be refused? To discuss.", "why": "a refinement" },
+      { "priority": "low", "text": "The PR description links LED-411 instead of LED-412.", "why": "nice to know" }
+    ],
+    "evidence": { "video": "a Full HD video for a UI defect, plus screenshots; traces for an API defect", "where": "Screenshots and videos are attached to the ticket; a PR comment links there." },
+    "never": ["credentials", "customer data", "local file paths", "tool signatures or agent framing"],
+    "unreadablePaths": ["/Users/", "~/", "file://", ".achilles/"]
+  },
+  "posting": {
+    "mode": "confirm",
+    "withoutYes": ["re-test verdicts (fixed, not fixed, partly fixed)", "ticket verdict comments", "new Reworks and Bugs", "their attachments"],
+    "writes": { "qa": ["pr-comment", "ticket-comment", "ticket", "attachment", "transition"], "dev": ["pr-comment"] },
+    "grants": [{ "issueTypes": ["Story", "Bug"], "from": "In test", "to": "Tested", "transition": "Approve" }],
+    "follow": { "reported": true, "reportedHold": true, "headsUp": true, "replies": true },
+    "pollMinutes": 20
+  },
+  "platform": {
+    "targets": [{ "platform": "ios", "device": "iPhone 15", "real": false, "os": "17.5", "capabilities": "tests/capabilities/iphone-15-sim.json", "app": "com.acme.ledgerline" }],
+    "server": "${APPIUM_URL}",
+    "rules": ["One run per device at a time.", "A run resets the app before its first step."]
+  },
+  "rulings": [
+    { "date": "2026-11-03", "who": "Sam Okafor", "topic": "posting", "rule": "posting", "text": "Confirmed and evidenced verdicts post without asking; questions always go through Sam Okafor first.", "quote": "post the verdicts, keep the questions for me" },
+    { "date": "2026-10-14", "who": "Ines Moreau", "topic": "routing", "rule": "blocker", "text": "A defect is a blocker only when it stops the user from going on with the journey." }
+  ],
+  "open": []
+}

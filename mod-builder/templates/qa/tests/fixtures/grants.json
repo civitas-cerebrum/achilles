@@ -1,0 +1,6 @@
+{
+  "note": "The only ticket moves the mod may make. Delete a line to revoke it.",
+  "transitions": [
+    { "issueTypes": ["Story", "Bug"], "from": "Awaiting QA", "to": "QA passed", "transition": "Approve" }
+  ]
+}

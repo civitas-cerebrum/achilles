@@ -1,0 +1,57 @@
+{
+  "mod": { "name": "fixture-qa", "envPrefix": "FIXTURE_QA", "role": "qa", "title": "Fixture QA", "legacyEnv": { "OLD_TRACKER_EMAIL": "TRACKER_EMAIL", "OLD_TRACKER_TOKEN_FILE": "TRACKER_API_TOKEN_FILE" } },
+  "tracker": {
+    "kind": "jira",
+    "label": "Jira",
+    "site": "acme.example",
+    "project": "ACM",
+    "keyPattern": "^[A-Z][A-Z0-9]+-\\d+$",
+    "model": "split",
+    "types": { "tested": ["Story", "Bug"], "work": ["Task"], "rework": "Rework", "bug": "Bug", "container": "Epic" },
+    "fields": { "tester": "customfield_20001", "team": "customfield_20002", "readiness": "customfield_20003" },
+    "teamId": "team-acme",
+    "readyValue": "Ready",
+    "statuses": {
+      "development": ["Building", "Reviewing"],
+      "merged": ["Merged", "Released", "Done"],
+      "test": "Awaiting QA",
+      "tested": "QA passed",
+      "ignored": ["Done", "Released"]
+    }
+  },
+  "code": { "host": "github", "repos": ["acme/web", "acme/api"], "prBuildRepos": ["acme/web"] },
+  "envs": { "pr": { "name": "preview" }, "shared": { "name": "staging" } },
+  "fence": { "by": "tester-field", "tester": null, "assignee": null, "exclude": [] },
+  "stageOwners": { "prework": "qa", "pr": "dev", "pr-fix": "dev", "shared": "qa", "shared-fix": "qa", "signoff": "qa", "ask": "any" },
+  "follow": { "reported": true, "headsUp": true, "replies": true, "mentions": true },
+  "writes": { "qa": ["pr-comment", "ticket-comment", "ticket", "attachment", "transition"], "dev": ["pr-comment"] },
+  "poll": { "minutes": 20 },
+  "listener": { "port": 17091 },
+  "posting": { "mode": "confirm" },
+  "outbound": {
+    "unreadablePaths": ["/Users/", "~/", "file://", ".achilles/", "docs/evidence/"],
+    "refuseAutomationTalk": true,
+    "brevity": {
+      "ticket-comment": { "maxWords": 180, "maxParagraphWords": 60, "maxSentenceWords": 30, "maxQuestions": 4 },
+      "pr-comment": { "maxWords": 150, "maxParagraphWords": 60, "maxSentenceWords": 30, "maxQuestions": 3 }
+    },
+    "templates": {
+      "Bug": {
+        "required": ["Summary", "Environment", "Evidence"],
+        "allowed": ["Summary", "Steps to reproduce", "Environment", "Actual result", "Expected result", "Evidence", "Open questions", "Notes"],
+        "maxWords": 300,
+        "summaryHeading": "Summary",
+        "summaryMaxWords": 25,
+        "noCodeIdentifiers": true
+      },
+      "Rework": {
+        "required": [],
+        "allowed": ["Summary", "Root cause", "Proposed approach", "Test notes", "Open questions"],
+        "maxWords": null,
+        "summaryHeading": null,
+        "noCodeIdentifiers": false
+      }
+    }
+  },
+  "signoff": { "minReceiptScore": 13 }
+}

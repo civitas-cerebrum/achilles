@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "achilles-mod-builder",
+  "version": "0.1.0",
+  "description": "Builds a team's own QA mod on the Achilles method: an interview extracts the team's ticket journey, development workflow, environments, test data, people and report templates into one profile, and a build renders it into a QA pipeline mod and a developer QA-stage mod.",
+  "author": { "name": "Umut Ay Bora" },
+  "repository": "https://github.com/civitas-cerebrum/achilles",
+  "license": "MIT",
+  "keywords": ["qa", "achilles", "workflow", "mod", "generator"],
+  "dependencies": ["achilles@achilles"]
+}
