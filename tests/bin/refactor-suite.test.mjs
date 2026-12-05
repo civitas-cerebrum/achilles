@@ -433,6 +433,13 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   state.files.find((x) => x.path === E('count')).status = 'done';
   assert.deepEqual(boundary(1), { status: 0, kinds: [] });
   closeStage(1);
+  // a suite run recorded at another commit than the stage's head is not the stage's run
+  state.suiteRuns.push({ after: 'stage-1', green: true, passed: 13, failed: [], head: layer });
+  saveState();
+  assert.deepEqual([...new Set(check(root, ['stage', `${R}/state.json`, '1', '--json']).json.findings.map((f) => f.kind))], ['stage-suite']);
+  state.suiteRuns.at(-1).head = st(1).head;
+  saveState();
+  assert.equal(check(root, ['stage', `${R}/state.json`, '1']).status, 0);
 
   // stage 2: two specs done; the third is given up after three rounds and carried to a new stage with its findings
   open(2);

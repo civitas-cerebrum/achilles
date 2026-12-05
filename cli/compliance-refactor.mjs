@@ -786,6 +786,9 @@ function stageFindings(root, state, plan, st, { runDir }) {
     else { const c = changedBetween(root, `${rc}^`, rc); if (c.some((p) => p !== BASELINE_FILE && p !== STRICT_FILE)) bad('retire-not-alone', c.join(', '), 'the retirement is a commit of its own: the baseline removed, the strict record added'); }
     if (strictAt) { try { parseStrict(gitReader(root, tip)(STRICT_FILE)); } catch (e) { bad('strict-invalid', `${STRICT_FILE}: ${e.message}`, 'the strict record is written by `achilles-spec-lint --retire-baseline`, never by hand'); } }
   } else {
+    // a shared piece the run re-planned mid-stage, and the close's removal of support files no spec uses, land on a stage of specs
+    for (const x of (plan && plan.shared) || []) allowed.add(x.home);
+    for (const p of state.removed || []) allowed.add(p);
     const list = stageSpecs(plan, n);
     if (!list.length) bad('stage-empty', `stage ${n}`, 'the plan puts no spec in this stage');
     for (const sp of list) {
@@ -806,9 +809,10 @@ function stageFindings(root, state, plan, st, { runDir }) {
     }
   }
   const stray = changed.filter((p) => !allowed.has(p) && !p.startsWith('docs/evidence/'));
-  if (stray.length) bad('stage-stray', stray.slice(0, 8).join(', '), `stage ${n}'s branch changes only what the stage is about: its specs, the planned homes (stage 0), the baseline, the id index`);
+  if (stray.length) bad('stage-stray', stray.slice(0, 8).join(', '), `stage ${n}'s branch changes only what the stage is about: its specs, the planned homes, support files removed on record, the baseline, the id index`);
   const run = (state.suiteRuns || []).filter((r) => r.after === `stage-${n}`).at(-1);
   const unknown = run ? (run.failed || []).filter((t) => !(state.knownRed || []).includes(t)) : [];
+  if (run && run.head && st.head && run.head !== st.head) bad('stage-suite', `the suite run after stage ${n} is at ${run.head.slice(0, 10)}, the stage ends at ${st.head.slice(0, 10)}`, 'run the suite again at the stage\'s last commit and record it with that head');
   if (!run || !run.green || unknown.length) bad('stage-suite', run ? `the suite run after stage ${n} is ${run.green && !unknown.length ? 'green' : 'red'}` : `no suite run after stage ${n} on record`, 'a stage ends with the whole suite green (every test not recorded as known red), recorded as { "after": "stage-<n>" }');
   for (const [kind, rec, def] of [['report', st.report, `stages/${n}/report.md`], ['pr', st.pr, `stages/${n}/pr.md`]]) {
     const f = path.resolve(root, rec || path.join(runDir, def));
