@@ -61,7 +61,10 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOC = 'skills/achilles-orchestrator/workflows/refactor-suite.md';
 const USAGE = 'compliance-refactor ledger [specs…] [--out <f>] | plan <plan.json> --ledger <f> [--tree [--final]] [--render <f>] | pin <spec> --out <f> [--runner "<cmd>"] [--no-run] | compare <spec> --base <ref> [--was <path>] [--claims <f>] [--plan <f>] | prove <spec> --pin <f> --out <f> [--claims <f>] [--plan <f>] [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>] | restore <spec> --pin <f> | carry <spec> --plan <f> --state <f> [--to <n>] [--ruling "<words>"] | waive <spec> --plan <f> --by "<person>" --ruling "<words>" --reason "<why>" [--lift] | withdraw <spec> --plan <f> --by "<person>" --ruling "<words>" | stage <state.json> <n> | audit <state.json>   (each takes --json)';
 const SPEC_FILE = /\.(spec|test)\.[cm]?[jt]sx?$/;
+const KNOWN_ISSUES = 'tests/e2e/docs/known-issues.md';
 const SKIP_DIRS = new Set(['node_modules', '.git', 'evidence', 'inspect', 'perf', 'test-results', 'playwright-report', '.achilles']);
+/** A spec of the suite in a tree listing: under tests/, a spec or test file, outside the directories the suite skips. */
+const isSuiteSpec = (p) => p.startsWith('tests/') && SPEC_FILE.test(p) && !p.split('/').some((d) => SKIP_DIRS.has(d));
 
 class Usage extends Error {}
 const posix = (p) => p.split(path.sep).join('/');
@@ -452,12 +455,12 @@ function auditCmd(root, a) {
       // the close runs the whole suite; a retire stage after it ends with its own run
       const retireStage = (state.stages || []).filter((x) => x.kind === 'retire').at(-1);
       const closing = last && (last.after === 'close' || (retireStage && last.after === `stage-${retireStage.n}` && (state.suiteRuns || []).some((r) => r.after === 'close' && r.green)));
-      if (!closing || !last.green) bad('suite-not-green', null, last ? `the last suite run (${last.after}) is ${last.green ? 'green' : 'red'}` : 'no suite run on record', 'a run is complete only after the whole suite ran green at the close');
+      if (!closing || !last.green) bad('suite-not-green', null, !last ? 'no suite run on record' : !closing ? `the last suite run is after ${last.after}, not the close` : `the last suite run (${last.after}) is red`, 'a run is complete only after the whole suite ran green at the close');
       for (const f of state.files) if (!['done', 'restored', 'skipped', 'left', 'withdrawn'].includes(f.status)) bad('file-unfinished', f.path, f.status, 'a complete run leaves no file in flight');
       // zero, or the person's waiver: no spec is left at its findings in silence. Every spec at HEAD is linted,
       // whatever the state file and the plan list, so a spec cannot be left out of both to escape the check.
       const specOf = new Map(((plan && plan.specs) || []).map((x) => [x.path, x]));
-      const headSpecs = [...treeAt(root, headSha).keys()].filter((p) => p.startsWith('tests/') && SPEC_FILE.test(p) && !p.split('/').some((d) => SKIP_DIRS.has(d)));
+      const headSpecs = [...treeAt(root, headSha).keys()].filter(isSuiteSpec);
       const atHead = lintFiles(root, headSpecs);
       if (!atHead) bad('lint-not-run', null, 'the lint could not run over the specs at HEAD', 'a run is complete only when the lint shows every spec at zero or waived');
       const named = new Set();
@@ -469,7 +472,8 @@ function auditCmd(root, a) {
       const waived = [...(atHead || [])].some(([p, n]) => n > 0 && (specOf.get(p) || {}).waiver);
       const heldB = blobAt(root, headSha, BASELINE_FILE);
       const heldS = blobAt(root, headSha, STRICT_FILE);
-      if (heldS) { try { parseStrict(gitReader(root, headSha)(STRICT_FILE)); } catch (e) { bad('strict-invalid', null, `${STRICT_FILE}: ${e.message}`, 'the strict record is written by `achilles-spec-lint --retire-baseline`, never by hand'); } }
+      if (heldS) { const p = parseStrict(gitReader(root, headSha)(STRICT_FILE)); if (p.problems) bad('strict-invalid', null, `${STRICT_FILE}: ${p.problems.join('; ')}`, 'the strict record is written by `achilles-spec-lint --retire-baseline`, never by hand'); }
+      if (heldS && [...(atHead || [])].some(([, n]) => n > 0)) bad('retire-not-zero', null, `${STRICT_FILE} is at HEAD while specs have blocking findings`, 'the baseline is retired only at zero, waived specs included');
       if (recordedAtBase && !heldB && !heldS) bad('baseline-removed', null, `HEAD holds neither ${BASELINE_FILE} nor ${STRICT_FILE}`, 'the baseline is lowered, or retired at zero with its strict record; it is never just deleted');
       if (recordedAtBase && !waived) {
         if (heldB || !heldS || !(state.baseline.retired && state.baseline.retired.commit)) bad('baseline-not-retired', null, `${heldB ? `HEAD still holds ${BASELINE_FILE}` : !heldS ? `HEAD holds no ${STRICT_FILE}` : 'no retirement commit on record'}`, 'the suite is at zero: retire the baseline in the last stage (`achilles-spec-lint --retire-baseline`, its commit alone, recorded as baseline.retired), so every later finding fails');
@@ -569,7 +573,7 @@ function auditCmd(root, a) {
   if (!shape.length) {
     // nothing else changed on the branch: the done specs, the planned homes, the baseline, the id index, selector evidence
     const top = tryGit(root, 'rev-parse', '--show-prefix') || '';
-    const allowed = new Set([BASELINE_FILE, INDEX_FILE, STRICT_FILE, '.gitignore', ...(state.removed || []), ...state.files.filter((f) => f.status === 'done' || f.status === 'withdrawn').flatMap((f) => [f.path, f.was].filter(Boolean)), ...((plan && plan.shared) || []).map((s) => s.home)].map((p) => `${top}${p}`));
+    const allowed = new Set([BASELINE_FILE, INDEX_FILE, STRICT_FILE, KNOWN_ISSUES, '.gitignore', ...(state.removed || []), ...state.files.filter((f) => f.status === 'done' || f.status === 'withdrawn').flatMap((f) => [f.path, f.was].filter(Boolean)), ...((plan && plan.shared) || []).map((s) => s.home)].map((p) => `${top}${p}`));
     const changed = (tryGit(root, 'diff', '--name-only', '--no-renames', state.base.commit, 'HEAD') || '').split('\n').filter(Boolean);
     const stray = changed.filter((p) => !allowed.has(p) && !p.startsWith(`${top}docs/evidence/`));
     if (stray.length) bad('unrecorded-change', null, stray.slice(0, 8).join(', '), 'the branch changes a file that is neither a done spec, a planned home, the baseline, the id index nor a removed file on record: every change of a run is recorded, and a config, a fixture or a repository change outside the plan is not a refactor of a spec');
@@ -768,13 +772,15 @@ function stageFindings(root, state, plan, st, { runDir }) {
   const tip = tryGit(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${st.branch}`) || head;
   if (!st.base || !gitOk(root, 'merge-base', '--is-ancestor', st.base, tip)) { bad('stage-base', st.base || '(none)', 'the stage records the commit its branch started from, and the branch holds it'); return out; }
   const prev = (state.stages || []).filter((x) => x.n < n).sort((x, y) => y.n - x.n)[0];
-  const expected = prev ? prev.head : state.base.commit;
-  if (expected && st.base !== expected) bad('stage-not-stacked', `stage ${n} starts at ${st.base.slice(0, 10)}, ${prev ? `stage ${prev.n} ends at` : 'the run started from'} ${expected.slice(0, 10)}`, 'a stage branch starts at the tip of the stage before (stage 0 at the commit the run started from), so it carries only its own work');
+  const full = (sha) => (sha ? tryGit(root, 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`) || sha : sha);
+  const expected = full(prev ? prev.head : state.base.commit);
+  if (expected && full(st.base) !== expected) bad('stage-not-stacked', `stage ${n} starts at ${st.base.slice(0, 10)}, ${prev ? `stage ${prev.n} ends at` : 'the run started from'} ${expected.slice(0, 10)}`, 'a stage branch starts at the tip of the stage before (stage 0 at the commit the run started from), so it carries only its own work');
   if (prev && prev.head && !gitOk(root, 'merge-base', '--is-ancestor', prev.head, tip)) bad('stage-not-stacked', `stage ${prev.n} ends at ${prev.head.slice(0, 10)}, which stage ${n} does not hold`, 'a stage starts from the tip of the stage before, so its pull request carries only its own commits on top');
   const changed = changedBetween(root, st.base, tip);
   const files = new Map(state.files.map((f) => [f.path, f]));
-  const allowed = new Set([BASELINE_FILE, INDEX_FILE, '.gitignore']);
+  const allowed = new Set(st.kind === 'retire' ? [BASELINE_FILE] : [BASELINE_FILE, INDEX_FILE, '.gitignore']);
   if (st.kind === 'shared') {
+    allowed.add(KNOWN_ISSUES);
     if (!(state.sharedReview && state.sharedReview.verdict === 'pass')) bad('shared-unreviewed', 'no passing sharedReview on record', 'the shared layer is committed after a fresh reviewer passed it');
     for (const x of (plan && plan.shared) || []) allowed.add(x.home);
   } else if (st.kind === 'retire') {
@@ -784,11 +790,20 @@ function stageFindings(root, state, plan, st, { runDir }) {
     const rc = state.baseline && state.baseline.retired && state.baseline.retired.commit;
     if (!rc || !gitOk(root, 'merge-base', '--is-ancestor', rc, tip) || gitOk(root, 'merge-base', '--is-ancestor', rc, st.base)) bad('baseline-not-retired', rc || 'no retirement commit on record', 'record the commit of the retirement (state baseline.retired.commit), made on this stage\'s branch');
     else { const c = changedBetween(root, `${rc}^`, rc); if (c.some((p) => p !== BASELINE_FILE && p !== STRICT_FILE)) bad('retire-not-alone', c.join(', '), 'the retirement is a commit of its own: the baseline removed, the strict record added'); }
-    if (strictAt) { try { parseStrict(gitReader(root, tip)(STRICT_FILE)); } catch (e) { bad('strict-invalid', `${STRICT_FILE}: ${e.message}`, 'the strict record is written by `achilles-spec-lint --retire-baseline`, never by hand'); } }
+    if (strictAt) { const p = parseStrict(gitReader(root, tip)(STRICT_FILE)); if (p.problems) bad('strict-invalid', `${STRICT_FILE}: ${p.problems.join('; ')}`, 'the strict record is written by `achilles-spec-lint --retire-baseline`, never by hand'); }
+    // the retirement is at zero: when the stage tip is what the tree holds, every spec is linted
+    if (head && tip === head) {
+      const specs = [...treeAt(root, tip).keys()].filter(isSuiteSpec);
+      const left = [...(lintFiles(root, specs) || [])].filter(([, k]) => k > 0);
+      if (left.length) bad('retire-not-zero', left.map(([p, k]) => `${p} ${k}`).slice(0, 8).join(', '), 'the baseline is retired only when no spec has a blocking finding, waived or not');
+    }
   } else {
-    // a shared piece the run re-planned mid-stage, and the close's removal of support files no spec uses, land on a stage of specs
-    for (const x of (plan && plan.shared) || []) allowed.add(x.home);
-    for (const p of state.removed || []) allowed.add(p);
+    // a shared piece the run re-planned mid-stage, and the close's cleanup, land on a stage of specs with a review of the content at the tip
+    for (const p of state.removed || []) if (!blobAt(root, tip, p)) allowed.add(p);
+    for (const h of st.homes || []) {
+      if (h.verdict === 'pass' && blobAt(root, tip, h.path) === h.objectId) allowed.add(h.path);
+      else bad('home-unreviewed', h.path, `a shared home changed in stage ${n} is committed after a fresh reviewer passed that content (the stage's homes: path, objectId of the content at the tip, verdict, report)`);
+    }
     const list = stageSpecs(plan, n);
     if (!list.length) bad('stage-empty', `stage ${n}`, 'the plan puts no spec in this stage');
     for (const sp of list) {
@@ -812,11 +827,13 @@ function stageFindings(root, state, plan, st, { runDir }) {
   if (stray.length) bad('stage-stray', stray.slice(0, 8).join(', '), `stage ${n}'s branch changes only what the stage is about: its specs, the planned homes, support files removed on record, the baseline, the id index`);
   const run = (state.suiteRuns || []).filter((r) => r.after === `stage-${n}`).at(-1);
   const unknown = run ? (run.failed || []).filter((t) => !(state.knownRed || []).includes(t)) : [];
-  if (run && run.head && st.head && run.head !== st.head) bad('stage-suite', `the suite run after stage ${n} is at ${run.head.slice(0, 10)}, the stage ends at ${st.head.slice(0, 10)}`, 'run the suite again at the stage\'s last commit and record it with that head');
+  if (run && st.head && !run.head) bad('stage-suite', `the suite run after stage ${n} names no commit`, 'record the commit the suite ran at (`head`): it is the stage\'s last commit');
+  if (run && run.head && st.head && full(run.head) !== full(st.head)) bad('stage-suite', `the suite run after stage ${n} is at ${run.head.slice(0, 10)}, the stage ends at ${st.head.slice(0, 10)}`, 'run the suite again at the stage\'s last commit and record it with that head');
   if (!run || !run.green || unknown.length) bad('stage-suite', run ? `the suite run after stage ${n} is ${run.green && !unknown.length ? 'green' : 'red'}` : `no suite run after stage ${n} on record`, 'a stage ends with the whole suite green (every test not recorded as known red), recorded as { "after": "stage-<n>" }');
   for (const [kind, rec, def] of [['report', st.report, `stages/${n}/report.md`], ['pr', st.pr, `stages/${n}/pr.md`]]) {
     const f = path.resolve(root, rec || path.join(runDir, def));
     if (!existsSync(f)) { bad(`stage-${kind}-missing`, rec || path.join(runDir, def), kind === 'report' ? 'a stage ends with a short report: specs done, carried and settled, the baseline counts, the suite run' : 'a stage ends with the text of its pull request: title, base and head branch, what changed and how it was proved'); continue; }
+    if (kind === 'report' && st.head && !readFileSync(f, 'utf8').includes(full(st.head).slice(0, 7))) bad('stage-report-stale', rec || def, `the stage report names the commit the stage ends at (${full(st.head).slice(0, 7)}): a stage that gained commits after its report is closed again (suite run, report, pull request text, this check)`);
     if (kind === 'pr') {
       const t = readFileSync(f, 'utf8');
       if (!t.includes(st.branch)) bad('stage-pr-branch', rec || def, `the pull request text names its head branch (${st.branch})`);

@@ -68,7 +68,7 @@ export function checkPlan(plan, ledger, { tree = null, lint = null, changed = ne
     if (!s.findings) bad('findings-missing', s.path, s.path, 'each spec to refactor lists its blocking findings by rule, as `achilles-spec-lint --json` counts them');
     // while the spec is as the ledger read it the plan states its findings exactly; once it changed, it may only have fewer
     else if (now && !settled && (changed.has(s.path) ? Object.entries(now).some(([k, n]) => n > (s.findings[k] || 0)) : !sameFindings(s.findings, now))) bad('findings-mismatch', s.path, `the plan says ${byRule(s.findings)}, the lint finds ${byRule(now)}`, 'write the findings the lint counts now (`achilles-spec-lint --json <spec>`): the plan is the route to zero for exactly these');
-    if (now && sumOf(now) === 0 && !settled && !(s.carried || []).length) review.push({ kind: 'refactor-clean', id: s.path, text: `${s.path} has no blocking finding`, reason: 'a file with no blocking finding is usually left as it is: say why it is refactored (a judgment rule the lint cannot see)' });
+    if (now && sumOf(now) === 0 && !settled && !(s.carried || []).length && !changed.has(s.path)) review.push({ kind: 'refactor-clean', id: s.path, text: `${s.path} has no blocking finding`, reason: 'a file with no blocking finding is usually left as it is: say why it is refactored (a judgment rule the lint cannot see)' });
     const carried = s.carried || [];
     carried.forEach((c, i) => {
       if (Number.isInteger(s.stage) && c.from >= s.stage) bad('carried-backwards', s.path, `carried from stage ${c.from} to stage ${s.stage}`, 'a spec given up in a stage moves to a later stage');

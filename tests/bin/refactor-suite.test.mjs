@@ -361,10 +361,11 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   };
   const boundary = (n, { green = true, pr = `refactor: stage ${n} of the suite to the test baseline\n\nhead: ${stem}${n}\n` } = {}) => {
     state.suiteRuns = state.suiteRuns.filter((r) => r.after !== `stage-${n}`);
-    state.suiteRuns.push({ after: `stage-${n}`, green, passed: green ? 13 : 12, failed: green ? [] : ['TCTK-0004'] });
+    const at = git(root, 'rev-parse', 'HEAD');
+    state.suiteRuns.push({ after: `stage-${n}`, head: at, green, passed: green ? 13 : 12, failed: green ? [] : ['TCTK-0004'] });
     const dir = path.join(root, R, 'stages', String(n));
     mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, 'report.md'), `# Stage ${n}\n`);
+    writeFileSync(path.join(dir, 'report.md'), `# Stage ${n}\n\nEnds at ${at.slice(0, 7)}.\n`);
     writeFileSync(path.join(dir, 'pr.md'), pr);
     saveState();
     const r = check(root, ['stage', `${R}/state.json`, String(n), '--json']);
@@ -512,6 +513,10 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   Object.assign(state.files.find((x) => x.path === E('empty')), { status: 'withdrawn', commit: gone, reason: 'withdrawn on the person\'s ruling' });
   for (const k of ['pin', 'openFindings']) delete state.files.find((x) => x.path === E('empty'))[k];
   lower('empty');
+  // stage 3 gained commits after it closed: it is closed again at its new head
+  assert.deepEqual(boundary(3).kinds, ['stage-report-stale', 'stage-suite']);
+  delete st(3).head;
+  st(3).status = 'in-progress';
   assert.deepEqual(boundary(3), { status: 0, kinds: [] });
   closeStage(3);
   closeRun();
@@ -541,6 +546,16 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   st(4).status = 'in-progress';
   assert.deepEqual(audit().kinds, ['stage-open']);
   st(4).status = 'closed';
+  // a stage report that does not name the stage's last commit, a suite run that names no commit
+  const report3 = path.join(root, R, 'stages', '3', 'report.md');
+  const report3Was = readFileSync(report3, 'utf8');
+  writeFileSync(report3, '# Stage 3\n');
+  assert.deepEqual(audit().kinds, ['stage-report-stale']);
+  writeFileSync(report3, report3Was);
+  const run4 = state.suiteRuns.find((r) => r.after === 'stage-4');
+  delete run4.head;
+  assert.deepEqual(audit().kinds, ['stage-suite']);
+  run4.head = st(4).head;
   const stagesWere = state.stages;
   delete state.stages;
   assert.ok(audit().kinds.includes('stages-missing'));

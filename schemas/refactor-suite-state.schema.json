@@ -141,7 +141,22 @@
         "pr": { "type": "string", "description": "<run>/refactor/stages/<n>/pr.md: the pull request title and body the person opens" },
         "prUrl": { "type": "string" },
         "approved": { "type": "string", "description": "the person's go-ahead at the stage boundary (standard and stepwise), quoted" },
-        "closedAt": { "type": "string" }
+        "closedAt": { "type": "string" },
+        "homes": {
+          "type": "array",
+          "description": "shared homes changed on a stage of specs (a piece re-planned mid-run, the close's cleanup), each with the fresh reviewer's verdict on the content at the stage tip",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "objectId", "verdict", "report"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "objectId": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
+              "verdict": { "enum": ["pass", "fail"] },
+              "report": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
       }
     },
     "file": {
