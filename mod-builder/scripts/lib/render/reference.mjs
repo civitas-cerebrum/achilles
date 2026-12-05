@@ -1,7 +1,7 @@
 // The generated mod's reference documents: every team fact in prose and tables, each in one file.
 // Generic QA rules stay in Achilles and are cited; nothing here restates them.
 import { STAGES } from '../fields.mjs';
-import { QUESTION_MEANING, STAGE_TITLE, bullets, cite, code, detail, either, filedTemplates, labelled, lines, lookAt, quoted, quotes, stop, table, unnest } from './context.mjs';
+import { QUESTION_MEANING, STAGE_TITLE, bullets, cite, code, containerOf, detail, either, filedTemplates, labelled, lines, lookAt, quoted, quotes, stop, table, unnest } from './context.mjs';
 import { thirdParties } from './skills.mjs';
 
 const machine = (c, owner) => (owner === 'dev' ? `developer${c.hasDev ? ` (the ${c.devName} mod)` : ''}` : 'QA');
@@ -183,7 +183,7 @@ export function tracker(c) {
       `Being built: ${t.statuses.development.join(', ')}. Merged or later: ${t.statuses.merged.join(', ')}.${t.statuses.test ? ` Waiting for QA: ${t.statuses.test}.` : ''}${t.statuses.tested ? ` Passed: ${t.statuses.tested}.` : ''} Left alone: ${t.statuses.ignored.join(', ') || 'none'}.`,
       f.readiness ? `Refinement marks a ticket ready with \`${f.readiness}\` = \`${t.readyValue}\`.` : `There is no readiness field: pre-work starts when a ticket reaches ${t.statuses.development[0]}.`,
       ...(t.notes ?? []),
-      { 'tester-field': `The fence: the ticket's tester (\`${f.tester}\`) is you (\`${env}_TESTER\`, your ${t.label} account id)${options}. Each QA engineer's pipeline sees only their own tickets, so two pipelines never claim the same one.${t.types.container ? ` A ticket without a tester takes the tester of its ${t.types.container}.` : ''}`,
+      { 'tester-field': `The fence: the ticket's tester (\`${f.tester}\`) is you (\`${env}_TESTER\`, your ${t.label} account id)${options}. Each QA engineer's pipeline sees only their own tickets, so two pipelines never claim the same one.${containerOf(p) ? ` A ticket without a tester takes the tester of its ${containerOf(p)}.` : ''}`,
         team: `The fence: every tested ticket of the team${options}. Run one pipeline per team, or two would claim the same ticket.`,
         project: `The fence: every tested ticket of the project${options}. Run one pipeline per project, or two would claim the same ticket.` }[t.fence],
       ...(t.automation ?? []).map((a) => `Automation seen: ${c.lower(a)} The mod never fights it.`),
@@ -382,7 +382,7 @@ export function team(c) {
       `A convention is not a defect waiver for something the ticket's criteria say otherwise. If a ticket's criteria contradict a convention, that is a spec-versus-build question: tag ${either(mismatch, 'and')}.`,
     ]), '',
     '## People', '',
-    table(['Name', 'Role', 'Owns'], p.team.members.map((m) => [m.name, role[m.role], owns(m)])), '',
+    table(['Name', 'Role', 'Owns'], p.team.members.map((m) => [m.name, m.about ? `${role[m.role]}: ${c.lower(m.about)}` : role[m.role], owns(m)])), '',
     `## ${TAG_HEADING}`, '',
     table(['The question is about', 'Tag'], p.team.tagging.map((x) => [x.about, x.tag.map(who).join(', ')])), '',
     `When unsure: ${p.team.whenUnsure.join(', ')}.`,

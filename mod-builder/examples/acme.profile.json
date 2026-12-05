@@ -38,7 +38,8 @@
       { "name": "Kofi Mensah", "role": "developer" },
       { "name": "Priya Raman", "role": "developer" },
       { "name": "Noor Haddad", "role": "domain", "domain": "Payment provider and bank feeds" },
-      { "name": "Sam Okafor", "role": "qa" }
+      { "name": "Sam Okafor", "role": "qa" },
+      { "name": "Lena Brandt", "role": "lead", "about": "reviews how QA works and makes team rulings" }
     ],
     "tagging": [
       { "about": "Design: layout, copy, visuals, a design frame", "tag": ["Tomasz Lind"] },
@@ -166,6 +167,7 @@
           { "heading": "Open questions", "content": "Critical and high questions only." }
         ] }
     ],
+    "noTemplate": ["Task"],
     "templateSource": "the team's ticket-writing skill",
     "questionExamples": [
       { "priority": "critical", "text": "Ines, Tomasz: the currency on a sent invoice changes when the owner changes theirs. Should it?", "why": "a silent data change" },

@@ -55,7 +55,7 @@ test('the field table is well formed', () => {
 });
 
 test('the example profile is complete and consistent', () => {
-  assert.deepEqual(validate(acme()), { ok: true, problems: [], missing: [] });
+  assert.deepEqual(validate(acme()), { ok: true, problems: [], missing: [], questions: [] });
   assert.equal(status(acme()).ready, true);
 });
 

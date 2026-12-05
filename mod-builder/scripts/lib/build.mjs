@@ -75,7 +75,7 @@ function devFiles(c) {
 export function render(profile) {
   const v = validate(profile);
   if (!v.ok) {
-    const what = [...v.missing.map((f) => `${f.path}: not answered`), ...v.problems];
+    const what = [...v.missing.map((f) => `${f.path}: not answered`), ...v.problems, ...v.questions.map((q) => `open question: ${q}`)];
     throw new Error(`The profile is not ready to build (${what.length} problem${what.length === 1 ? '' : 's'}):\n${what.map((x) => `  ${x}`).join('\n')}`);
   }
   const c = context(profile);

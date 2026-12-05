@@ -1,8 +1,10 @@
 # Interview guide
 
-One section per topic of the profile, in the order the session takes them. Each says what the answers are for, where to look before asking, how to open, what to probe, and where teams usually have a gap. The exact fields and their shapes come from `mod-builder fields --topic <id>`; this guide is about how to get good answers.
+One section per topic of the profile, in the order the session takes them. Each says what the answers are for, where to look before asking, how to open, what to probe, and where teams usually have a gap. The exact fields and their shapes come from `mod-builder fields --topic <id>`; this guide is about how to get good answers. The last section says where a fact goes when no field is named for it.
 
-A topic is done when its required fields are saved, the person has heard your summary of it, and nothing in it contradicts an earlier topic.
+A topic is done when its required fields are saved, its open questions (`questions` in `MB status`) are settled with the person, the person has heard your summary of it, and nothing in it contradicts an earlier topic.
+
+Pacing: at most three open questions a turn. A proposed table for the person to confirm or correct (a status flow, the environments, a who-answers table) may come in the same turn; it is not counted as a question.
 
 ## 1. The mod (`mod`)
 
@@ -10,13 +12,15 @@ A topic is done when its required fields are saved, the person has heard your su
 
 **Open with:** "Who will run this: you as QA, your developers before review, or both?" Then the name.
 
+**Then read the machine:** `MB machine <profile>` as soon as `mod.name` is set. It reads, without changing anything, the installed plugins and marketplaces and the setting names (never values) in every `~/.config/*/env`, and proposes `mod.replaces` and `mod.legacyEnv` rows. Put the proposal to the person for a yes: "This machine runs `<plugin@marketplace>`; the new mod replaces it and carries over these settings. Right?" Record what they confirm, drop what they do not. The person is never asked for a setting name, a plugin id or a marketplace name: they cannot know the new names, and the old ones are on disk. Run it on a machine where the earlier set-up is installed; when that is not this one, say so and park the rows.
+
 **Probe:**
 - If QA only: who tests a pull request before it merges today? If nobody, the PR stages are simply off; do not sell a developer mod they did not ask for.
 - If both: are developers willing to wait for a verdict before marking a PR ready? The developer mod warns, it never blocks; say so.
 - Where will the mod live so the team can install it? An organisation repository is the usual answer.
 - Which Claude Code version is the oldest the mods may run on (`mod.minClaudeCode`)? Take the version of the person's own install unless they know of a floor; onboarding refuses anything older.
-- Does this mod replace an earlier pipeline whose machines already have a settings file (`mod.legacyEnv`)? Record each old setting name and what it is called now, so those machines keep working and onboarding renames the entries.
-- Do people already run an earlier plugin this mod replaces (`mod.replaces`)? Read its `.claude-plugin/plugin.json`, its `marketplace.json` and its onboarding script rather than asking: the id is `<plugin name>@<marketplace name>`, `role` says whose machines run it, `settings` maps a saved setting (a plugin setting for a developer mod, a settings-file entry for a QA mod) to the name this mod reads, and `state` is its folder under `.achilles/`. Onboarding then offers, on a yes, to uninstall it and carry its settings over, and says where its run state stays. Leave out an earlier plugin with this mod's own id: a marketplace of the same name with another source is replaced by onboarding's own source check.
+- When both mods are built, the developer mod's name (`mod.devName`): propose the derived `<name>-stage` and record what the person settles on. The play-back names it.
+- Earlier plugins (`mod.replaces`) and old setting names (`mod.legacyEnv`) come from `MB machine`, above. `state` (the earlier plugin's folder under `.achilles/`) is read from its engine, not asked. An earlier mod with this mod's own id is not a `mod.replaces` row: onboarding replaces it in place, and its settings file is this mod's own, so its old names carry over through `mod.legacyEnv`, which `MB machine` proposes.
 
 **Gap to expect:** a name that collides with an existing command. Check the commands the session already has.
 
@@ -46,6 +50,7 @@ A topic is done when its required fields are saved, the person has heard your su
 **Open with:** "When you have a question about how something should look, who do you ask? And about what it should do?"
 
 **Probe:**
+- Roles: one role per person. Someone who sets how QA works or makes team rulings without a product, design or development role is `lead`; put what they do in their own words in `about`. Never guess a title the person did not give.
 - The mismatch case: the spec says one thing, the design another, the build a third. Who is told? The careful default is everyone involved.
 - Domains with an owner: payments, permissions, an integration, a legacy area. Each becomes a tagging row.
 - Who should never be tagged for routine questions (a head of product, a client)?
@@ -62,7 +67,7 @@ A topic is done when its required fields are saved, the person has heard your su
 
 **Look first:** the project's issue types and workflow, and the full history of two finished tickets: every status, who moved it, what was linked.
 
-**Open with:** the history you read. "This one went Open, In development, In test, Tested, Closed, and its code lived on two tasks under it. Is that the normal shape?"
+**Open with:** a ticket's story, before any single question. With the tracker readable, tell the history you read: "This one went Open, In development, In test, Tested, Closed, and its code lived on two tasks under it. Is that the normal shape?" Without it, ask for one: "Take one ticket QA tested recently, start to finish: its type, its statuses in order, where the code lived, and what happened when QA found a defect." One story settles the model, the types, both flows and the rework path; ask afterwards only what it left open, and play the status flow back as a table to confirm.
 
 **Probe:**
 - **Flat or split.** Where are the acceptance criteria, and what is the branch named after? If criteria sit on a story and the branch is named after a task under it, the model is split.
@@ -70,7 +75,9 @@ A topic is done when its required fields are saved, the person has heard your su
 - **Merged.** Which status means "this is on the shared environment now"? Who or what sets it: a person, or the merge itself?
 - **Waiting for QA and passed.** Is there a column for it? What exactly does moving a ticket to "passed" promise the rest of the team?
 - **Rework.** When QA finds a defect in a merged ticket, what is created, under what, and what happens to the parent? Ask what the tracker does by itself: automations that reopen, reassign or reprioritise must be known so the mod never fights them.
+- **Ticket keys.** Record an example key as the person writes it (`ABC-123`); `set` stores an anchored pattern of its shape and shows two keys it matches. Read them back. The project's own prefix is fixed in the pattern only when the person asks for it (then record the pattern itself).
 - **Whose tickets.** Is there a tester field? With more than one QA engineer the fence must be per person, or two pipelines claim the same ticket.
+- **Container.** With the fence on the tester field, ask it directly: "When a ticket has no tester of its own, does it take the tester of its parent container, an epic say?" Record the container's issue type, or `none`. Until it is answered the check holds it as an open question.
 - **Left alone.** Which statuses and issue types should the mod ignore completely?
 - **Other facts.** A field nobody reads yet, the values of the readiness field, a board quirk: `tracker.notes`, one line each.
 
@@ -135,7 +142,7 @@ A topic is done when its required fields are saved, the person has heard your su
 
 **For:** which machine runs each stage, and the rules every run carries.
 
-**Open with:** a picture of the six stages against their ticket journey, using their status names: pre-work when a ticket is ready; the PR build tested before review; a fix re-tested on the PR; confirmation after merge; a rework confirmed; sign-off. "Which of these do you want, and who should run each?"
+**Open with:** a picture of the six stages against their ticket journey, as a table to confirm, using their status names: pre-work when a ticket is ready; the PR build tested before review; a fix re-tested on the PR; confirmation after merge; a rework confirmed; sign-off. "Which of these do you want, and who should run each?"
 
 **Probe:**
 - Pre-work: would the product owner welcome questions at refinement, or is that too early for this team?
@@ -146,6 +153,7 @@ A topic is done when its required fields are saved, the person has heard your su
 - Browsers and viewports a verdict must cover.
 - Pre-work: may it look at the current UI, and where (an environment and an account, read-only)?
 - Additions to a brief rule: the command that lists existing tests, a sentinel tag, where each kind of test must be strongest. Each is one `stages.briefDetail` line naming the rule; it reaches the QA and the developer brief alike, so it must make sense without the reference files.
+- What starts each stage: see the last section. The triggers follow from the tracker statuses and the developer's hand-over; play them back, do not record them.
 
 **Gap to expect:** a stage owned by a role the mod is not built for. The check refuses it; either add the role or switch the stage off.
 
@@ -170,17 +178,20 @@ A topic is done when its required fields are saved, the person has heard your su
 
 **For:** the defect-tickets reference, the report shape, and the gate that checks every draft.
 
-**Look first:** issue templates, a ticket-writing skill, three well-written recent bugs and one rework.
+**Look first:** issue templates, a ticket-writing skill, three well-written recent bugs and one rework. For every type, propose the headings from what you read; do not infer which are required.
 
 **Open with:** "Show me a bug report you were glad to receive."
 
 **Probe:**
-- Per template: the headings, which are required, any length cap, and who reads it. A bug read by product people carries no code identifiers; the technical analysis goes on the work item or the PR.
-- Per heading: what should QA put there? That mapping is what makes a generated ticket read like one of theirs. Ask how the title is written too, and, where code identifiers are banned, what is still allowed (quoted UI text, a flag key).
+- Which types: one template for every ticket type the mod files or developers file under the tested ticket (the defect type, the rework type, each work type). Read the team's template for each (or two real tickets of the type) and propose its headings from it.
+- Per template, two questions, asked apart. "Which headings must a ticket of this type have, so that the mod refuses to file it without them?" (`required`). "Which may it have?" (`allowed`, the required ones included). A heading marked "only if …" is allowed, not required. Then who reads it, any word cap, and the title. A bug read by product people carries no code identifiers; the technical analysis goes on the work item or the PR.
+- Per heading: what should QA put there (`mapping`, rows of `{ "heading", "content" }`)? That mapping is what makes a generated ticket read like one of theirs. A cap on one heading ("at most 60 words", "six steps at most") goes at the start of that heading's content. Where code identifiers are banned, what is still allowed (quoted UI text, a flag key)?
+- A type the person says has no template: record it in `reporting.noTemplate`. A work or rework type with neither is an open question in the check, so no type is left silently unchecked.
 - Length: comments a reader finishes in under a minute. Bring the defaults (180 words for a ticket comment, 150 for a PR comment, four and three questions) and ask whether theirs should be tighter.
 - Questions: explain the four priorities. Only critical and high questions are asked; medium ones become notes for the developer; low ones plain notes. Ask whether that matches how much the product owner wants to be asked, and collect one real question per priority from past comments: those examples calibrate every later classification.
 - Evidence: what a defect needs, and where it goes so every reader can open it.
-- Never: credentials, customer data, local paths, tool signatures. And which paths no reader can open.
+- Never: credentials, customer data, local paths, tool signatures.
+- Paths no reader can open: the gate always refuses the machine-local ones (`/Users/`, `/home/`, `~/`, `file://`, `C:\`, `.achilles/`). Ask only for the team's additions, as literal fragments: "Which folders of the test project can readers not open? For example `tests/e2e/` or `docs/evidence/`." A sentence is refused.
 
 **Gap to expect:** no template at all. Offer a plain one (summary, steps, environment, actual, expected, evidence, open questions, notes) and record that the team accepted it.
 
@@ -194,7 +205,7 @@ A topic is done when its required fields are saved, the person has heard your su
 - Start in confirm mode. After the first week teams usually let confirmed, evidenced verdicts and defects post without a yes, and keep questions held. Record whatever they choose as a ruling, with the name.
 - What each machine may send: a developer's machine usually posts PR comments only.
 - Ticket moves: name each one exactly (issue types, from, to, the transition's name in the tracker). Anything not listed is refused. Sub-items are normally never moved.
-- Following: tickets the person reported, a heads-up for everything entering the test column, replies and mentions. On a ticket followed only because the person reported it, should every write still wait for their yes (`posting.follow.reportedHold`)?
+- Following: tickets the person reported, a heads-up for everything entering the test column, replies on tickets the mod wrote on (`posting.follow.replies`), and mentions of the person anywhere else (`posting.follow.mentions`). Replies and mentions are two decisions: ask both; an unanswered mentions follows replies. On a ticket followed only because the person reported it, should every write still wait for their yes (`posting.follow.reportedHold`)?
 - How often the watcher looks.
 
 **Gap to expect:** a wish for full automation on day one. Say what the gate does and does not check; let them widen it after they have read a week of drafts.
@@ -214,3 +225,17 @@ Only when the product has an iOS or Android app.
 - Device rules: what a run resets, which system prompts it may accept (none by default), who may use a real device and when.
 
 **Gap to expect:** no device at hand. Record the target the team intends, and say in the hand-over that native runs were not proven.
+
+## Said, with no field of its own
+
+People say things the profile has no field for. Each has a place; use it rather than inventing one.
+
+| What was said | Where it goes |
+| --- | --- |
+| What starts each stage ("the PR test starts when the developer hands over", "sign-off needs every work item merged") | Nowhere new: the triggers follow from `tracker.statuses`, the readiness field and the developer's hand-over. Play them back as a table. A trigger the statuses cannot express goes in `tracker.notes`, with an open question (`MB open`) saying how the mod will behave instead. |
+| The shape of a verdict comment ("verdict first, one line per failure with its key, everything else passes") | Nowhere: it is the report shape the mod already enforces (`reference/report.md`, "Brief and to the point"). Confirm it. A rule the team adds to it is one `stages.briefDetail` row on the `drafts` rule. |
+| A word cap on one heading of a template ("at most 60 words", "six steps") | The start of that heading's `mapping` content. Only the summary heading's cap is enforced by the gate (`summaryHeading`, `summaryMaxWords`); say so. |
+| Rules about the conventions file itself ("a later answer replaces an earlier one", "it overrides the routing table", "a convention never waives a criterion") | Nowhere: every built conventions file states these three. Confirm them. Any other rule about it is a ruling (`MB rule`) on `tagging`. |
+| A definition the team uses ("confirmed means…", "the test when unsure is…") | A ruling with the person's words as `--quote`, cited on the rule it settles. |
+| How an integration is used beyond its test service ("we read it as an oracle") | That integration's `note`. |
+| A per-person filter (keys someone tests by hand) | Nowhere: every QA engineer sets their own exclude list at onboarding. |

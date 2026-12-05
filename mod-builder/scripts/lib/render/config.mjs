@@ -1,5 +1,7 @@
 // The profile as the files the engines read. Shape: docs/config-contract.md.
 
+import { containerOf, mentionsOn, unreadable } from './context.mjs';
+
 // The Claude Code version the mod templates were proven on; a profile's mod.minClaudeCode replaces it.
 export const MIN_CLAUDE_CODE = '2.1.292';
 export const ACHILLES = { name: 'achilles', repo: 'civitas-cerebrum/achilles' };
@@ -28,7 +30,7 @@ export function pipeline(c) {
       project: t.project ?? null,
       keyPattern: t.keyPattern,
       model: t.model,
-      types: { tested: t.types.tested, work: c.work, rework: t.types.rework ?? null, bug: t.types.bug, container: t.types.container ?? null },
+      types: { tested: t.types.tested, work: c.work, rework: t.types.rework ?? null, bug: t.types.bug, container: containerOf(p) },
       fields: { tester: t.fields?.tester ?? null, team: t.fields?.team ?? null, readiness: t.fields?.readiness ?? null },
       teamId: t.teamId ?? null,
       readyValue: t.readyValue ?? null,
@@ -45,13 +47,13 @@ export function pipeline(c) {
       by: t.fence, tester: null, assignee: null, exclude: [],
     },
     stageOwners: { ...c.owners, ask: 'any' },
-    follow: { reported: p.posting.follow.reported, headsUp: p.posting.follow.headsUp, replies: p.posting.follow.replies, mentions: p.posting.follow.replies },
+    follow: { reported: p.posting.follow.reported, headsUp: p.posting.follow.headsUp, replies: p.posting.follow.replies, mentions: mentionsOn(p) },
     writes: { qa: p.posting.writes?.qa ?? [], dev: p.posting.writes?.dev ?? [] },
     poll: { minutes: p.posting.pollMinutes },
     listener: { port: 17091 },
     posting: { mode: p.posting.mode },
     outbound: {
-      unreadablePaths: p.reporting.unreadablePaths,
+      unreadablePaths: unreadable(p),
       refuseAutomationTalk: p.reporting.refuseAutomationTalk,
       brevity: { 'ticket-comment': limits.ticketComment, 'pr-comment': limits.prComment },
       templates: Object.fromEntries(p.reporting.templates.map((x) => [x.type, {
@@ -77,7 +79,8 @@ export function testProject(c) {
     name: tests.project,
     dirName: tests.dirName ?? (path ? path.split('/').filter(Boolean).at(-1) : null),
     clone: repo ? { repo, submodule: tests.cloneSubmodule ?? null, into: tests.cloneInto ?? `~/${repo.split('/')[1]}` } : null,
-    temporary: tests.temporary ?? null,
+    // "until X" in the profile reads "until until X" where the text says "until": the word is the renderer's.
+    temporary: tests.temporary ? tests.temporary.replace(/^\s*until\s+/i, '') : null,
   };
 }
 

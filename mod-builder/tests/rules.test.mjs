@@ -79,7 +79,7 @@ test('a ruling in the first person is refused; a named one is cited, with its wo
 });
 
 test('defect templates: only the types QA files, only rows with content, the title and what is still allowed', () => {
-  const p = variant((x) => { x.reporting.templates.push({ type: 'Task', audience: 'engineers', required: [], allowed: ['Summary', 'Context'], noCodeIdentifiers: false }); });
+  const p = variant((x) => { x.reporting.templates.push({ type: 'Task', audience: 'engineers', required: [], allowed: ['Summary', 'Context'], noCodeIdentifiers: false }); delete x.reporting.noTemplate; });
   assert.deepEqual(validate(p).problems, []);
   const d = files(p)['acme-qa/reference/defect-tickets.md'];
   assert.doesNotMatch(d, /## Task/);

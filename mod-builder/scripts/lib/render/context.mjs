@@ -1,5 +1,5 @@
 // Everything the renderers derive from a valid profile, computed once.
-import { STAGES } from '../fields.mjs';
+import { MACHINE_LOCAL_PATHS, STAGES, devModName } from '../fields.mjs';
 
 export const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const upper = (s) => s.replace(/-/g, '_').toUpperCase();
@@ -82,13 +82,20 @@ export const stop = (s) => (/[.!?]$/.test(s.trim()) ? s : `${s}.`);
 // Where pre-work may look, without a second "read-only": the sentence it lands in already says so.
 export const lookAt = (p) => (p.stages.preworkLook ?? '').replace(/(^|,\s*|\s+)read-only\b\.?/gi, '').replace(/^[,\s]+|[,\s]+$/g, '') || null;
 
+// The container type a ticket without a tester inherits its tester from; null when there is none ("none" answered).
+export const containerOf = (p) => (p.tracker.types.container && p.tracker.types.container.toLowerCase() !== 'none' ? p.tracker.types.container : null);
+// Whether mentions of the person are raised: its own answer, else the replies answer.
+export const mentionsOn = (p) => p.posting.follow.mentions ?? p.posting.follow.replies;
+// The fragments the outbound gate refuses: the machine-local ones every team needs, then the team's own.
+export const unreadable = (p) => [...new Set([...MACHINE_LOCAL_PATHS, ...(p.reporting.unreadablePaths ?? [])])];
+
 export const STAGE_TITLE ={ prework: 'Pre-work', pr: 'Test the PR build', 'pr-fix': 'Fix on the PR', shared: 'Confirm after merge', 'shared-fix': 'Rework after merge', signoff: 'Sign-off' };
 
 export function context(p) {
   const roles = p.mod.roles;
   const both = roles.includes('qa') && roles.includes('dev');
   const qaName = p.mod.name;
-  const devName = both ? `${p.mod.name}-stage` : p.mod.name;
+  const devName = devModName(p);
   const t = p.tracker;
   const envOf = (kind) => p.environments.filter((e) => e.kind === kind);
   const sharedEnv = envOf('shared')[0] ?? null;

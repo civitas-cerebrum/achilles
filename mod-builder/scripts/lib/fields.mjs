@@ -7,12 +7,68 @@
 //   ask       the question, as the interviewer would put it
 //   discover  where to look before asking (the interviewer proposes what it found; it asks only the rest)
 //   lands     what the answer becomes in the generated mod
+//   normalize (optional) turns a typed answer into the stored value { value, samples? }, or throws with what to type
+//             instead; `set` echoes what it stored (see tracker.keyPattern)
+//   item      (lists) a pattern every entry must match, explained by `itemHint`
 
 const has = (p, platform) => (p.product?.platforms ?? []).some((x) => platform.includes(x));
 const jira = (p) => p.tracker?.kind === 'jira';
 const split = (p) => p.tracker?.model === 'split';
 const role = (p, r) => (p.mod?.roles ?? []).includes(r);
 const owned = (p, r) => Object.values(p.stages?.owners ?? {}).includes(r);
+
+// The developer mod's name when the profile does not name it: beside a QA mod, the QA mod's name with "-stage".
+export const devModName = (p) => p.mod?.devName ?? ((p.mod?.roles ?? []).includes('qa') && (p.mod?.roles ?? []).includes('dev') ? `${p.mod?.name}-stage` : p.mod?.name);
+
+// Path fragments no reader of a post can open, on any team: home folders, file links, a Windows drive, and the run
+// state Achilles keeps in the workspace. The outbound gate always refuses them; reporting.unreadablePaths adds the
+// team's own (folders of a test project its readers cannot open).
+export const MACHINE_LOCAL_PATHS = ['/Users/', '/home/', '~/', 'file://', 'C:\\', '.achilles/'];
+// One literal fragment: no spaces, at most 80 characters (a sentence has spaces).
+const FRAGMENT = /^\S{1,80}$/;
+
+// tracker.keyPattern from what the person typed. An example key ("ABC-123", "#42", "123") becomes an anchored pattern
+// of its shape: letters as [A-Z] (keys are matched upper-cased), the project's own prefix not baked in. A regular
+// expression is anchored when it is not. Returns { value, samples: two keys it matches }, or throws with what to type.
+const KEY_SAMPLES = ['ABC-123', 'QA-7', 'PROJ2-4521', 'X-1', 'ABC_123', '#123', '#7', '123', '4521'];
+// A string a simple pattern matches: literals, escapes (\d, \w), classes ([A-Z0-9]) and quantifiers (+ * ? {n}),
+// each repeated `n` times where it may repeat. Anything fancier yields a string that may not match; the caller tests.
+function sampleOf(pattern, n) {
+  const src = pattern.replace(/^\^/, '').replace(/\$$/, '');
+  const DIGITS = '4521';
+  let out = '';
+  for (let i = 0; i < src.length;) {
+    let unit;
+    if (src[i] === '\\') { const e = src[i + 1]; unit = e === 'd' ? 'd' : e === 'w' ? 'w' : `=${e}`; i += 2; }
+    else if (src[i] === '[') { const end = src.indexOf(']', i); unit = `=${src[i + 1] === '^' ? 'Q' : src[i + 1]}`; i = end < 0 ? src.length : end + 1; }
+    else if ('()|'.includes(src[i])) { i += 1; continue; }
+    else { unit = `=${src[i]}`; i += 1; }
+    let times = 1;
+    if (src[i] === '+') { times = n; i += 1; } else if (src[i] === '*') { times = n - 1; i += 1; } else if (src[i] === '?') { times = 1; i += 1; }
+    else if (src[i] === '{') { const m = src.slice(i).match(/^\{(\d+)(?:,(\d*))?\}/); if (m) { times = Number(m[1]) || 1; i += m[0].length; } }
+    for (let k = 0; k < times; k += 1) out += unit === 'd' ? DIGITS[(k + n) % DIGITS.length] : unit === 'w' ? 'A' : unit.slice(1);
+  }
+  return out;
+}
+export function keyPattern(raw) {
+  const v = String(raw ?? '').trim();
+  const hint = 'an example key such as ABC-123, or a regular expression such as ^[A-Z][A-Z0-9]+-\\d+$';
+  if (!v) throw new Error(`Type ${hint}`);
+  let pattern;
+  let example = null;
+  const ex = v.match(/^([A-Za-z][A-Za-z0-9]*)([-_])(\d+)$/);
+  if (ex) { example = v.toUpperCase(); pattern = `^[A-Z][A-Z0-9]${ex[1].length > 1 ? '+' : '*'}${ex[2]}\\d+$`; }
+  else if (/^#\d+$/.test(v)) { example = v; pattern = '^#\\d+$'; }
+  else if (/^\d+$/.test(v)) { example = v; pattern = '^\\d+$'; }
+  else {
+    try { new RegExp(v); } catch (err) { throw new Error(`"${v}" is neither an example key nor a valid regular expression (${err.message}). Type ${hint}`); }
+    pattern = `${v.startsWith('^') ? '' : '^'}${v}${/(^|[^\\])\$$/.test(v) ? '' : '$'}`;
+  }
+  const re = new RegExp(pattern);
+  const samples = [...new Set([example, sampleOf(pattern, 1), sampleOf(pattern, 3), ...KEY_SAMPLES].filter((k) => k && re.test(k)))].slice(0, 2);
+  if (!samples.length) throw new Error(`${pattern} matches none of the usual key shapes (${KEY_SAMPLES.slice(0, 3).join(', ')}, …). Type ${hint}`);
+  return { value: pattern, samples };
+}
 
 export const TOPICS = [
   ['mod', 'The mod', 'What is being built, for whom, and under which name.'],
@@ -55,20 +111,23 @@ export const FIELDS = [
     lands: 'Which mods are built: the QA mod, the developer mod' },
   { path: 'mod.devCommand', topic: 'mod', type: 'string', pattern: /^[a-z][a-z0-9-]*$/, required: (p) => role(p, 'dev'),
     ask: 'Which slash command should developers type to hand a PR over? (`qa` is the usual one.)', lands: 'The developer mod\'s command' },
+  { path: 'mod.devName', topic: 'mod', type: 'string', pattern: /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/, required: false,
+    ask: 'What should the developer mod be called? Propose the derived name (the mod\'s name with "-stage" when both mods are built) and record it once the person agrees or picks another.',
+    lands: 'The developer mod\'s plugin name, run-state folder and settings folder. Default: the derived name; the play-back names it either way' },
   { path: 'mod.marketplace', topic: 'mod', ...opt, ask: 'Where will the mod be hosted (an owner/repository the team can install from)?', lands: 'Install lines in the readme and onboarding; the developer onboarding installs from it and checks read access to it' },
   { path: 'mod.minClaudeCode', topic: 'mod', type: 'string', pattern: /^\d+\.\d+\.\d+$/, required: false,
     ask: 'Which Claude Code version is the oldest the mods may run on (x.y.z)?', discover: '`claude --version` on a machine where the team\'s plugins work; the version Achilles asks for.',
     lands: 'Onboarding refuses an older Claude Code; setup prerequisites. Default: the version the mod templates were proven on' },
   { path: 'mod.legacyEnv', topic: 'mod', type: 'rows', required: false,
     cols: { from: { type: 'string', pattern: /^[A-Z][A-Z0-9_]*$/ }, to: { type: 'string', pattern: /^[A-Z][A-Z0-9_]*$/ } },
-    ask: 'Does this mod replace an earlier pipeline whose machines already have a settings file? Which setting names did it use, and what is each called now?',
-    discover: 'The earlier pipeline\'s settings file (`~/.config/<name>/env`) and its onboarding script.',
+    ask: 'Never asked of the person: `mod-builder machine <profile>` reads the setting names in this mod\'s own settings file (`~/.config/<mod name>/env`, left by an earlier mod of the same name) and proposes each old name with the name this mod reads now. Propose the rows for a yes.',
+    discover: '`mod-builder machine <profile>` (setting names only, never values).',
     lands: 'The engine reads an old name while the new one is unset; onboarding rewrites the file to the new names' },
   { path: 'mod.replaces', topic: 'mod', type: 'rows', required: false,
     cols: { plugin: { type: 'string', pattern: /^[\w.-]+@[\w.-]+$/ }, role: { type: 'enum', of: ['qa', 'dev'] },
       settings: { type: 'map', required: false }, state: { type: 'string', pattern: /^[\w.-]+$/, required: false } },
-    ask: 'Do people already run an earlier plugin that this mod replaces? For each: its id (plugin@marketplace), whether QA engineers or developers run it, which of its saved settings now have another name (old name to new name), and the folder under .achilles/ where it kept its run state.',
-    discover: 'The earlier plugin\'s .claude-plugin/plugin.json (its name and userConfig keys), its marketplace.json (the marketplace name), its onboarding script (the settings file and the keys it writes), and where its engine writes run state.',
+    ask: 'Which installed plugins does this mod replace? `mod-builder machine <profile>` proposes the rows (exact plugin@marketplace ids, whose machines run each, its saved setting names under the names this mod reads); the person says yes or drops a row. The folder under .achilles/ where it kept its run state is read from the plugin\'s engine, not asked.',
+    discover: '`mod-builder machine <profile>`; the earlier plugin\'s engine for where it writes run state.',
     lands: 'Onboarding, on a yes, uninstalls the earlier plugin, carries its saved settings over under their new names and says where its run state stays (never moved, never deleted)' },
 
   // ── product
@@ -96,8 +155,8 @@ export const FIELDS = [
   // ── team
   { path: 'team.name', topic: 'team', type: 'string', required: true, ask: 'What is the team called?', discover: 'The board name, the tracker\'s team field.', lands: 'Conventions file name, references' },
   { path: 'team.members', topic: 'team', type: 'rows', min: 1, required: true,
-    cols: { name: str, role: { type: 'enum', of: MEMBER_ROLES }, domain: opt },
-    ask: 'Who is on the team? For each: name and role (product owner, designer, developer, QA, lead), and any domain they own.',
+    cols: { name: str, role: { type: 'enum', of: MEMBER_ROLES }, about: opt, domain: opt },
+    ask: 'Who is on the team? For each: name; role (product owner, designer, developer, QA, lead for someone who sets how QA works or makes team rulings, domain owner); what they do in their own words when the role alone does not say it (`about`, for example "reviews how QA works and makes team rulings"); and any domain they own.',
     discover: 'Recent tickets\' assignees and reporters, the board\'s people, CODEOWNERS.', lands: 'Who-to-tag table; mentions are resolved by name at post time, never from a guessed account id' },
   { path: 'team.tagging', topic: 'team', type: 'rows', min: 1, required: true, cols: { about: str, tag: { type: 'list' } },
     ask: 'When QA has a question, who answers it? One line per kind: design, product behaviour, the implementation, a mismatch between spec, design and build, and any domain with its own owner.',
@@ -118,7 +177,9 @@ export const FIELDS = [
   { path: 'tracker.label', topic: 'tracker', type: 'string', required: true, ask: 'What does the team call it in conversation?', lands: 'Prose in skills and messages' },
   { path: 'tracker.site', topic: 'tracker', type: 'string', required: jira, ask: 'Its site address?', discover: 'Ticket links in PRs.', lands: 'Watcher config' },
   { path: 'tracker.project', topic: 'tracker', type: 'string', required: jira, ask: 'The project key?', discover: 'Ticket keys.', lands: 'Watcher queries' },
-  { path: 'tracker.keyPattern', topic: 'tracker', type: 'string', required: true, ask: 'What does a ticket key look like (for example ABC-123)?', discover: 'Branch names, PR titles.', lands: 'Ticket detection in branches, PRs and text' },
+  { path: 'tracker.keyPattern', topic: 'tracker', type: 'string', required: true, normalize: keyPattern,
+    ask: 'What does a ticket key look like? Record an example key (ABC-123) or a regular expression. An example is stored as an anchored pattern of its shape, without the project\'s own prefix; type the pattern (^ABC-\\d+$) only when the person wants the prefix fixed. `set` shows the stored pattern and two keys it matches: read them back.',
+    discover: 'Branch names, PR titles.', lands: 'Ticket detection in branches, PRs and text' },
   { path: 'tracker.model', topic: 'tracker', type: 'enum', of: ['split', 'flat'], required: true,
     ask: 'Does one ticket carry both the acceptance criteria and the pull request (flat), or do criteria sit on a parent (a story) and developers work on items under it (split)?',
     discover: 'A recent finished ticket: where the criteria are, what the branch is named after.', lands: 'Stage choice' },
@@ -126,7 +187,9 @@ export const FIELDS = [
   { path: 'tracker.types.work', topic: 'tracker', type: 'list', min: 1, required: split, ask: 'Which issue types do developers branch from, under those?', lands: 'Stage choice' },
   { path: 'tracker.types.rework', topic: 'tracker', ...opt, ask: 'When QA finds a defect in a ticket after merge, which issue type does it become (a rework item under the ticket)?', lands: 'Routing, stage choice' },
   { path: 'tracker.types.bug', topic: 'tracker', type: 'string', required: true, ask: 'And a defect outside the ticket\'s feature: which type is filed?', lands: 'Routing, templates' },
-  { path: 'tracker.types.container', topic: 'tracker', ...opt, ask: 'Is a tester ever set on a larger item (an epic) and meant for everything under it?', lands: 'Tester inheritance' },
+  { path: 'tracker.types.container', topic: 'tracker', ...opt,
+    ask: 'When a ticket has no tester of its own, does it take the tester of its parent container (an epic, say)? Record the container\'s issue type (Epic), or "none" when it does not. Ask it directly whenever the fence is by tester field; the check holds it as an open question until it is answered.',
+    lands: 'Tester inheritance: a ticket without a tester is fenced by its container\'s tester. "none": no inheritance' },
   { path: 'tracker.flow.tested', topic: 'tracker', type: 'list', min: 2, required: true, ask: 'Walk a tested ticket through its statuses, first to last.', discover: 'The board\'s columns; the workflow of a recent ticket.', lands: 'Lifecycle reference' },
   { path: 'tracker.flow.work', topic: 'tracker', type: 'list', min: 2, required: split, ask: 'And a work item under it?', lands: 'Lifecycle reference' },
   { path: 'tracker.statuses.development', topic: 'tracker', type: 'list', min: 1, required: true, ask: 'Which statuses mean the change is being built or reviewed (a PR may be open)?', lands: 'PR-stage trigger' },
@@ -136,7 +199,8 @@ export const FIELDS = [
   { path: 'tracker.statuses.ignored', topic: 'tracker', type: 'list', required: true, ask: 'Which statuses mean the mod should leave a ticket alone?', lands: 'Watcher queries' },
   { path: 'tracker.fields.tester', topic: 'tracker', ...opt, ask: 'Is there a field naming the ticket\'s tester? (Its id, if the tracker has custom fields.)', discover: 'A recent ticket\'s fields through the tracker connector.', lands: 'The fence: each QA engineer sees only their tickets' },
   { path: 'tracker.fields.team', topic: 'tracker', ...opt, ask: 'Is there a team field, and what is this team\'s value in it?', lands: 'Watcher queries' },
-  { path: 'tracker.teamId', topic: 'tracker', type: 'string', required: (p) => Boolean(p.tracker?.fields?.team), ask: 'This team\'s value in the team field?', lands: 'Watcher queries' },
+  { path: 'tracker.teamId', topic: 'tracker', type: 'string', required: (p) => Boolean(p.tracker?.fields?.team), ask: 'This team\'s value in the team field? It is an id, not the team\'s name.', discover: 'Read one of the team\'s tickets through the connector (or its JSON view in the browser) and take the id inside the team field.', lands: 'Watcher queries' },
+  { path: 'tracker.wholeProject', topic: 'tracker', type: 'bool', required: false, ask: 'With no team field: is the whole project this team\'s, so that every ticket of the project entering the test column is theirs to hear about?', lands: 'Watcher queries: the test column is the project\'s, not a team\'s' },
   { path: 'tracker.fields.readiness', topic: 'tracker', ...opt, ask: 'How does refinement mark a ticket ready: a field, a status, a label?', lands: 'Pre-work trigger' },
   { path: 'tracker.readyValue', topic: 'tracker', type: 'string', required: (p) => Boolean(p.tracker?.fields?.readiness), ask: 'Which value of that field means ready?', lands: 'Pre-work trigger' },
   { path: 'tracker.fence', topic: 'tracker', type: 'enum', of: ['tester-field', 'team', 'project'], required: true,
@@ -167,7 +231,7 @@ export const FIELDS = [
   { path: 'code.tests.cloneSubmodule', topic: 'code', ...opt, ask: 'Is the test project a submodule of that repository? Its path inside it.', discover: '`.gitmodules` of that repository.', lands: 'Onboarding initialises it after the clone' },
   { path: 'code.tests.cloneInto', topic: 'code', ...opt, ask: 'Where should onboarding clone it by default (a path; ~ is the home folder)?', lands: 'The clone step\'s proposed folder. Default: ~/<repository name>' },
   { path: 'code.tests.temporary', topic: 'code', ...opt,
-    ask: 'Is running QA from that test project a temporary arrangement? If so, until what (for example "the team aligns on a testing framework")?',
+    ask: 'Is running QA from that test project a temporary arrangement? If so, until what (for example "the team aligns on a testing framework"; a leading "until" is dropped)?',
     lands: 'The developer mod says so in its brief, pane, setup, readme and onboarding, and that the handover stays the same when it changes' },
   { path: 'code.tests.style', topic: 'code', ...opt, ask: 'How is a test written in that project (its step style, its fixtures), so a kept test reads like the rest?', discover: 'Three existing specs; the fixtures folder; a contributing guide.', lands: 'The spec-style rule in every brief; where a kept test lands' },
   { path: 'code.tests.protected', topic: 'code', type: 'list', required: false, ask: 'What on a tester\'s machine must the mod never touch (their own uncommitted work, local folders, containers)?', discover: 'Untracked folders in the test project; local tooling folders; running containers.', lands: 'Pickup rules' },
@@ -229,8 +293,11 @@ export const FIELDS = [
   { path: 'reporting.templates', topic: 'reporting', type: 'rows', min: 1, required: true,
     cols: { type: str, audience: str, required: { type: 'list' }, allowed: { type: 'list' }, maxWords: { type: 'number', required: false }, summaryHeading: opt, summaryMaxWords: { type: 'number', required: false },
       noCodeIdentifiers: { type: 'bool' }, allowedIdentifiers: { type: 'list', required: false }, title: opt, mapping: { type: 'rows', required: false, cols: { heading: str, content: str } } },
-    ask: 'Show me the template a bug follows here, and a rework item: headings, which are required, any length cap, who reads it, and how the title is written. For each heading, what should QA put there? Where code identifiers are banned, is anything still allowed (quoted UI text, a flag key)?',
-    discover: 'Issue templates, a ticket-writing skill, three well-written recent bugs.', lands: 'Defect-tickets reference; the gate checks every new ticket against it' },
+    ask: 'One template for every ticket type the mod files or developers file under the tested ticket (the defect type, the rework type, each work type). For each, two separate questions. Which headings MUST a ticket of this type have, so that the mod refuses to file it without them (`required`)? Which headings MAY it have (`allowed`, the required ones included)? Then: who reads it, any word cap, how the title is written, and per heading what QA puts there (`mapping`, rows of { heading, content }; a cap on one heading goes in its content). Where code identifiers are banned, is anything still allowed (quoted UI text, a flag key)?',
+    discover: 'The team\'s ticket template (an issue template, a ticket-writing skill), or two real tickets of the type: propose the headings from what you read, then ask which are required; never infer it.', lands: 'Defect-tickets reference; the gate checks every new ticket against it' },
+  { path: 'reporting.noTemplate', topic: 'reporting', type: 'list', required: false,
+    ask: 'Which of those ticket types has no template, by the person\'s explicit answer? A work or rework type with neither a template nor a line here stays an open question in the check. The gate then checks nothing on a ticket of that type; when a type shares the template of another (a work item written like a rework item), give it that template instead.',
+    lands: 'The check stops asking about that type; the gate checks no headings for it' },
   { path: 'reporting.questionExamples', topic: 'reporting', type: 'rows', required: false, cols: { priority: { type: 'enum', of: QUESTION_PRIORITY }, text: str, why: opt },
     ask: 'Show me one real question per priority (critical, high, medium, low) from past comments, with why it sits there. They calibrate the classification.',
     discover: 'QA questions in recent ticket and PR comments, and what happened to each.', lands: 'Question-priority reference: the examples' },
@@ -238,7 +305,10 @@ export const FIELDS = [
   { path: 'reporting.evidence.video', topic: 'reporting', type: 'string', required: true, ask: 'What evidence does a defect need: a video (which resolution), screenshots, traces?', lands: 'Routing, post skill' },
   { path: 'reporting.evidence.where', topic: 'reporting', type: 'string', required: true, ask: 'Where does evidence go so every reader can open it?', lands: 'Report reference, post skill' },
   { path: 'reporting.never', topic: 'reporting', type: 'list', required: true, ask: 'What must never appear in anything sent out (credentials, customer data, local paths, tool signatures)?', lands: 'Report reference' },
-  { path: 'reporting.unreadablePaths', topic: 'reporting', type: 'list', required: true, ask: 'Which paths can no reader open (local folders, a repository without a remote)?', lands: 'The outbound gate refuses them' },
+  { path: 'reporting.unreadablePaths', topic: 'reporting', type: 'list', required: false, item: FRAGMENT, itemHint: 'a literal path fragment such as tests/e2e/ (no spaces; a sentence goes nowhere here)',
+    ask: `Every mod refuses posts citing ${MACHINE_LOCAL_PATHS.join(', ')}. Which other folders can readers of a post not open? Literal path fragments only, one per entry, for example tests/e2e/ or docs/evidence/ (the folders of a test project its readers cannot open).`,
+    discover: 'The evidence and spec folders of the test project, when readers cannot open its repository.',
+    lands: 'The outbound gate refuses a post containing any of them or a machine-local fragment' },
 
   // ── posting
   { path: 'posting.mode', topic: 'posting', type: 'enum', of: ['confirm', 'auto'], required: true, ask: 'Should every outbound write wait for the person\'s yes (confirm), or post once it passes the gate (auto)?', lands: 'Posting mode' },
@@ -250,7 +320,8 @@ export const FIELDS = [
   { path: 'posting.follow.reported', topic: 'posting', type: 'bool', required: true, ask: 'Should tickets a person reported be followed and tested too, outside their fence?', lands: 'Follow switches' },
   { path: 'posting.follow.reportedHold', topic: 'posting', type: 'bool', required: false, ask: 'On a ticket followed only because the person reported it, should every write wait for their yes, whatever posts without one elsewhere?', lands: 'Pickup and post skills' },
   { path: 'posting.follow.headsUp', topic: 'posting', type: 'bool', required: true, ask: 'Should the person get a heads-up for every ticket entering the test column?', lands: 'Follow switches' },
-  { path: 'posting.follow.replies', topic: 'posting', type: 'bool', required: true, ask: 'Should replies on tickets the mod wrote on, and mentions of the person, be raised in the session?', lands: 'Follow switches' },
+  { path: 'posting.follow.replies', topic: 'posting', type: 'bool', required: true, ask: 'Should replies on tickets the mod posted on or filed be raised in the session?', lands: 'Follow switches' },
+  { path: 'posting.follow.mentions', topic: 'posting', type: 'bool', required: false, ask: 'And mentions of the person on any other ticket? A separate decision from replies; unanswered, it follows the replies answer.', lands: 'Follow switches. Default: the replies answer' },
   { path: 'posting.pollMinutes', topic: 'posting', type: 'number', required: true, ask: 'How often should the watcher look (minutes)?', lands: 'Poll interval' },
 
   // ── rulings (logged with `rule`; shown here so they are validated and cited)

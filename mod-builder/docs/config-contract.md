@@ -53,7 +53,7 @@ Env ids are fixed (`pr`, `shared`); their human names come from `envs.<id>.name`
       "work": ["Task"],                   // split only: the items developers branch from; [] in flat
       "rework": "Rework",                 // the work type a defect found after merge becomes; null: none
       "bug": "Bug",                       // the type of a defect filed under a tested ticket; the poll follows its status (childEventsQuery), the work list does not (childrenQuery); null: none
-      "container": "Epic"                 // a Tester on a container is inherited by its tested tickets; null: off
+      "container": "Epic"                 // a Tester on a container is inherited by its tested tickets; null: off (the profile's "none")
     },
     "fields": { "tester": "customfield_10040", "team": "customfield_10041", "readiness": "customfield_10042" },  // each may be null
     "teamId": "…",                        // value of fields.team for this team; null when fields.team is null
@@ -74,13 +74,13 @@ Env ids are fixed (`pr`, `shared`); their human names come from `envs.<id>.name`
   "envs": { "pr": { "name": "local sandbox" }, "shared": { "name": "staging" } },
   "fence": { "by": "tester-field", "tester": null, "assignee": null, "exclude": [] },   // by: "tester-field" | "team" | "project"; tester/assignee/exclude are filled per machine from the env file
   "stageOwners": { "prework": "qa", "pr": "dev", "pr-fix": "dev", "shared": "qa", "shared-fix": "qa", "signoff": "qa", "ask": "any" },
-  "follow": { "reported": true, "headsUp": true, "replies": true, "mentions": true },
+  "follow": { "reported": true, "headsUp": true, "replies": true, "mentions": true },   // mentions: posting.follow.mentions, else the replies answer
   "writes": { "qa": ["pr-comment", "ticket-comment", "ticket", "attachment", "transition"], "dev": ["pr-comment"] },
   "poll": { "minutes": 20 },
   "listener": { "port": 17091 },
   "posting": { "mode": "confirm" },       // "confirm" | "auto"
   "outbound": {
-    "unreadablePaths": ["/Users/", "~/", "file://", ".achilles/"],
+    "unreadablePaths": ["/Users/", "/home/", "~/", "file://", "C:\\", ".achilles/"],   // always the machine-local six first, then the fragments in reporting.unreadablePaths
     "refuseAutomationTalk": true,
     "brevity": {
       "ticket-comment": { "maxWords": 180, "maxParagraphWords": 60, "maxSentenceWords": 30, "maxQuestions": 4 },

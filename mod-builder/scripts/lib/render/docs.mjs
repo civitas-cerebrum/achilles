@@ -1,7 +1,7 @@
 import { briefRules } from './skills.mjs';
 // Manifests, readmes and setup pages of the generated mods.
 import { STAGES } from '../fields.mjs';
-import { STAGE_TITLE, bullets, lines, quoted, table, unnest } from './context.mjs';
+import { STAGE_TITLE, bullets, lines, mentionsOn, quoted, table, unnest } from './context.mjs';
 import { legacyEnv, onboarding, testProject } from './config.mjs';
 
 const VERSION = '0.1.0';
@@ -112,7 +112,7 @@ export function qaReadme(c) {
     table(['Stage', 'When', 'Runs where', 'What'], STAGES.map((s) => [`\`${s}\` ${STAGE_TITLE[s]}`, when[s], where(s), c.owners[s] ? what[s] : ''])), '',
     c.watched && p.posting.follow.reported ? [`Tickets you reported (${followedTypes(c).join(', ')}) are followed too, whatever their refinement state, without asking: each is tested once it is ready to test, without pre-work (you wrote it) and without sign-off, which stays with the ticket's tester. \`node scripts/qa.mjs reported\` lists them; \`node scripts/qa.mjs track <KEY> no\` leaves one alone (or ask the agent).`, ''] : null,
     c.watched && p.posting.follow.headsUp && t.statuses.test ? [`Every ticket that enters ${column} ${t.statuses.test} column, whoever its tester, gives you a heads-up in the session. It is never a claim.`, ''] : null,
-    c.watched && p.posting.follow.replies ? ['Replies on tickets the pipeline posted on or filed, and mentions of you, are raised in the session too; an answer is drafted, gated and held for your yes.', ''] : null,
+    c.watched && (p.posting.follow.replies || mentionsOn(p)) ? [`${p.posting.follow.replies ? `Replies on tickets the pipeline posted on or filed${mentionsOn(p) ? ', and mentions of you,' : ''}` : 'Mentions of you'} are raised in the session too; an answer is drafted, gated and held for your yes.`, ''] : null,
     c.watched ? [fence, ''] : null,
     '## Install', '', '```', `node scripts/onboard.mjs            # finds the test project${c.watched ? `, asks for your ${t.label} email and API token` : ''}`, '```', '',
     `It checks Claude Code (${ob.minClaudeCode} or later), \`gh\` and your read access to the repositories${ob.connector ? `, and that the ${ob.connector.name} connector is signed in (it offers to sign in when it is not)` : ''}.${c.watched ? ` It reads your ${t.label} account from your token${t.fence === 'tester-field' ? ' (you become the tester the pipeline works for)' : ''},` : ''} writes \`~/.config/${c.qaName}/env\`, installs Achilles from GitHub and this mod, and runs \`doctor\`. Details, the optional filters and the webhook: [\`docs/setup.md\`](docs/setup.md).`, '',

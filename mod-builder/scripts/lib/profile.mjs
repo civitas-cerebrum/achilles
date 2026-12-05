@@ -1,6 +1,6 @@
 // Reads, writes and judges a profile against the field table. Pure except load/save.
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { FIELDS, TOPICS } from './fields.mjs';
+import { FIELDS, TOPICS, devModName } from './fields.mjs';
 
 export const SCHEMA = 'mod-profile-1';
 
@@ -49,7 +49,9 @@ function judge(spec, v, where) {
       if (!Array.isArray(v) || v.some((x) => typeof x !== 'string' || !x.trim())) return bad('expected a list of text values');
       if (spec.min && v.length < spec.min) return bad(`needs at least ${spec.min}`);
       const off = spec.of ? v.filter((x) => !spec.of.includes(x)) : [];
-      return off.length ? bad(`${off.map((x) => `"${x}"`).join(', ')} not in ${spec.of.join(', ')}`) : [];
+      if (off.length) return bad(`${off.map((x) => `"${x}"`).join(', ')} not in ${spec.of.join(', ')}`);
+      const odd = spec.item ? v.filter((x) => !spec.item.test(x)) : [];
+      return odd.length ? bad(`${odd.map((x) => `"${x}"`).join(', ')}: each entry must be ${spec.itemHint ?? `like ${spec.item}`}`) : [];
     }
     case 'rows': {
       if (!Array.isArray(v)) return bad('expected a list of rows');
@@ -98,13 +100,29 @@ function crossChecks(p) {
   const types = new Set([...(tested), ...(p.tracker?.types?.work ?? []), p.tracker?.types?.rework, p.tracker?.types?.bug].filter(Boolean));
   for (const [i, t] of (p.reporting?.templates ?? []).entries()) if (t?.type && !types.has(t.type)) out.push(`reporting.templates[${i}].type: "${t.type}" is not an issue type named under tracker.types`);
   if (!(p.reporting?.templates ?? []).some((t) => t?.type === p.tracker?.types?.bug) && p.tracker?.types?.bug) out.push(`reporting.templates: no template for the defect type "${p.tracker.types.bug}"`);
+  if (roles.includes('qa') && roles.includes('dev') && p.mod?.devName && p.mod.devName === p.mod.name) out.push('mod.devName: the developer mod needs a name of its own beside the QA mod');
   for (const [i, r] of (p.mod?.replaces ?? []).entries()) {
     if (r?.role && !roles.includes(r.role)) out.push(`mod.replaces[${i}].role: "${r.role}", but mod.roles does not build a ${r.role} mod`);
-    const own = r?.role === 'dev' && roles.includes('qa') ? `${p.mod.name}-stage` : p.mod?.name;
-    if (r?.plugin === `${own}@${p.mod?.name}`) out.push(`mod.replaces[${i}].plugin: "${r.plugin}" is this mod's own id; a marketplace of that name with another source is replaced by onboarding's source check, so leave it out`);
+    const own = r?.role === 'dev' ? devModName(p) : p.mod?.name;
+    if (r?.plugin === `${own}@${p.mod?.name}`) out.push(`mod.replaces[${i}].plugin: "${r.plugin}" is this mod's own id: leave it out. Onboarding's source check replaces a marketplace of that name, and the earlier version's settings file is this mod's own (~/.config/${p.mod?.name}/env): its old names carry over through mod.legacyEnv, which \`mod-builder machine\` proposes`);
   }
   // A ruling is read by everyone who runs the mod: "me" would mean the reader. Its own words go in `quote`.
   for (const [i, r] of (p.rulings ?? []).entries()) if (/\b(me|my|mine|myself)\b|\bI\b/.test(r?.text ?? '')) out.push(`rulings[${i}].text: written in the first person; name ${r.who ?? 'the person'} instead, and keep their own words in "quote"`);
+  return out;
+}
+
+// Decisions the profile leaves unmade although the answers so far make them matter. Not wrong, not missing: open
+// questions the session must settle with the person before the build, so nothing is left silently unchecked.
+function openQuestions(p) {
+  const out = [];
+  const t = p.tracker ?? {};
+  if (t.fence === 'tester-field' && blank(t.types?.container)) out.push('tracker.types.container: the fence is by tester field, but nobody said whether a ticket without a tester takes the tester of its parent container (an epic, say). Record the container type, or "none"');
+  if (t.kind === 'jira' && p.posting?.follow?.headsUp === true && !(t.fields?.team && t.teamId) && t.wholeProject !== true) out.push('tracker.fields.team: the heads-up for tickets entering the test column is on, but no team field and value are recorded, so it would fire for every ticket of the project. Record tracker.fields.team and tracker.teamId (the id is readable on any of the team\'s tickets), or set tracker.wholeProject to true when the project is this team\'s alone');
+  const templates = new Set((p.reporting?.templates ?? []).map((x) => x?.type));
+  const none = new Set(p.reporting?.noTemplate ?? []);
+  const filed = [...(t.model === 'flat' ? [] : t.types?.work ?? []), t.types?.rework].filter(Boolean);
+  for (const type of new Set(filed)) if (!templates.has(type) && !none.has(type)) out.push(`reporting.templates: no template for "${type}", which developers or the mod file under the tested ticket. Add its template, or record "${type}" in reporting.noTemplate when the person says it has none`);
+  for (const type of none) if (templates.has(type)) out.push(`reporting.noTemplate: "${type}" has a template; take it out of one of the two`);
   return out;
 }
 
@@ -120,34 +138,38 @@ export function validate(profile) {
   const known = new Set(['schema', 'rulings', 'open', ...FIELDS.map((f) => f.path.split('.')[0])]);
   for (const k of Object.keys(profile)) if (!known.has(k)) problems.push(`${k}: not a profile section`);
   if (!missing.length) problems.push(...crossChecks(profile));
-  return { ok: !problems.length && !missing.length, problems, missing };
+  const questions = missing.length ? [] : openQuestions(profile);
+  return { ok: !problems.length && !missing.length && !questions.length, problems, missing, questions };
 }
 
 // Interview progress: per topic, what is answered and what is still to ask, in the table's order.
 export function status(profile) {
-  const { problems, missing } = validate(profile);
+  const { problems, missing, questions } = validate(profile);
   const topics = TOPICS.map(([id, title, about]) => {
     const fields = FIELDS.filter((f) => f.topic === id);
     const required = fields.filter((f) => needed(f, profile));
     const todo = required.filter((f) => missing.includes(f));
     const optional = fields.filter((f) => !needed(f, profile) && blank(get(profile, f.path)));
-    const wrong = problems.filter((m) => fields.some((f) => m.startsWith(f.path)) || m.startsWith(`${id}.`) || m.startsWith(`${id}:`) || m.startsWith(`${id}[`));
+    const mine = (m) => fields.some((f) => m.startsWith(f.path)) || m.startsWith(`${id}.`) || m.startsWith(`${id}:`) || m.startsWith(`${id}[`);
+    const wrong = problems.filter(mine);
+    const asked = questions.filter(mine);
     return {
       id, title, about, applies: required.length > 0 || fields.some((f) => !blank(get(profile, f.path))),
-      answered: required.length - todo.length, required: required.length, done: !todo.length && !wrong.length,
+      answered: required.length - todo.length, required: required.length, done: !todo.length && !wrong.length && !asked.length,
       ask: todo.map((f) => ({ path: f.path, ask: f.ask, discover: f.discover ?? null, type: describe(f) })),
       optional: optional.map((f) => ({ path: f.path, ask: f.ask, discover: f.discover ?? null, type: describe(f) })),
       problems: wrong,
+      questions: asked,
     };
   }).filter((t) => t.applies || t.id !== 'platform');
   const next = topics.find((t) => !t.done) ?? null;
-  return { ready: !problems.length && !missing.length, next: next?.id ?? null, open: profile.open ?? [], topics, problems };
+  return { ready: !problems.length && !missing.length && !questions.length, next: next?.id ?? null, open: profile.open ?? [], topics, problems, questions };
 }
 
 export function describe(f) {
   if (f.type === 'enum') return `one of: ${f.of.join(' | ')}`;
-  if (f.type === 'list') return f.of ? `list of: ${f.of.join(' | ')}` : 'list of text';
-  if (f.type === 'rows') return `rows of { ${Object.entries(f.cols).map(([k, c]) => `${k}${c.required === false ? '?' : ''}: ${c.type === 'enum' ? c.of.join('|') : c.type}`).join(', ')} }`;
+  if (f.type === 'list') return f.of ? `list of: ${f.of.join(' | ')}` : f.itemHint ? `list of text, each ${f.itemHint}` : 'list of text';
+  if (f.type === 'rows') return `rows of { ${Object.entries(f.cols).map(([k, c]) => `${k}${c.required === false ? '?' : ''}: ${c.type === 'enum' ? c.of.join('|') : c.type === 'rows' ? describe(c) : c.type}`).join(', ')} }`;
   if (f.type === 'map') return '{ "old": "new", … }';
   if (f.type === 'limits') return '{ maxWords, maxParagraphWords, maxSentenceWords, maxQuestions }';
   return f.type === 'string' ? 'text' : f.type;

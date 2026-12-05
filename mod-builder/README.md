@@ -60,7 +60,7 @@ Every answer lands in `profile.json`. A decision someone makes during the interv
     scripts/                            the engine: stage choice, watcher, outbound gate, onboarding
     hooks/                              commands, tools, the watch loop
     tests/                              the engine's own tests
-  <name>-stage/                       the developer mod
+  <name>-stage/                       the developer mod (mod.devName, when the profile names it)
     config/stage.json                   the team's facts for the handover
     hooks/, scripts/, reference/
 ```
@@ -76,7 +76,8 @@ Building again is safe. What the pipeline learned in the team conventions file i
 | `set <profile> <path> <value>` / `unset` | Record or clear one answer |
 | `rule <profile> --who --text [--topic --date --quote --rule]` | Log a decision someone made; `--rule` cites it where that rule is stated |
 | `open <profile> --text` / `--close n` | Park or close an open question |
-| `check <profile>` | Everything missing or inconsistent |
+| `check <profile>` | Everything missing or inconsistent, and the open questions the answers raise (a container type under a tester fence, a ticket type without a template); the build waits for them |
+| `machine <profile>` | Read-only: installed plugins and marketplaces, and the setting names (never values) in `~/.config/*/env`; proposes `mod.replaces` and `mod.legacyEnv` rows |
 | `preview <profile>` | The files a build would write |
 | `build <profile> --out <dir> [--no-tests]` | Render, verify and test the mods |
 | `verify <dir>` | Check a built folder again |

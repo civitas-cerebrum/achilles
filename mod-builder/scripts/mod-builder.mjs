@@ -9,7 +9,9 @@
 //   rule <profile> --who <name> --text <ruling> [--topic <id>] [--date <YYYY-MM-DD>] [--quote <their words>] [--rule <rule id>]
 //                                       log a decision made in the session; --rule cites it where that rule is stated
 //   open <profile> --text <question> | --close <n>      park a question nobody could answer yet, or close one
-//   check <profile>                     is the profile complete and consistent? (exit 2 when not)
+//   check <profile>                     is the profile complete and consistent, with no open question? (exit 2 when not)
+//   machine <profile>                   read-only: installed plugins and marketplaces, setting names in ~/.config/*/env
+//                                       (never values); proposes mod.replaces and mod.legacyEnv in the profile's shape
 //   preview <profile>                   list the files a build would write, without writing
 //   build <profile> --out <dir>         render the mods
 //   verify <dir>                        check a built folder: tokens, JSON, links, skills, the engine's own tests
@@ -20,6 +22,7 @@ import { parseArgs } from 'node:util';
 import { FIELDS, TOPICS } from './lib/fields.mjs';
 import { describe, empty, field, get, load, save, set, status, validate } from './lib/profile.mjs';
 import { build, render, verify } from './lib/build.mjs';
+import { machine } from './lib/machine.mjs';
 
 const [command, ...rest] = process.argv.slice(2);
 const { values: opt, positionals: args } = parseArgs({
@@ -48,7 +51,7 @@ const commands = {
 
   status() {
     const s = status(open(need(args[0], 'status <profile>')));
-    if (!opt.topic) return print({ ready: s.ready, next: s.next, open: s.open, topics: s.topics.map(({ id, title, answered, required, done, problems }) => ({ id, title, answered: `${answered}/${required}`, done, problems })) });
+    if (!opt.topic) return print({ ready: s.ready, next: s.next, open: s.open, topics: s.topics.map(({ id, title, answered, required, done, problems, questions }) => ({ id, title, answered: `${answered}/${required}`, done, problems, questions })) });
     const t = s.topics.find((x) => x.id === opt.topic);
     if (!t) throw new Error(`No topic "${opt.topic}". Topics: ${TOPICS.map(([id]) => id).join(', ')}`);
     print(t);
@@ -62,12 +65,17 @@ const commands = {
     if (!f && !root) throw new Error(`"${path}" is not a profile field. See: mod-builder fields`);
     const profile = open(file);
     const before = validate(profile).problems;
-    set(profile, path, parseValue(raw.join(' '), f));
+    let value = parseValue(raw.join(' '), f);
+    let samples;
+    if (f?.normalize) {
+      try { ({ value, samples } = f.normalize(value)); } catch (err) { print({ saved: false, path, problems: [`${path}: ${err.message}`], expected: describe(f) }); process.exitCode = 2; return; }
+    }
+    set(profile, path, value);
     const introduced = validate(profile).problems.filter((m) => !before.includes(m) && m.startsWith((f ?? root).path));
     if (introduced.length) { print({ saved: false, path, problems: introduced, expected: describe(f ?? root) }); process.exitCode = 2; return; }
     save(file, profile);
     const s = status(profile);
-    print({ saved: true, path, value: get(profile, path), next: s.next, ready: s.ready });
+    print({ saved: true, path, value: get(profile, path), ...(samples ? { matches: samples } : {}), next: s.next, ready: s.ready });
   },
 
   unset() {
@@ -100,8 +108,12 @@ const commands = {
 
   check() {
     const v = validate(open(need(args[0], 'check <profile>')));
-    print({ ok: v.ok, missing: v.missing.map((f) => ({ path: f.path, topic: f.topic, ask: f.ask })), problems: v.problems });
+    print({ ok: v.ok, missing: v.missing.map((f) => ({ path: f.path, topic: f.topic, ask: f.ask })), problems: v.problems, questions: v.questions });
     if (!v.ok) process.exitCode = 2;
+  },
+
+  machine() {
+    print(machine(open(need(args[0], 'machine <profile>'))));
   },
 
   preview() {
