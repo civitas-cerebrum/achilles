@@ -518,6 +518,13 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   delete st(3).head;
   st(3).status = 'in-progress';
   assert.deepEqual(boundary(3), { status: 0, kinds: [] });
+  // a spec withdrawn on the branch of a stage it is not planned for is no stray change there
+  const keep = readFileSync(path.join(root, planFile), 'utf8');
+  const moved = planNow();
+  moved.specs.find((x) => x.path === E('empty')).stage = 2;
+  writeFileSync(path.join(root, planFile), JSON.stringify(moved, null, 2));
+  assert.ok(!boundary(3).kinds.includes('stage-stray'));
+  writeFileSync(path.join(root, planFile), keep);
   closeStage(3);
   closeRun();
   // nothing is waived now and the suite is at zero: the baseline must be retired

@@ -800,6 +800,8 @@ function stageFindings(root, state, plan, st, { runDir }) {
   } else {
     // a shared piece the run re-planned mid-stage, and the close's cleanup, land on a stage of specs with a review of the content at the tip
     for (const p of state.removed || []) if (!blobAt(root, tip, p)) allowed.add(p);
+    // a spec the person withdrew is deleted on the branch of the stage in flight, whichever stage it was planned for
+    for (const f of state.files) if (f.status === 'withdrawn' && f.commit && gitOk(root, 'merge-base', '--is-ancestor', f.commit, tip) && !gitOk(root, 'merge-base', '--is-ancestor', f.commit, st.base)) allowed.add(f.path);
     for (const h of st.homes || []) {
       if (h.verdict === 'pass' && blobAt(root, tip, h.path) === h.objectId) allowed.add(h.path);
       else bad('home-unreviewed', h.path, `a shared home changed in stage ${n} is committed after a fresh reviewer passed that content (the stage's homes: path, objectId of the content at the tip, verdict, report)`);
