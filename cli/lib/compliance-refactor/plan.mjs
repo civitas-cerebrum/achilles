@@ -72,10 +72,13 @@ export function checkPlan(plan, ledger, { tree = null, lint = null, changed = ne
     const carried = s.carried || [];
     carried.forEach((c, i) => {
       if (Number.isInteger(s.stage) && c.from >= s.stage) bad('carried-backwards', s.path, `carried from stage ${c.from} to stage ${s.stage}`, 'a spec given up in a stage moves to a later stage');
-      if (i > 0 && !(c.ruling && String(c.ruling).trim().length >= 10)) bad('carried-twice', s.path, `failed in stage ${carried[i - 1].from} and in stage ${c.from}`, 'a spec that failed in two stages waits for the person\'s ruling (NEEDS_CONTEXT): a waiver, or the context for one more stage, recorded with their words (`carry … --ruling`)');
+      if (i > 0 && c.by && NOT_A_PERSON.test(String(c.by).trim())) bad('waiver-not-person', s.path, `carried on by ${c.by}`, 'only the person allows a spec one more stage');
+      if (i > 0 && !(c.ruling && String(c.ruling).trim().length >= 10 && c.by)) bad('carried-twice', s.path, `failed in stage ${carried[i - 1].from} and in stage ${c.from}`, 'a spec that failed in two stages waits for the person\'s ruling (NEEDS_CONTEXT): a waiver, or the context for one more stage, recorded with their name and words (`carry … --by <name> --ruling`)');
     });
   }
-  const numbers = [...stages.keys()].sort((a, b) => a - b);
+  // a stage a spec was carried out of ran, even when nothing is left in it
+  const ran = new Set([...stages.keys(), ...specs.flatMap((s) => (s.carried || []).map((c) => c.from))]);
+  const numbers = [...ran].sort((a, b) => a - b);
   numbers.forEach((n, i) => { if (n !== i + 1) bad('stage-gap', `stage ${n}`, `stages ${numbers.join(', ')}`, 'stages are numbered 1, 2, 3 … in the order they run, after the shared layer (stage 0)'); });
   for (const [n, list] of stages) {
     if (list.length > size) bad('stage-too-large', `stage ${n}`, `${list.length} specs: ${list.map((x) => x.path).join(', ')}`, `a stage holds at most ${size} specs, so each pull request stays reviewable: split it`);

@@ -165,7 +165,7 @@ const lsIndex = (root, rel) => { try { return gitSync(root, ['ls-files', '--', r
 export function initBaseline(root, { out, err, budgetMs, activate = [] }) {
   const head = headCommit(root);
   if (!head) throw new UsageError('there is no commit yet: commit the suite first; the baseline is recorded from HEAD');
-  if (existsSync(path.join(root, STRICT_FILE)) || lsIndex(root, STRICT_FILE)) throw new UsageError(`the baseline was retired (${STRICT_FILE}): every blocking finding is fixed, not counted; recording a baseline again is the repository owner's decision, made by removing that record in a change of its own first`);
+  if (existsSync(path.join(root, STRICT_FILE)) || lsIndex(root, STRICT_FILE)) throw new UsageError(`the baseline was retired (${STRICT_FILE}): every blocking finding is fixed, not counted; recording a baseline again is the repository owner's decision: the change that removes the record fails the ratchet and CI (strict-removed), so it lands only by an owner's admin merge`);
   if (existsSync(path.join(root, BASELINE_FILE)) || lsIndex(root, BASELINE_FILE)) throw new UsageError(`${BASELINE_FILE} exists already: a baseline is recorded once; lower it with --update-baseline`);
   if (baselineInHistory(root)) {
     const at = lastHolder(root) || baselineCommit(root, 'HEAD');

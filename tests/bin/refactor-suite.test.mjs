@@ -226,8 +226,20 @@ test('refactor suite: a whole run, one commit per spec, is re-derived by the aud
     baseline: { recorded: false, before: { blocking: 163, files: 8 }, after: { blocking: 0, files: 0 } }, plan: `${R}/plan.json`, planStatus: 'approved',
     shared: [{ id: 'V1', status: 'committed', commit: layer }], sharedReview: { verdict: 'pass', objectId: git(root, 'rev-parse', `${layer}:tests/e2e/flows/tasks.ts`), report: '.achilles/runs/replay/reports/shared-layer-review-1.md', cycle: 1 }, files, suiteRuns: [{ after: 'close', green: true, passed: 13, failed: [] }], updatedAt: new Date().toISOString(),
   };
-  const audit = (s) => { writeFileSync(path.join(root, R, 'state.json'), JSON.stringify(s)); const r = check(root, ['audit', `${R}/state.json`, '--json']); assert.ok(r.json, `${r.err}\n${r.out}`); return r; };
+  // this replay is about the per-file records, on one branch: the stages are the staged replay's (stages-missing set aside here)
+  const audit = (s) => {
+    writeFileSync(path.join(root, R, 'state.json'), JSON.stringify(s));
+    const r = check(root, ['audit', `${R}/state.json`, '--json']);
+    assert.ok(r.json, `${r.err}\n${r.out}`);
+    if (s.status === 'complete' && !s.stages && r.json.findings.some((x) => x.kind === 'stages-missing')) {
+      r.json.findings = r.json.findings.filter((x) => x.kind !== 'stages-missing');
+      r.json.summary.findings = r.json.findings.length;
+      if (!r.json.findings.length) r.status = 0;
+    }
+    return r;
+  };
   const ok = audit(state);
+  assert.ok(check(root, ['audit', `${R}/state.json`, '--json']).json.findings.some((x) => x.kind === 'stages-missing'));
   assert.equal(ok.status, 0, JSON.stringify(ok.json.findings));
   assert.deepEqual(ok.json.summary, { files: 9, done: 8, doneAndProved: 8, notRefactored: 1, pending: 0, findings: 0 });
   assert.equal(lint(root).report.summary.blocking, 0);
@@ -447,12 +459,24 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   assert.equal(c2.json.needsRuling, true);
   assert.deepEqual(c2.json.stages, [2, 3]);
   assert.match(c2.err, /NEEDS_CONTEXT/);
+  // one more stage is the person's to allow, by name
+  assert.equal(carry('empty', '--ruling', 'yes, try it once more in a new stage', '--by', 'the orchestrator').status, 1);
   state.status = 'needs-ruling';
   assert.deepEqual(boundary(3).kinds, ['stage-unfinished']);
   // a complete run with the spec at its findings and no waiver is refused
   closeRun();
   state.status = 'complete';
   assert.ok(audit().kinds.includes('leftover-unwaived'));
+  // left out of the state file and turned into a 'leave' in the plan, it is still found: the audit lints every spec at HEAD
+  const planWas = readFileSync(path.join(root, planFile), 'utf8');
+  const hidden = JSON.parse(planWas);
+  hidden.specs = hidden.specs.map((x) => (x.path === E('empty') ? { path: x.path, order: x.order, action: 'leave' } : x));
+  writeFileSync(path.join(root, planFile), JSON.stringify(hidden));
+  const allFiles = state.files;
+  state.files = allFiles.filter((x) => x.path !== E('empty'));
+  assert.ok(audit().json.findings.some((x) => x.kind === 'leftover-unwaived' && x.file === E('empty')));
+  state.files = allFiles;
+  writeFileSync(path.join(root, planFile), planWas);
   // only the person waives
   const waive = (by, ...more) => check(root, ['waive', E('empty'), '--plan', planFile, '--by', by, '--reason', 'the legacy total is no longer part of the app', '--ruling', 'waive it for now, I will decide about the test later', '--json', ...more]);
   assert.equal(waive('the orchestrator').status, 1);
@@ -502,6 +526,22 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   const final = audit();
   assert.equal(final.status, 0, JSON.stringify(final.json.findings));
   assert.deepEqual(final.json.summary, { files: 9, done: 7, doneAndProved: 7, notRefactored: 2, pending: 0, findings: 0 });
+  // a stage whose branch does not start at the tip of the stage before; a stage left open; a run with no stages
+  const base2 = st(2).base;
+  st(2).base = st(0).head;
+  assert.ok(audit().kinds.includes('stage-not-stacked'));
+  st(2).base = base2;
+  st(4).status = 'in-progress';
+  assert.deepEqual(audit().kinds, ['stage-open']);
+  st(4).status = 'closed';
+  const stagesWere = state.stages;
+  delete state.stages;
+  assert.ok(audit().kinds.includes('stages-missing'));
+  state.stages = stagesWere;
+  // a state that says no baseline was recorded is read against the commit the run started from
+  state.baseline.recorded = false;
+  assert.deepEqual(audit().kinds, ['baseline-record-mismatch']);
+  state.baseline.recorded = true;
   // each stage's branch holds the one before it; the baseline cannot be lowered or recorded again once retired
   for (const n of [1, 2, 3, 4]) assert.equal(spawnSync('git', ['-C', root, 'merge-base', '--is-ancestor', `${stem}${n - 1}`, `${stem}${n}`], { env: env() }).status, 0);
   assert.notEqual(specLint('--update-baseline').status, 0);

@@ -128,9 +128,9 @@ What the audit can re-derive and what it cannot: the commit, the pin, the compar
 
 1. a waiver: the spec keeps its findings, and the run may end without it at zero. Record it with `npx compliance-refactor waive <spec> --plan <plan> --by "<the person's name>" --reason "<why>" --ruling "<their reply, quoted>"`;
 2. the spec out of the suite: `npx compliance-refactor withdraw <spec> --plan <plan> --by "<name>" --ruling "<their reply>"`, then `git rm <spec>` and a commit of its own (`test: withdraw <spec name> on the person's ruling`) on the current stage's branch; the file is `withdrawn` with that commit;
-3. the context for one more stage (a framework gap now filed, a scenario the person states, an application defect now fixed): `carry … --ruling "<their reply>"` moves it to the next stage once more.
+3. the context for one more stage (a framework gap now filed, a scenario the person states, an application defect now fixed): `carry … --by "<name>" --ruling "<their reply>"` moves it to the next stage once more.
 
-Only the person grants a ruling. You never write one on your own, never word it for them, and never take silence for one; a ruling in an earlier reply that names the spec counts, quoted from that reply. The commands refuse a role or an agent's name in `--by`.
+Only the person grants a ruling. You never write one on your own, never word it for them, and never take silence for one; a ruling in an earlier reply that names the spec counts, quoted from that reply. The commands refuse a role or an agent's name in `--by`; that check is a list of names, not proof of a person, so the ruling is quoted from the person's own reply.
 
 ## Stage boundary
 

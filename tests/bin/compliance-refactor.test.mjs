@@ -486,8 +486,14 @@ test('plan: every spec with a finding is in a stage of at most five, with the li
   assert.deepEqual(found(carried([{ from: 1, findings: ['x'], at: '2026-12-05T00:00:00Z' }])), []);
   assert.deepEqual(found(carried([{ from: 2, findings: [], at: '2026-12-05T00:00:00Z' }])), ['carried-backwards']);
   const twice = [{ from: 1, findings: [], at: '2026-12-05T00:00:00Z' }, { from: 2, findings: [], at: '2026-12-05T00:00:00Z' }];
-  assert.deepEqual(found(set(1, (x) => ({ ...x, stage: 3, carried: twice }))).filter((k) => k !== 'stage-gap'), ['carried-twice']);
-  assert.deepEqual(found(set(1, (x) => ({ ...x, stage: 3, carried: [twice[0], { ...twice[1], ruling: 'yes, once more: the gap FG-3 is filed now' }] }))).filter((k) => k !== 'stage-gap'), []);
+  assert.deepEqual(found(set(1, (x) => ({ ...x, stage: 3, carried: twice }))), ['carried-twice']);
+  const ruled = (by) => set(1, (x) => ({ ...x, stage: 3, carried: [twice[0], { ...twice[1], ruling: 'yes, once more: the gap FG-3 is filed now', ...(by ? { by } : {}) }] }));
+  assert.deepEqual(found(ruled(null)), ['carried-twice']);
+  assert.deepEqual(found(ruled('Dana Smit')), []);
+  assert.deepEqual(found(ruled('the orchestrator')), ['waiver-not-person']);
+  // a stage a spec was carried out of ran: it is no gap when nothing is left in it
+  const moved = { ...good, specs: good.specs.map((x, j) => (j === 6 ? { ...x, stage: 3, carried: [{ from: 2, findings: [], at: '2026-12-05T00:00:00Z' }] } : x)) };
+  assert.deepEqual(found(moved), []);
   // a waiver settles a spec with findings, and only a person grants it
   const waiver = (by) => ({ reason: 'the legacy total is gone from the app', grantedBy: by, ruling: 'waive it, I will delete the test', at: '2026-12-05T00:00:00Z' });
   assert.deepEqual(found(set(1, (x) => ({ path: x.path, order: x.order, action: 'leave', waiver: waiver('Dana Smit') }))), []);

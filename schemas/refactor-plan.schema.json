@@ -101,6 +101,7 @@
               "findings": { "type": "array", "items": { "type": "string" }, "description": "the open findings of the stage it was given up in" },
               "reason": { "type": "string" },
               "ruling": { "type": "string", "description": "the person's words that allow one more stage" },
+              "by": { "type": "string", "minLength": 2, "description": "the person who allowed one more stage" },
               "at": { "type": "string", "minLength": 10 }
             }
           }

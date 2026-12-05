@@ -50,6 +50,7 @@ import Ajv from 'ajv/dist/2020.js';
 import { projectRoot } from './lib/project-root.mjs';
 import { gitSync } from './lib/spec-lint/git.mjs';
 import { BASELINE_FILE, INDEX_FILE, STRICT_FILE } from './lib/spec-lint/ids.mjs';
+import { parseStrict } from './lib/spec-lint/baseline.mjs';
 import { Extractor, RECORD_VERSION } from './lib/compliance-refactor/extract.mjs';
 import { compareRecords, renderComparison } from './lib/compliance-refactor/compare.mjs';
 import { buildLedger } from './lib/compliance-refactor/ledger.mjs';
@@ -453,17 +454,30 @@ function auditCmd(root, a) {
       const closing = last && (last.after === 'close' || (retireStage && last.after === `stage-${retireStage.n}` && (state.suiteRuns || []).some((r) => r.after === 'close' && r.green)));
       if (!closing || !last.green) bad('suite-not-green', null, last ? `the last suite run (${last.after}) is ${last.green ? 'green' : 'red'}` : 'no suite run on record', 'a run is complete only after the whole suite ran green at the close');
       for (const f of state.files) if (!['done', 'restored', 'skipped', 'left', 'withdrawn'].includes(f.status)) bad('file-unfinished', f.path, f.status, 'a complete run leaves no file in flight');
-      // zero, or the person's waiver: no spec is left at its findings in silence
+      // zero, or the person's waiver: no spec is left at its findings in silence. Every spec at HEAD is linted,
+      // whatever the state file and the plan list, so a spec cannot be left out of both to escape the check.
       const specOf = new Map(((plan && plan.specs) || []).map((x) => [x.path, x]));
-      for (const f of state.files) if (['restored', 'skipped'].includes(f.status) && !(specOf.get(f.path) || {}).waiver) bad('leftover-unwaived', f.path, `${f.status}: ${f.reason || 'no reason'}`, 'a run is complete only when every spec in scope has no blocking finding or carries the person\'s waiver: carry it to a later stage, or ask the person for a ruling (NEEDS_CONTEXT)');
-      // at zero the baseline is retired, in a stage of its own
-      const waived = state.files.some((f) => ['restored', 'skipped'].includes(f.status));
-      if (state.baseline.recorded && !waived) {
-        const heldB = blobAt(root, headSha, BASELINE_FILE);
-        const heldS = blobAt(root, headSha, STRICT_FILE);
+      const headSpecs = [...treeAt(root, headSha).keys()].filter((p) => p.startsWith('tests/') && SPEC_FILE.test(p) && !p.split('/').some((d) => SKIP_DIRS.has(d)));
+      const atHead = lintFiles(root, headSpecs);
+      if (!atHead) bad('lint-not-run', null, 'the lint could not run over the specs at HEAD', 'a run is complete only when the lint shows every spec at zero or waived');
+      const named = new Set();
+      for (const f of state.files) if (['restored', 'skipped'].includes(f.status) && !(specOf.get(f.path) || {}).waiver) { named.add(f.path); bad('leftover-unwaived', f.path, `${f.status}: ${f.reason || 'no reason'}`, 'a run is complete only when every spec in scope has no blocking finding or carries the person\'s waiver: carry it to a later stage, or ask the person for a ruling (NEEDS_CONTEXT)'); }
+      for (const [p, n] of atHead || []) if (n > 0 && !(specOf.get(p) || {}).waiver && !named.has(p)) bad('leftover-unwaived', p, `${n} blocking finding(s) at HEAD`, 'a run is complete only when every spec has no blocking finding or carries the person\'s waiver in the plan');
+      // at zero the baseline is retired, in a stage of its own. Whether a baseline was recorded is read from the commit the run started from.
+      const recordedAtBase = !!blobAt(root, base, BASELINE_FILE);
+      if (recordedAtBase !== !!state.baseline.recorded) bad('baseline-record-mismatch', null, `the state says recorded: ${!!state.baseline.recorded}, the commit the run started from ${recordedAtBase ? 'holds' : 'does not hold'} ${BASELINE_FILE}`, 'record the baseline as the base commit has it');
+      const waived = [...(atHead || [])].some(([p, n]) => n > 0 && (specOf.get(p) || {}).waiver);
+      const heldB = blobAt(root, headSha, BASELINE_FILE);
+      const heldS = blobAt(root, headSha, STRICT_FILE);
+      if (heldS) { try { parseStrict(gitReader(root, headSha)(STRICT_FILE)); } catch (e) { bad('strict-invalid', null, `${STRICT_FILE}: ${e.message}`, 'the strict record is written by `achilles-spec-lint --retire-baseline`, never by hand'); } }
+      if (recordedAtBase && !heldB && !heldS) bad('baseline-removed', null, `HEAD holds neither ${BASELINE_FILE} nor ${STRICT_FILE}`, 'the baseline is lowered, or retired at zero with its strict record; it is never just deleted');
+      if (recordedAtBase && !waived) {
         if (heldB || !heldS || !(state.baseline.retired && state.baseline.retired.commit)) bad('baseline-not-retired', null, `${heldB ? `HEAD still holds ${BASELINE_FILE}` : !heldS ? `HEAD holds no ${STRICT_FILE}` : 'no retirement commit on record'}`, 'the suite is at zero: retire the baseline in the last stage (`achilles-spec-lint --retire-baseline`, its commit alone, recorded as baseline.retired), so every later finding fails');
         else if (!gitOk(root, 'merge-base', '--is-ancestor', state.baseline.retired.commit, 'HEAD')) bad('baseline-not-retired', null, state.baseline.retired.commit, 'the retirement commit on record is in the history of HEAD');
       }
+      // a complete run is staged, and every stage closed at its boundary
+      if (!(state.stages || []).length) bad('stages-missing', null, 'no stages on record', 'a run works in stages (0 the shared layer, then the plan\'s stages), each closed with `compliance-refactor stage`');
+      for (const st of state.stages || []) if (st.status !== 'closed') bad('stage-open', null, `stage ${st.n} is ${st.status}`, 'a complete run has closed every stage at its boundary');
     }
     // the person's waivers and withdrawals carry the person's name and words
     for (const x of (plan && plan.specs) || []) {
@@ -639,10 +653,14 @@ function carryCmd(root, a) {
   const from = sp.stage;
   const carried = sp.carried || [];
   const ruling = a.ruling && String(a.ruling).trim().length >= 10 ? String(a.ruling).trim() : null;
+  if (carried.length && ruling) {
+    const who = personArgs(a, 'carry');
+    if (who.refused) return fail(1, who.refused, 'ask the person; record their name and their reply as they gave them');
+  }
   if (carried.length && !ruling) {
     const r = { ok: false, needsRuling: true, file: rel, stages: [...carried.map((c) => c.from), from], findings: f.openFindings || [], reason: f.reason || null };
     if (a.json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
-    return fail(1, `${rel} was given up in stage ${carried.map((c) => c.from).join(', ')} and again in stage ${from}${f.reason ? ` (${f.reason})` : ''}`, 'stop with NEEDS_CONTEXT and ask the person for a ruling: a waiver (`compliance-refactor waive`), taking the spec out of the suite (`withdraw`), or the context for one more stage, recorded with their words (`carry … --ruling "<their reply>"`)');
+    return fail(1, `${rel} was given up in stage ${carried.map((c) => c.from).join(', ')} and again in stage ${from}${f.reason ? ` (${f.reason})` : ''}`, 'stop with NEEDS_CONTEXT and ask the person for a ruling: a waiver (`compliance-refactor waive`), taking the spec out of the suite (`withdraw`), or the context for one more stage, recorded with their name and words (`carry … --by "<name>" --ruling "<their reply>"`)');
   }
   const size = plan.stageSize || STAGE_SIZE;
   const started = new Set((state.stages || []).filter((x) => x.status !== 'pending').map((x) => x.n));
@@ -657,7 +675,7 @@ function carryCmd(root, a) {
     if (to === null) to = last + 1;
   }
   const at = stamp();
-  sp.carried = [...carried, { from, findings: f.openFindings || [], ...(f.reason ? { reason: f.reason } : {}), ...(ruling ? { ruling } : {}), at }];
+  sp.carried = [...carried, { from, findings: f.openFindings || [], ...(f.reason ? { reason: f.reason } : {}), ...(ruling && carried.length ? { ruling, by: String(a.by).trim() } : ruling ? { ruling } : {}), at }];
   sp.stage = to;
   savePlan(planFile, plan);
   f.attempts = [...(f.attempts || []), { stage: from, rounds: f.rounds ?? 3, outcome: f.status, ...(f.reason ? { reason: f.reason } : {}), ...(f.openFindings ? { openFindings: f.openFindings } : {}) }];
@@ -684,7 +702,7 @@ function carryCmd(root, a) {
 function personArgs(a, what) {
   if (!a.by || !a.ruling) throw new Usage(`${what} needs --by "<the person>" and --ruling "<their reply, quoted>"`);
   const by = String(a.by).trim();
-  if (NOT_A_PERSON.test(by)) return { refused: `${by} is not a person: only the person ${what === 'waive' ? 'waives a spec' : 'takes a spec out of the suite'}` };
+  if (NOT_A_PERSON.test(by)) return { refused: `${by} is not a person: only the person ${what === 'waive' ? 'waives a spec' : what === 'carry' ? 'allows a spec one more stage' : 'takes a spec out of the suite'}` };
   if (String(a.ruling).trim().length < 10) throw new Usage('--ruling quotes the person\'s reply (10 characters at least)');
   return { by, ruling: String(a.ruling).trim() };
 }
@@ -750,6 +768,8 @@ function stageFindings(root, state, plan, st, { runDir }) {
   const tip = tryGit(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${st.branch}`) || head;
   if (!st.base || !gitOk(root, 'merge-base', '--is-ancestor', st.base, tip)) { bad('stage-base', st.base || '(none)', 'the stage records the commit its branch started from, and the branch holds it'); return out; }
   const prev = (state.stages || []).filter((x) => x.n < n).sort((x, y) => y.n - x.n)[0];
+  const expected = prev ? prev.head : state.base.commit;
+  if (expected && st.base !== expected) bad('stage-not-stacked', `stage ${n} starts at ${st.base.slice(0, 10)}, ${prev ? `stage ${prev.n} ends at` : 'the run started from'} ${expected.slice(0, 10)}`, 'a stage branch starts at the tip of the stage before (stage 0 at the commit the run started from), so it carries only its own work');
   if (prev && prev.head && !gitOk(root, 'merge-base', '--is-ancestor', prev.head, tip)) bad('stage-not-stacked', `stage ${prev.n} ends at ${prev.head.slice(0, 10)}, which stage ${n} does not hold`, 'a stage starts from the tip of the stage before, so its pull request carries only its own commits on top');
   const changed = changedBetween(root, st.base, tip);
   const files = new Map(state.files.map((f) => [f.path, f]));
@@ -764,6 +784,7 @@ function stageFindings(root, state, plan, st, { runDir }) {
     const rc = state.baseline && state.baseline.retired && state.baseline.retired.commit;
     if (!rc || !gitOk(root, 'merge-base', '--is-ancestor', rc, tip) || gitOk(root, 'merge-base', '--is-ancestor', rc, st.base)) bad('baseline-not-retired', rc || 'no retirement commit on record', 'record the commit of the retirement (state baseline.retired.commit), made on this stage\'s branch');
     else { const c = changedBetween(root, `${rc}^`, rc); if (c.some((p) => p !== BASELINE_FILE && p !== STRICT_FILE)) bad('retire-not-alone', c.join(', '), 'the retirement is a commit of its own: the baseline removed, the strict record added'); }
+    if (strictAt) { try { parseStrict(gitReader(root, tip)(STRICT_FILE)); } catch (e) { bad('strict-invalid', `${STRICT_FILE}: ${e.message}`, 'the strict record is written by `achilles-spec-lint --retire-baseline`, never by hand'); } }
   } else {
     const list = stageSpecs(plan, n);
     if (!list.length) bad('stage-empty', `stage ${n}`, 'the plan puts no spec in this stage');
@@ -771,11 +792,13 @@ function stageFindings(root, state, plan, st, { runDir }) {
       const f = files.get(sp.path);
       if (!settledIn(sp, f, n)) out.push({ kind: 'stage-unfinished', file: sp.path, text: f ? f.status : 'not in the state file', detail: 'a stage closes when each of its specs is done, carried to a later stage with its findings, or settled by the person (a waiver, a withdrawal)' });
       if (f && f.status === 'done' && f.commit && !gitOk(root, 'merge-base', '--is-ancestor', f.commit, tip)) out.push({ kind: 'commit-missing', file: sp.path, text: f.commit, detail: 'the commit of a spec done in this stage is on its branch' });
+      else if (f && ['done', 'withdrawn'].includes(f.status) && f.commit && sp.stage === n && gitOk(root, 'merge-base', '--is-ancestor', f.commit, st.base)) out.push({ kind: 'commit-other-stage', file: sp.path, text: f.commit, detail: `the spec is planned for stage ${n} but its commit is before the stage's branch started: each stage's pull request carries its own specs` });
       if (f && (f.status === 'done' || f.status === 'withdrawn')) allowed.add(sp.path);
       if (f && f.was) allowed.add(f.was);
     }
     // the baseline is lowered for every spec the stage finished
     const text = gitReader(root, tip)(BASELINE_FILE);
+    if (!text && blobAt(root, st.base, BASELINE_FILE)) bad('baseline-removed', BASELINE_FILE, 'a stage of specs lowers the baseline, it never removes it: the baseline is retired at zero in a stage of its own');
     if (text) {
       let b = null;
       try { b = JSON.parse(text); } catch { bad('baseline-unreadable', BASELINE_FILE, 'the baseline at the stage tip is valid JSON'); }
