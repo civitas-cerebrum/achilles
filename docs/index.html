@@ -108,7 +108,7 @@
     .logo-sub  { font-size: 11px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; margin-top: -2px; }
 
     .nav-links { display: flex; gap: 32px; list-style: none; }
-    .nav-links a {
+    .nav-links a { white-space: nowrap;
       color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500;
       transition: color 0.2s;
     }
@@ -432,6 +432,25 @@
     .diff-title { font-family: var(--font-display); font-size: 17px; font-weight: 400; margin-bottom: 8px; letter-spacing: -0.01em; }
     .diff-desc  { font-size: 14px; color: var(--muted); line-height: 1.6; }
 
+    /* ── IN DEPTH ──────────────────────────────────────────────────────────── */
+    .deep { display: grid; gap: 20px; }
+    .deep-row {
+      display: grid; grid-template-columns: 300px 1fr; gap: 36px;
+      border: 1px solid var(--border); border-radius: 16px; padding: 32px;
+      background: var(--bg-card); backdrop-filter: blur(8px);
+      transition: border-color 0.3s;
+    }
+    .deep-row:hover { border-color: var(--border-glow); }
+    .deep-kicker { font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--emerald); margin-bottom: 10px; }
+    .deep-title { font-family: var(--font-display); font-size: 24px; font-weight: 400; letter-spacing: -0.01em; line-height: 1.2; margin-bottom: 12px; }
+    .deep-lede { font-size: 14px; color: var(--muted); line-height: 1.6; }
+    .deep-list { list-style: none; display: grid; gap: 12px; align-content: start; }
+    .deep-list li { font-size: 14.5px; color: var(--muted); line-height: 1.6; padding-left: 18px; position: relative; }
+    .deep-list li::before { content: ''; position: absolute; left: 0; top: 0.62em; width: 6px; height: 6px; border-radius: 50%; background: var(--emerald); opacity: 0.8; }
+    .deep-list b { color: var(--white); font-weight: 600; }
+    .deep-row code, .diff-desc code { font-family: var(--mono); font-size: 0.9em; color: var(--emerald-bright); }
+    .deep-list.two { grid-template-columns: 1fr 1fr; column-gap: 28px; }
+
     /* ── TECH STRIP ────────────────────────────────────────────────────────── */
     #tech { padding: 60px 0; }
 
@@ -524,6 +543,8 @@
     @media (max-width: 900px) {
       .phases { grid-template-columns: repeat(2, 1fr); }
       .diffs-grid { grid-template-columns: 1fr 1fr; }
+      .deep-row { grid-template-columns: 1fr; gap: 20px; padding: 26px; }
+      .deep-list.two { grid-template-columns: 1fr; }
       .nav-links { display: none; }
       .nav-doctrine { display: none; }
       .phase-arrow { display: none; }
@@ -589,10 +610,12 @@
       </div>
     </a>
     <ul class="nav-links">
-      <li><a href="#capabilities">Capabilities</a></li>
-      <li><a href="#pipeline">Pipeline</a></li>
-      <li><a href="#doctrine">Doctrine</a></li>
-      <li><a href="#why">Why Achilles</a></li>
+      <li><a href="#mod-builder">Mod builder</a></li>
+      <li><a href="#doctrine">QA loop</a></li>
+      <li><a href="#workflows">Workflows</a></li>
+      <li><a href="#pipeline">Onboarding</a></li>
+      <li><a href="#features">In depth</a></li>
+      <li><a href="#why">Why</a></li>
     </ul>
     <div class="nav-actions">
       <a class="nav-doctrine" href="agentic-qa.html">Agentic QA</a>
@@ -620,9 +643,11 @@
 
       <p class="hero-sub">
         Achilles is an autonomous quality assurance solution that builds, grows,
-        guards, and repairs web test suites, and records evidence for each
-        result. One sentence starts an eight-phase onboarding pipeline that
-        runs without intermediate confirmations. It runs on Claude Code through a plugin adapter; the skills load on pi as well.
+        guards, and repairs test suites for web and native apps, and records
+        evidence for each result. Hand it a ticket and it returns a verdict;
+        hand it an empty repository and one sentence starts an eight-phase
+        onboarding pipeline. The mod builder fits it to your team's own
+        workflow. It runs on Claude Code through a plugin adapter; the skills load on pi as well.
       </p>
 
       <div class="hero-actions">
@@ -645,8 +670,8 @@
       <div class="hero-stats">
         <div class="stat"><div class="stat-value grad">18</div><div class="stat-label">Agent Skills</div></div>
         <div class="stat"><div class="stat-value grad">8</div><div class="stat-label">Hooks</div></div>
-        <div class="stat"><div class="stat-value grad">10</div><div class="stat-label">Modes and Capabilities</div></div>
-        <div class="stat"><div class="stat-value grad">5</div><div class="stat-label">Agents</div></div>
+        <div class="stat"><div class="stat-value grad">11</div><div class="stat-label">Modes and Capabilities</div></div>
+        <div class="stat"><div class="stat-value grad">6</div><div class="stat-label">Agents</div></div>
       </div>
 
     </div>
@@ -733,6 +758,191 @@
         <p class="mode-desc"><code>achilles-mutate</code> proves the suite can fail — injecting the broken state each acceptance criterion forbids and naming the test that owns it. The Achilles reporter tracks flakiness across runs, classifies <code>@known-defect</code> anomalies when tagged tests pass, and archives per-attempt evidence. <code>achilles-show</code> turns any test into watchable mp4 footage for review and sign-off.</p>
         <span class="mode-tag c-orange">Evidence</span>
       </div>
+      <div class="mode-card c-cyan reveal">
+        <div class="mode-icon c-cyan">🧱</div>
+        <h3 class="mode-title">Mod Builder</h3>
+        <p class="mode-desc">Your team's own QA workflow as an installable mod. An interview extracts the ticket journey, environments, test data, people and report templates into one profile; a build with no AI in it renders a QA pipeline mod and a developer QA-stage mod that run Achilles by your rules. <a href="#mod-builder" style="color:var(--emerald-bright)">How it works →</a></p>
+        <span class="mode-tag c-cyan">Workflow</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ── MOD BUILDER ───────────────────────────────────────────────────────── -->
+<section id="mod-builder">
+  <div class="container">
+    <div class="section-header centered reveal">
+      <div class="section-tag">Mod builder</div>
+      <h2 class="section-title">Your workflow,<br /><span class="grad">built into the tool</span></h2>
+      <p class="section-desc">Achilles knows how to test. It does not know your tracker, your environments or who answers a design question. The mod builder asks, and builds a mod that does.</p>
+    </div>
+
+    <div class="phases reveal">
+      <div class="phase">
+        <div class="phase-num">01 — Sweep</div>
+        <div class="phase-name">Look first</div>
+        <div class="phase-desc">The builder reads the repository, the CI files, the tracker and an existing test project, and proposes what it found.</div>
+        <div class="phase-arrow">→</div>
+      </div>
+      <div class="phase">
+        <div class="phase-num">02 — Interview</div>
+        <div class="phase-name">Twelve topics</div>
+        <div class="phase-desc">One topic at a time, at most three questions a turn. It asks for the story of a recent ticket where a list would miss the real flow.</div>
+        <div class="phase-arrow">→</div>
+      </div>
+      <div class="phase">
+        <div class="phase-num">03 — Build</div>
+        <div class="phase-name">No AI involved</div>
+        <div class="phase-desc">One profile file is validated and rendered into the mods. The same profile always gives the same output, and the built mod runs its own tests.</div>
+        <div class="phase-arrow">→</div>
+      </div>
+      <div class="phase">
+        <div class="phase-num">04 — Prove</div>
+        <div class="phase-name">One real ticket</div>
+        <div class="phase-desc">A ticket goes through the built mod before it is handed over. Changing the workflow later is an edit to the profile and a rebuild.</div>
+      </div>
+    </div>
+
+    <div class="deep" style="margin-top: 28px;">
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">What it asks</div>
+          <h3 class="deep-title">Everything a new QA engineer would need to learn</h3>
+          <p class="deep-lede">Each answer is recorded with the field it fills. A decision someone makes is logged with their name and the date. Secrets are never stored.</p>
+        </div>
+        <ul class="deep-list two">
+          <li><b>Product.</b> Platforms, the journeys that cost revenue when they break, third parties and their test services, feature flags, metered resources.</li>
+          <li><b>Team.</b> Product owner, designer, developers, QA, domain owners; who is tagged about what, and who when unsure.</li>
+          <li><b>Tracker.</b> Ticket types, the status flow, the fields, whose tickets the mod works on, what the tracker automates.</li>
+          <li><b>Code.</b> Repositories, which have a PR build, branch naming, the draft-first flow.</li>
+          <li><b>Environments.</b> The PR build, local variants, the shared environment; access, accounts, variables, standing rules.</li>
+          <li><b>Test data.</b> How it is created, who cleans it up, what is never touched.</li>
+          <li><b>Stages.</b> Who owns pre-work, the PR build, re-tests, the shared run and sign-off.</li>
+          <li><b>Routing.</b> What a blocker is; where a finding goes by where it was found.</li>
+          <li><b>Reporting.</b> Limits per surface, the defect templates heading by heading, evidence, what never appears in a post.</li>
+          <li><b>Posting.</b> What waits for a yes, what posts on evidence, which ticket moves are granted, what is followed.</li>
+        </ul>
+      </div>
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">What it builds</div>
+          <h3 class="deep-title">A QA mod and a developer mod from one profile</h3>
+          <p class="deep-lede">A team can build one or both. They share the team's rules because they share the profile.</p>
+        </div>
+        <ul class="deep-list">
+          <li><b>The QA mod.</b> Watches the tracker and the pull requests, chooses the stage a ticket calls for (pre-work, PR build, re-test, shared environment, sign-off) and runs it with Achilles.</li>
+          <li><b>One gate for everything that leaves.</b> Comments, tickets, attachments and ticket moves are checked for length, question priority, template headings, unreadable paths and agent framing; only granted ticket moves are made.</li>
+          <li><b>Sign-off on proof.</b> The review receipt, every confirmed defect fixed, a passing run on the shared environment and no open question.</li>
+          <li><b>Following.</b> Tickets you reported, tickets entering test, replies and mentions.</li>
+          <li><b>The developer mod.</b> One command between draft PR and ready for review hands the branch to a headless run; findings come back as tasks and the PR leaves draft once the stage passes on the head commit.</li>
+          <li><b>Team memory.</b> Conventions the team agrees later are kept across rebuilds.</li>
+          <li><b>Where it stands.</b> Jira is the watched tracker and GitHub the watched code host. With another tracker the mod is driven by naming a ticket.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="reveal" style="text-align:center; margin-top: 40px;">
+      <a class="btn-secondary" href="https://github.com/civitas-cerebrum/achilles/tree/main/mod-builder" target="_blank" rel="noopener">Read the mod builder guide →</a>
+    </div>
+  </div>
+</section>
+
+<!-- ── DOCTRINE ──────────────────────────────────────────────────────────── -->
+<section id="doctrine">
+  <div class="container">
+    <div class="section-header centered reveal">
+      <div class="section-tag">The QA loop</div>
+      <h2 class="section-title">Agentic shift-left:<br /><span class="grad">A new era of quality assurance</span></h2>
+      <p class="section-desc">Development is agentic. Quality assurance must be too. The lifecycle runs in four stages: a human decides what matters, agents do the heavy lifting, harness-gated evidence confirms the result, and agents gate releases and heal the suite.</p>
+    </div>
+
+    <div class="phases reveal">
+      <div class="phase">
+        <div class="phase-num">01 — Human</div>
+        <div class="phase-name">Triage</div>
+        <div class="phase-desc">A human makes the CX/revenue call: what matters enough to test? The one decision the methodology refuses to automate.</div>
+        <div class="phase-arrow">→</div>
+      </div>
+      <div class="phase">
+        <div class="phase-num">02 — Autonomous</div>
+        <div class="phase-name">Automate</div>
+        <div class="phase-desc">Sub-agents discover, inspect, compose, and review — isolated contexts, schema-validated returns, independent journeys in parallel.</div>
+        <div class="phase-arrow">→</div>
+      </div>
+      <div class="phase">
+        <div class="phase-num">03 — Human + Harness</div>
+        <div class="phase-name">Confirm</div>
+        <div class="phase-desc">The tests get tested: negative controls prove each test can fail; adversarial review challenges the assertions. The adapter refuses sign-off without the evidence.</div>
+        <div class="phase-arrow">→</div>
+      </div>
+      <div class="phase">
+        <div class="phase-num">04 — Autonomous</div>
+        <div class="phase-name">Gate / Heal</div>
+        <div class="phase-desc">Regression gates the release in the go-live pipeline; smoke runs per PR; e2e covers full browser journeys. Self-repair heals drift, quarantines flakes, and files app bugs with evidence.</div>
+      </div>
+    </div>
+
+    <div class="reveal" style="text-align:center; margin-top: 40px;">
+      <a class="btn-secondary" href="agentic-qa.html">Read the full doctrine →</a>
+    </div>
+  </div>
+</section>
+
+<!-- ── WORKFLOWS ─────────────────────────────────────────────────────────── -->
+<section id="workflows">
+  <div class="container">
+    <div class="section-header centered reveal">
+      <div class="section-tag">Workflows</div>
+      <h2 class="section-title">Start with a ticket,<br /><span class="grad">end with a verdict</span></h2>
+      <p class="section-desc">Eight workflows, each routed from one sentence. Most days begin with the first one: a ticket, a branch and the question whether the change does what it says.</p>
+    </div>
+
+    <div class="deep">
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">Ticket testing</div>
+          <h3 class="deep-title">verify-change: a ticket, a branch, a verdict</h3>
+          <p class="deep-lede">The entry point for daily work. It answers one question with evidence: does this change do what the ticket says, and would the tests notice if it did not?</p>
+        </div>
+        <ul class="deep-list two">
+          <li><b>Reuse first.</b> Existing tests that already answer a criterion are run before anything new is written.</li>
+          <li><b>Diff review for risk.</b> The change is read for what it can break, inside and outside the ticket.</li>
+          <li><b>Premise gate.</b> Before testing in depth, the run checks that the behaviour the criteria describe is still what the environment is meant to do.</li>
+          <li><b>Observed, not inferred.</b> Assertions come from the live application; what was seen once is repeated.</li>
+          <li><b>Negative control.</b> The same tests run against a build without the change (a second environment or the merge-base). A run without one is reported as unverified, never as regression cover.</li>
+          <li><b>Adversarial review of the testing itself.</b> Six probes challenge the tests, then the rigour and the verdict are scored. Sign-off is refused without the receipt.</li>
+          <li><b>Bounded cost.</b> The probe loop ends at zero must-fix findings or after two fix cycles; each document is written once and reviewed once.</li>
+          <li><b>What it leaves behind.</b> A per-ticket evidence bundle, the tests worth keeping, a sentinel test per confirmed defect and the comment text for the tracker.</li>
+        </ul>
+      </div>
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">Coverage and discovery</div>
+          <h3 class="deep-title">From an empty repository to a suite that finds bugs</h3>
+          <p class="deep-lede">The workflows that build and grow a suite, each with a reviewer gating every transition.</p>
+        </div>
+        <ul class="deep-list two">
+          <li><b>Onboard.</b> Eight phases from scaffold to report, without intermediate confirmations.</li>
+          <li><b>Journey mapping.</b> The app is driven section by section into a journey map prioritised by business impact; every coverage ask starts from it.</li>
+          <li><b>Coverage expansion.</b> Five passes per journey: variants, error states, edge cases and two adversarial passes.</li>
+          <li><b>Bug discovery.</b> Malformed input, state corruption, races and permission edges, with a reproduction spec per finding.</li>
+          <li><b>Defect confirmation.</b> A defect is filed or signed off only after an independent reproducer gave its verdict.</li>
+          <li><b>Repair.</b> Trace, DOM and console before any classification; test issues are healed to a stability bar, application bugs are reported and the test is left as written.</li>
+        </ul>
+      </div>
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">Suite refactoring</div>
+          <h3 class="deep-title">refactor-suite: an old suite to the baseline, nothing lost</h3>
+          <p class="deep-lede">For a suite that works but has grown branches, copy-pasted setup and inline selectors. Two passes, one spec at a time, each with its own proof and its own commit.</p>
+        </div>
+        <ul class="deep-list">
+          <li><b>Ledger.</b> <code>compliance-refactor ledger</code> reads every test as action and check lines and lists the sequences tests share, the inline selectors and the near-duplicates.</li>
+          <li><b>Suite plan.</b> Shared verbs, fixtures and repository entries are decided once for the whole suite, checked by <code>compliance-refactor plan</code> and approved by a person.</li>
+          <li><b>Pin, refactor, prove.</b> Each spec is pinned before any edit, refactored, then proven: lint, the recorded behaviour, a live run and seeded failures the test must still catch.</li>
+          <li><b>What a refactor may not do.</b> A test that passes because a check was removed, softened, made conditional or moved fails the run even when the lint is green.</li>
+        </ul>
+      </div>
     </div>
   </div>
 </section>
@@ -741,7 +951,7 @@
 <section id="pipeline">
   <div class="container">
     <div class="section-header centered reveal">
-      <div class="section-tag">Zero to Suite</div>
+      <div class="section-tag">Onboarding · Zero to Suite</div>
       <h2 class="section-title">Eight phases. One command.<br /><span class="grad">Fully autonomous.</span></h2>
       <p class="section-desc">The onboarding pipeline runs end-to-end without intermediate confirmations. A fresh reviewer agent gates every phase transition; the adapter keeps the ledger consistent. The agent finishes the phase or surfaces a blocker for human triage.</p>
     </div>
@@ -798,43 +1008,94 @@
   </div>
 </section>
 
-<!-- ── DOCTRINE ──────────────────────────────────────────────────────────── -->
-<section id="doctrine">
+<!-- ── IN DEPTH ─────────────────────────────────────────────────────────── -->
+<section id="features">
   <div class="container">
     <div class="section-header centered reveal">
-      <div class="section-tag">Doctrine</div>
-      <h2 class="section-title">Agentic shift-left:<br /><span class="grad">A new era of quality assurance</span></h2>
-      <p class="section-desc">Development is agentic. Quality assurance must be too. The lifecycle runs in four stages: a human decides what matters, agents do the heavy lifting, harness-gated evidence confirms the result, and agents gate releases and heal the suite.</p>
+      <div class="section-tag">In depth</div>
+      <h2 class="section-title">What holds it together,<br /><span class="grad">part by part</span></h2>
+      <p class="section-desc">Eighteen skills, eight workflows, six agents and eight commands. This is what the parts under the workflows do, and what they refuse to do.</p>
     </div>
 
-    <div class="phases reveal">
-      <div class="phase">
-        <div class="phase-num">01 — Human</div>
-        <div class="phase-name">Triage</div>
-        <div class="phase-desc">A human makes the CX/revenue call: what matters enough to test? The one decision the methodology refuses to automate.</div>
-        <div class="phase-arrow">→</div>
+    <div class="deep">
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">Orchestration</div>
+          <h3 class="deep-title">One orchestrator, five experts</h3>
+          <p class="deep-lede">The main session hands a task over with <code>delegate_qa</code> or <code>/achilles</code> and gets one verdict back. Everything in between happens in isolated contexts.</p>
+        </div>
+        <ul class="deep-list">
+          <li><b>Routing.</b> The orchestrator reads the ask and picks one of eight workflows: onboard, author-scenario, map-journeys, expand-coverage, hunt-bugs, repair-suite, verify-change, refactor-suite.</li>
+          <li><b>Experts with one job each.</b> The inspector looks at the running app and edits nothing. The author writes and repairs tests. The reviewer is a fresh instance per review and never edits what it reviews. The reproducer confirms a defect independently. The doc-writer turns evidence into documents.</li>
+          <li><b>Index-level state.</b> The orchestrator keeps the ledger, not the file contents, so a long run does not drown in its own context.</li>
+          <li><b>Four hand-backs.</b> <code>DONE</code>, <code>DONE_WITH_CONCERNS</code>, <code>NEEDS_CONTEXT</code>, <code>BLOCKED</code>. A missing prerequisite is one question, not a guess.</li>
+          <li><b>Typed returns.</b> Each dispatch cites a JSON-Schema contract and its return is validated against it.</li>
+        </ul>
       </div>
-      <div class="phase">
-        <div class="phase-num">02 — Autonomous</div>
-        <div class="phase-name">Automate</div>
-        <div class="phase-desc">Sub-agents discover, inspect, compose, and review — isolated contexts, schema-validated returns, independent journeys in parallel.</div>
-        <div class="phase-arrow">→</div>
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">Test baseline</div>
+          <h3 class="deep-title">One rulebook for test code, enforced where it is cheap</h3>
+          <p class="deep-lede">Every rule a spec, support module, evidence bundle or k6 script follows has an id, a source and a severity. The mechanical ones are linted; the rest go to a reviewer.</p>
+        </div>
+        <ul class="deep-list">
+          <li><b><code>achilles-spec-lint</code>.</b> Covers every family of the rulebook: the framework surface, flow control in tests, swallowed failures, fixed waits, inline selectors, governance.</li>
+          <li><b>Only the touched test is charged.</b> <code>--staged</code> and <code>--base &lt;ref&gt;</code> mark each finding touched or legacy, so an old suite is not failed for its history.</li>
+          <li><b>Baseline and ratchet.</b> <code>--init-baseline</code> records where an existing suite stands; the count may only go down. A pre-commit check holds the line.</li>
+          <li><b>Notes while agents write.</b> A write to a spec is linted before and after, and the agent is told only what its own edit added.</li>
+          <li><b>Compliance review.</b> Every touched test gets a reviewer verdict on its committed content, in every workflow.</li>
+        </ul>
       </div>
-      <div class="phase">
-        <div class="phase-num">03 — Human + Harness</div>
-        <div class="phase-name">Confirm</div>
-        <div class="phase-desc">The tests get tested: negative controls prove each test can fail; adversarial review challenges the assertions. The adapter refuses sign-off without the evidence.</div>
-        <div class="phase-arrow">→</div>
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">Native apps</div>
+          <h3 class="deep-title">iOS and Android on the same Steps API</h3>
+          <p class="deep-lede">The platform modality. Tests keep the same shape as on the web and the same page repository; one switch selects the platform.</p>
+        </div>
+        <ul class="deep-list">
+          <li><b>One switch.</b> <code>E2E_PLATFORM=ios</code> or <code>android</code>, a capabilities file under <code>tests/capabilities/</code>, an Appium server. Appium runs through WebdriverIO.</li>
+          <li><b>Device inspection.</b> Experts look at the device with <code>wdio session</code>: one session per expert, one expert per device.</li>
+          <li><b>Device discipline.</b> App state and reinstall, permissions, gestures, the keyboard, lifecycle (background, kill, relaunch), animations and waits.</li>
+          <li><b>Honest results.</b> Every result names the device, the OS version and whether it was a real device or an emulator or simulator.</li>
+          <li><b>Where it stands.</b> Android is verified on a real device. On iOS, read-only use is verified on a real device and the state-changing paths on the simulator. Desktop is declared, not implemented.</li>
+          <li><b>"Mobile" still means the web.</b> A mobile variant is the 375x812 viewport in Playwright; a native app is a platform.</li>
+        </ul>
       </div>
-      <div class="phase">
-        <div class="phase-num">04 — Autonomous</div>
-        <div class="phase-name">Gate / Heal</div>
-        <div class="phase-desc">Regression gates the release in the go-live pipeline; smoke runs per PR; e2e covers full browser journeys. Self-repair heals drift, quarantines flakes, and files app bugs with evidence.</div>
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">Specialist skills</div>
+          <h3 class="deep-title">The layers below the UI, and the ones beside it</h3>
+          <p class="deep-lede">Loaded by an expert when the work calls for them.</p>
+        </div>
+        <ul class="deep-list two">
+          <li><b>Contract testing.</b> Status codes, response schemas, error envelopes and headers on every backend call a test makes.</li>
+          <li><b>Database testing.</b> Persisted state asserted in SQL, as the oracle for a UI or API mutation.</li>
+          <li><b>Performance testing.</b> k6 load, stress, spike, soak and breakpoint runs with SLO thresholds as the oracle, behind ceilings the adapter enforces.</li>
+          <li><b>Agents vs agents.</b> Red-teaming of AI features: guardrails, prompt injection, bias, scope.</li>
+          <li><b>Test data conventions.</b> What a scenario needs, who creates it and who cleans it up.</li>
+          <li><b>Selector development.</b> One inert test attribute added to the frontend, proven inert by an eight-step guardrail pipeline.</li>
+          <li><b>Secrets sweep.</b> Credentials, keys and URLs moved out of the suite before it is published.</li>
+          <li><b>Reporting.</b> Bug reports, a test catalogue and a summary deck, generated from the run.</li>
+        </ul>
       </div>
-    </div>
-
-    <div class="reveal" style="text-align:center; margin-top: 40px;">
-      <a class="btn-secondary" href="agentic-qa.html">Read the full doctrine →</a>
+      <div class="deep-row reveal">
+        <div>
+          <div class="deep-kicker">Proof toolchain</div>
+          <h3 class="deep-title">Eight commands, none of them an agent</h3>
+          <p class="deep-lede">Deterministic tools the workflows call and you can run yourself.</p>
+        </div>
+        <ul class="deep-list two">
+          <li><b><code>achilles-mutate</code></b> injects the state a criterion forbids and names the test that catches it.</li>
+          <li><b><code>achilles-spec-lint</code></b> lints test code against the baseline.</li>
+          <li><b><code>compliance-refactor</code></b> is the refactor workflow's proof: ledger, plan, pin, prove.</li>
+          <li><b><code>achilles-self-repair</code></b> repairs a red suite unattended, one worker per failing spec file.</li>
+          <li><b><code>achilles-show</code></b> replays a spec slowed down and saves the video.</li>
+          <li><b><code>achilles-video</code></b> plays a storyboard into a captioned reproduction video.</li>
+          <li><b><code>achilles-selector-evidence</code></b> records live evidence for a page-repository entry, on the web or on a device.</li>
+          <li><b><code>achilles-scenario-lint</code></b> lints scenario blocks against a project's factory rules.</li>
+          <li><b>The reporter</b> keeps a local history per test, so a failure reads "failed 6 of last 10 runs", and archives each attempt's evidence. It never fails a run.</li>
+        </ul>
+      </div>
     </div>
   </div>
 </section>
@@ -900,24 +1161,24 @@
     <div class="section-header reveal">
       <div class="section-tag">Scope</div>
       <h2 class="section-title">What it is not,<br /><span class="grad">and how to operate it</span></h2>
-      <p class="section-desc">Version 0.1.8. The limits that remain are listed under "Limits worth knowing" in <code>docs/harness/claude-code.md</code>.</p>
+      <p class="section-desc">Version 0.2.3. The limits that remain are listed under "Limits worth knowing" in <code>docs/harness/claude-code.md</code>.</p>
     </div>
 
     <div class="diffs-grid">
       <div class="diff-card reveal">
         <div class="diff-icon">🚫</div>
         <h4 class="diff-title">What it is not</h4>
-        <p class="diff-desc">A Claude Code adapter plus plain-markdown skills; pi gets the skills, expert mode and the Bash guards. No hosted runner. Native iOS and Android apps run through Appium and WebdriverIO (iOS has been verified on a real device, Android not yet live); desktop apps are declared, not implemented. No runtime self-healing: repair runs offline against a red suite. No published benchmark.</p>
+        <p class="diff-desc">A Claude Code adapter plus plain-markdown skills; pi gets the skills, expert mode and the Bash guards. No hosted runner. Native iOS and Android apps run through Appium and WebdriverIO (Android is verified on a real device; on iOS, read-only use on a real device and the state-changing paths on the simulator); desktop apps are declared, not implemented. No runtime self-healing: repair runs offline against a red suite. No published benchmark.</p>
       </div>
       <div class="diff-card reveal">
         <div class="diff-icon">🛡️</div>
         <h4 class="diff-title">Scope of enforcement</h4>
-        <p class="diff-desc">The adapter binds the 5 Achilles agents, never the main session. <code>ACHILLES_DISABLE=1</code> switches it off for new sessions. Factory rules are opt-in per project. The Bash judge reads one command line, quote-aware, not obfuscated shell.</p>
+        <p class="diff-desc">The adapter binds the Achilles agents, never the main session. <code>ACHILLES_DISABLE=1</code> switches it off for new sessions. Factory rules are opt-in per project. The Bash judge reads one command line, quote-aware, not obfuscated shell.</p>
       </div>
       <div class="diff-card reveal">
         <div class="diff-icon">⌨️</div>
         <h4 class="diff-title">CLIs</h4>
-        <p class="diff-desc"><code>achilles-mutate</code>, <code>achilles-show</code>, <code>achilles-self-repair</code>, <code>achilles-scenario-lint</code>, <code>achilles-selector-evidence</code>: the 5 bins in <code>package.json</code>.</p>
+        <p class="diff-desc"><code>achilles-mutate</code>, <code>achilles-show</code>, <code>achilles-self-repair</code>, <code>achilles-scenario-lint</code>, <code>achilles-selector-evidence</code>, <code>achilles-video</code>, <code>achilles-spec-lint</code>, <code>compliance-refactor</code>: the 8 bins in <code>package.json</code>.</p>
       </div>
       <div class="diff-card reveal">
         <div class="diff-icon">🧹</div>
