@@ -7,8 +7,9 @@
 //       share, selectors written inline, near-duplicate tests
 //   compliance-refactor plan <plan.json> --ledger <ledger.json> [--tree [--final]] [--render <plan.md>]
 //       the suite plan against the ledger (nothing that repeats passed over, no single-use verb, no module that
-//       collects every verb, no page object, near-duplicates reported); --tree also checks the shared layer as
-//       built, --final the use each piece ended with
+//       collects every verb, no page object, near-duplicates reported) and against the lint (every spec with a
+//       blocking finding in a stage of at most five, with its findings by rule; every waiver the person's);
+//       --tree also checks the shared layer as built, --final the use each piece ended with
 //   compliance-refactor pin <spec> --out <pin.json> [--runner "<cmd>"] [--no-run]
 //       the assertion record of a spec before any edit (refused when the file differs from HEAD), with each
 //       test's result on the live application
@@ -23,9 +24,21 @@
 //   compliance-refactor restore <spec> --pin <pin.json>
 //       a spec given up after the round limit, put back: the spec as the pin recorded it, and everything else
 //       the rounds left in the tree (changed files restored, new files removed)
+//   compliance-refactor carry <spec> --plan <plan.json> --state <state.json> [--to <n>] [--ruling "<words>"]
+//       a spec given up in its stage moves to a later stage with its open findings; the second time it is
+//       refused (exit 1) until the person rules
+//   compliance-refactor waive <spec> --plan <plan.json> --by "<person>" --ruling "<their words>" --reason "<why>"
+//                                  [--lift]
+//   compliance-refactor withdraw <spec> --plan <plan.json> --by "<person>" --ruling "<their words>"
+//       the person's waiver of a spec (or its lifting), and the person's decision to take a spec out of the suite
+//   compliance-refactor stage <state.json> <n>
+//       the boundary of stage n: every spec of it done, carried or settled by the person, its commits alone on
+//       its own branch, the suite green after it, the baseline lowered (or retired), the report and the pull
+//       request text written
 //   compliance-refactor audit <state.json>
 //       every file a run recorded as done, re-derived from the commits: its own commit, the pin of the content
-//       before it, the comparison recomputed, the proof and the review verdict of the content committed
+//       before it, the comparison recomputed, the proof and the review verdict of the content committed; a
+//       complete run leaves no spec at a finding the person did not waive, and retires the baseline at zero
 //
 // Every command takes --json. The project root is $CLAUDE_PROJECT_DIR, else the current directory. Exit 0 = the
 // check passed; 1 = it did not (the findings say what and what to do); 2 = usage, or the check could not run.
@@ -36,16 +49,16 @@ import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv/dist/2020.js';
 import { projectRoot } from './lib/project-root.mjs';
 import { gitSync } from './lib/spec-lint/git.mjs';
-import { BASELINE_FILE, INDEX_FILE } from './lib/spec-lint/ids.mjs';
+import { BASELINE_FILE, INDEX_FILE, STRICT_FILE } from './lib/spec-lint/ids.mjs';
 import { Extractor, RECORD_VERSION } from './lib/compliance-refactor/extract.mjs';
 import { compareRecords, renderComparison } from './lib/compliance-refactor/compare.mjs';
 import { buildLedger } from './lib/compliance-refactor/ledger.mjs';
-import { checkPlan, renderPlan } from './lib/compliance-refactor/plan.mjs';
+import { checkPlan, renderPlan, NOT_A_PERSON, STAGE_SIZE, byRule } from './lib/compliance-refactor/plan.mjs';
 import { runSpec, standings, biteCheck, DEFAULT_RUNNER } from './lib/compliance-refactor/live.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOC = 'skills/achilles-orchestrator/workflows/refactor-suite.md';
-const USAGE = 'compliance-refactor ledger [specs…] [--out <f>] | plan <plan.json> --ledger <f> [--tree [--final]] [--render <f>] | pin <spec> --out <f> [--runner "<cmd>"] [--no-run] | compare <spec> --base <ref> [--was <path>] [--claims <f>] [--plan <f>] | prove <spec> --pin <f> --out <f> [--claims <f>] [--plan <f>] [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>] | restore <spec> --pin <f> | audit <state.json>   (each takes --json)';
+const USAGE = 'compliance-refactor ledger [specs…] [--out <f>] | plan <plan.json> --ledger <f> [--tree [--final]] [--render <f>] | pin <spec> --out <f> [--runner "<cmd>"] [--no-run] | compare <spec> --base <ref> [--was <path>] [--claims <f>] [--plan <f>] | prove <spec> --pin <f> --out <f> [--claims <f>] [--plan <f>] [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>] | restore <spec> --pin <f> | carry <spec> --plan <f> --state <f> [--to <n>] [--ruling "<words>"] | waive <spec> --plan <f> --by "<person>" --ruling "<words>" --reason "<why>" [--lift] | withdraw <spec> --plan <f> --by "<person>" --ruling "<words>" | stage <state.json> <n> | audit <state.json>   (each takes --json)';
 const SPEC_FILE = /\.(spec|test)\.[cm]?[jt]sx?$/;
 const SKIP_DIRS = new Set(['node_modules', '.git', 'evidence', 'inspect', 'perf', 'test-results', 'playwright-report', '.achilles']);
 
@@ -54,8 +67,8 @@ const posix = (p) => p.split(path.sep).join('/');
 const fail = (code, what, todo) => { process.stderr.write(`[compliance-refactor] ${what}\n→ Do: ${todo}\n→ Why/how: ${DOC}\n`); return code; };
 
 function parse(argv) {
-  const a = { _: [], json: false, tree: false, final: false, run: true, seed: true, repeat: 3, seedMax: 0 };
-  const VALUE = { '--out': 'out', '--ledger': 'ledger', '--render': 'render', '--runner': 'runner', '--base': 'base', '--was': 'was', '--claims': 'claims', '--plan': 'plan', '--pin': 'pin', '--repeat': 'repeat', '--seed-max': 'seedMax', '--after': 'after' };
+  const a = { _: [], json: false, tree: false, final: false, run: true, seed: true, repeat: 3, seedMax: 0, lift: false };
+  const VALUE = { '--out': 'out', '--ledger': 'ledger', '--render': 'render', '--runner': 'runner', '--base': 'base', '--was': 'was', '--claims': 'claims', '--plan': 'plan', '--pin': 'pin', '--repeat': 'repeat', '--seed-max': 'seedMax', '--after': 'after', '--state': 'state', '--to': 'to', '--ruling': 'ruling', '--by': 'by', '--reason': 'reason' };
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i];
     const eq = x.startsWith('--') && x.includes('=') ? x.indexOf('=') : -1;
@@ -65,12 +78,13 @@ function parse(argv) {
     else if (flag === '--final') { a.final = true; a.tree = true; }
     else if (flag === '--no-run') a.run = false;
     else if (flag === '--no-seed') a.seed = false;
+    else if (flag === '--lift') a.lift = true;
     else if (VALUE[flag]) {
       const v = eq > 0 ? x.slice(eq + 1) : argv[++i];
       if (v === undefined || v === '') throw new Usage(`${flag} needs a value`);
-      a[VALUE[flag]] = ['repeat', 'seedMax'].includes(VALUE[flag]) ? Number(v) : v;
+      a[VALUE[flag]] = ['repeat', 'seedMax', 'to'].includes(VALUE[flag]) ? Number(v) : v;
       if (VALUE[flag] === 'repeat') a.repeatGiven = true;
-      if (['repeat', 'seedMax'].includes(VALUE[flag]) && !Number.isInteger(a[VALUE[flag]])) throw new Usage(`${flag} needs a whole number`);
+      if (['repeat', 'seedMax', 'to'].includes(VALUE[flag]) && !Number.isInteger(a[VALUE[flag]])) throw new Usage(`${flag} needs a whole number`);
     } else if (x.startsWith('-')) throw new Usage(`unknown option ${x}`);
     else a._.push(x);
   }
@@ -146,6 +160,9 @@ function ledgerCmd(root, a) {
   const x = new Extractor({ root, read: treeReader(root) });
   const records = files.map((f) => x.record(f));
   const ledger = buildLedger(records, { repository: x.repository(null) });
+  // the content each file had when it was read: the plan holds a spec's findings to the lint while it is unchanged
+  const ids = objectIds(root, ledger.files.map((f) => f.path));
+  for (const f of ledger.files) if (ids.get(f.path)) f.objectId = ids.get(f.path);
   if (a.out) writeJson(path.resolve(root, a.out), ledger);
   if (a.json) process.stdout.write(`${JSON.stringify(ledger, null, 2)}\n`);
   else {
@@ -189,12 +206,17 @@ function planCmd(root, a) {
     if (a.json) process.stdout.write(`${JSON.stringify({ ok: false, schema: shape }, null, 2)}\n`);
     return fail(1, `the plan does not have the shape of schemas/refactor-plan.schema.json:\n  ${shape.slice(0, 12).join('\n  ')}`, 'fix the named fields and check the plan again');
   }
-  const r = checkPlan(plan, ledger, { tree: a.tree ? treeOf(root, plan, a.final) : null });
+  const rels = [...new Set([...ledger.files.map((f) => f.path), ...(plan.specs || []).map((x) => x.path)])].filter((rel) => existsSync(path.join(root, rel)));
+  const lint = lintRules(root, rels);
+  if (!lint) return fail(2, 'the lint could not run, so the findings the plan states cannot be checked', 'make `npx achilles-spec-lint --json` run in this project (the survey records how), then check the plan again');
+  const ids = objectIds(root, rels);
+  const changed = new Set(ledger.files.filter((f) => f.objectId && ids.get(f.path) !== f.objectId).map((f) => f.path));
+  const r = checkPlan(plan, ledger, { tree: a.tree ? treeOf(root, plan, a.final) : null, lint, changed });
   if (a.render) writeFileSync(path.resolve(root, a.render), renderPlan(plan, ledger));
   if (a.json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
   else {
     const s = r.summary;
-    process.stdout.write(`compliance-refactor plan: ${r.ok ? 'passes' : `${s.findings} finding(s)`}; ${s.verbs} verb(s), ${s.fixtures} fixture(s), ${s.entries} repository entr${s.entries === 1 ? 'y' : 'ies'}; ${s.refactor} of ${s.specs} spec(s) to refactor${a.tree ? (a.final ? '; checked against the tree, final use included' : '; checked against the tree') : ''}\n`);
+    process.stdout.write(`compliance-refactor plan: ${r.ok ? 'passes' : `${s.findings} finding(s)`}; ${s.verbs} verb(s), ${s.fixtures} fixture(s), ${s.entries} repository entr${s.entries === 1 ? 'y' : 'ies'}; ${s.refactor} of ${s.specs} spec(s) to refactor in ${s.stages} stage(s) after the shared layer, ${s.blocking} blocking finding(s) now${s.waived ? `, ${s.waived} spec(s) waived by the person` : ''}${a.tree ? (a.final ? '; checked against the tree, final use included' : '; checked against the tree') : ''}\n`);
     for (const f of r.findings) process.stderr.write(`[${f.kind}] ${f.id}: ${f.text}\n→ ${f.detail}\n`);
     for (const v of r.review) process.stdout.write(`  to review [${v.kind}] ${v.id}: ${v.text}${v.reason ? ` (${v.reason})` : ''}\n`);
   }
@@ -272,6 +294,27 @@ function lintFiles(root, rels) {
     for (const f of JSON.parse(r.stdout).findings) if (f.severity === 'blocking' && !f.waived && out.has(f.file)) out.set(f.file, out.get(f.file) + 1);
     return out;
   } catch { return null; }
+}
+
+/** Blocking findings per file and rule from one lint run over `rels`: Map(rel → { rule: count }), or null when the lint cannot run. */
+function lintRules(root, rels) {
+  if (!rels.length) return new Map();
+  const r = spawnSync(process.execPath, [path.join(HERE, 'spec-lint.mjs'), '--json', '--quiet', ...rels], { cwd: root, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root }, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0 && r.status !== 1) return null;
+  try {
+    const out = new Map(rels.map((f) => [f, {}]));
+    for (const f of JSON.parse(r.stdout).findings) if (f.severity === 'blocking' && !f.waived && out.has(f.file)) { const o = out.get(f.file); o[f.rule] = (o[f.rule] || 0) + 1; }
+    return out;
+  } catch { return null; }
+}
+
+/** The git object id of each file's content on disk: Map(rel → id). */
+function objectIds(root, rels) {
+  const out = new Map();
+  if (!rels.length) return out;
+  const ids = (tryGit(root, 'hash-object', '--', ...rels) || '').split('\n');
+  rels.forEach((rel, i) => { if (ids[i]) out.set(rel, ids[i]); });
+  return out;
 }
 
 function lintFile(root, rel) {
@@ -400,12 +443,42 @@ function auditCmd(root, a) {
     if (state.branch === state.base.branch) bad('on-base-branch', null, state.branch, 'a run commits on its own branch, never on the branch it started from');
     else if (now !== state.branch) bad('wrong-branch', null, `HEAD is on ${now}, the run's branch is ${state.branch}`, 'switch to the run\'s branch before going on');
     const baseNow = tryGit(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${state.base.branch}`);
-    if (baseNow && baseNow !== base) bad('base-branch-moved', null, `${state.base.branch} is at ${baseNow.slice(0, 10)}, the run started from ${base.slice(0, 10)}`, 'the branch the run started from has new commits: the run never commits there, so find out who did before going on');
+    // in a staged run the person merges stage pull requests as they go: the base may move on, never be rewritten
+    const staged = Array.isArray(state.stages) && state.stages.length > 0;
+    if (baseNow && baseNow !== base && !(staged && gitOk(root, 'merge-base', '--is-ancestor', base, baseNow))) bad('base-branch-moved', null, `${state.base.branch} is at ${baseNow.slice(0, 10)}, the run started from ${base.slice(0, 10)}`, staged ? 'the branch the run started from no longer holds the commit it started from: its history was rewritten, so find out who did before going on' : 'the branch the run started from has new commits: the run never commits there, so find out who did before going on');
     if (state.status === 'complete') {
       const last = (state.suiteRuns || []).at(-1);
-      if (!last || last.after !== 'close' || !last.green) bad('suite-not-green', null, last ? `the last suite run (${last.after}) is ${last.green ? 'green' : 'red'}` : 'no suite run on record', 'a run is complete only after the whole suite ran green at the close');
-      for (const f of state.files) if (!['done', 'restored', 'skipped', 'left'].includes(f.status)) bad('file-unfinished', f.path, f.status, 'a complete run leaves no file in flight');
+      // the close runs the whole suite; a retire stage after it ends with its own run
+      const retireStage = (state.stages || []).filter((x) => x.kind === 'retire').at(-1);
+      const closing = last && (last.after === 'close' || (retireStage && last.after === `stage-${retireStage.n}` && (state.suiteRuns || []).some((r) => r.after === 'close' && r.green)));
+      if (!closing || !last.green) bad('suite-not-green', null, last ? `the last suite run (${last.after}) is ${last.green ? 'green' : 'red'}` : 'no suite run on record', 'a run is complete only after the whole suite ran green at the close');
+      for (const f of state.files) if (!['done', 'restored', 'skipped', 'left', 'withdrawn'].includes(f.status)) bad('file-unfinished', f.path, f.status, 'a complete run leaves no file in flight');
+      // zero, or the person's waiver: no spec is left at its findings in silence
+      const specOf = new Map(((plan && plan.specs) || []).map((x) => [x.path, x]));
+      for (const f of state.files) if (['restored', 'skipped'].includes(f.status) && !(specOf.get(f.path) || {}).waiver) bad('leftover-unwaived', f.path, `${f.status}: ${f.reason || 'no reason'}`, 'a run is complete only when every spec in scope has no blocking finding or carries the person\'s waiver: carry it to a later stage, or ask the person for a ruling (NEEDS_CONTEXT)');
+      // at zero the baseline is retired, in a stage of its own
+      const waived = state.files.some((f) => ['restored', 'skipped'].includes(f.status));
+      if (state.baseline.recorded && !waived) {
+        const heldB = blobAt(root, headSha, BASELINE_FILE);
+        const heldS = blobAt(root, headSha, STRICT_FILE);
+        if (heldB || !heldS || !(state.baseline.retired && state.baseline.retired.commit)) bad('baseline-not-retired', null, `${heldB ? `HEAD still holds ${BASELINE_FILE}` : !heldS ? `HEAD holds no ${STRICT_FILE}` : 'no retirement commit on record'}`, 'the suite is at zero: retire the baseline in the last stage (`achilles-spec-lint --retire-baseline`, its commit alone, recorded as baseline.retired), so every later finding fails');
+        else if (!gitOk(root, 'merge-base', '--is-ancestor', state.baseline.retired.commit, 'HEAD')) bad('baseline-not-retired', null, state.baseline.retired.commit, 'the retirement commit on record is in the history of HEAD');
+      }
     }
+    // the person's waivers and withdrawals carry the person's name and words
+    for (const x of (plan && plan.specs) || []) {
+      if (x.waiver && NOT_A_PERSON.test(String(x.waiver.grantedBy || '').trim())) bad('waiver-not-person', x.path, `granted by ${x.waiver.grantedBy}`, 'only the person waives a spec');
+      if (x.withdrawn && NOT_A_PERSON.test(String(x.withdrawn.by || '').trim())) bad('waiver-not-person', x.path, `withdrawn by ${x.withdrawn.by}`, 'only the person takes a spec out of the suite');
+    }
+    // every closed stage still holds at its boundary; a stage after a stop the person did not approve is not one
+    const runDir = path.relative(root, path.dirname(stateFile));
+    const stages = (state.stages || []).slice().sort((x, y) => x.n - y.n);
+    stages.forEach((st, i) => {
+      if (st.status === 'closed') for (const g of stageFindings(root, state, plan, st, { runDir })) bad(g.kind, g.file, `stage ${st.n}: ${g.text}`, g.detail);
+      const next = stages[i + 1];
+      if (next && next.status !== 'pending' && st.status !== 'closed') bad('stage-open', null, `stage ${next.n} started while stage ${st.n} is ${st.status}`, 'stages run one after the other: a stage starts when the one before it closed');
+      if (next && next.status !== 'pending' && state.mode !== 'autonomous' && !st.approved) bad('stage-unapproved', null, `stage ${next.n} started without the person's go-ahead after stage ${st.n}`, 'in standard and stepwise mode the person approves each stage boundary: record their reply in the stage\'s `approved`');
+    });
     for (const r of state.suiteRuns || []) { const un = (r.failed || []).filter((t) => !(state.knownRed || []).includes(t)); if (r.green && un.length) bad('suite-not-green', null, `the run after ${r.after} is recorded green with ${un.join(', ')} failed`, 'a suite run is green when every test not recorded as known red passed: record the test in knownRed with the survey\'s evidence, or the run as red'); }
     if ((state.shared || []).some((s) => s.commit) && !(state.sharedReview && state.sharedReview.verdict === 'pass')) bad('shared-unreviewed', null, 'no passing sharedReview on record', 'the shared layer is committed after a fresh reviewer passed it: record the verdict, the object id and the report in sharedReview');
     if (!plan && state.files.some((f) => f.status === 'done')) bad('plan-missing', null, state.plan || '(none)', 'a spec is refactored against the approved plan: the state names plan.json and the file is there');
@@ -417,6 +490,14 @@ function auditCmd(root, a) {
       const row = { path: f.path, status: f.status, checks: [] };
       rows.push(row);
       const no = (kind, text, detail) => { row.checks.push(kind); bad(kind, f.path, text, detail); };
+      if (f.status === 'withdrawn') {
+        const sp = ((plan && plan.specs) || []).find((x) => x.path === f.path);
+        if (!sp || !sp.withdrawn) no('withdraw-unruled', f.path, 'a spec leaves the suite only on the person\'s ruling, recorded in the plan (`compliance-refactor withdraw`)');
+        if (blobAt(root, headSha, f.path)) no('withdraw-not-deleted', f.path, 'a withdrawn spec is deleted from the suite');
+        if (!f.commit || !gitOk(root, 'merge-base', '--is-ancestor', f.commit, 'HEAD')) no('commit-missing', f.commit || '(none)', 'the commit that deleted the withdrawn spec is in the history of HEAD');
+        else { const c = changedBetween(root, `${f.commit}^`, f.commit); if (c.join() !== f.path || blobAt(root, f.commit, f.path)) no('commit-not-alone', c.join(', '), 'a withdrawn spec is deleted in a commit of its own'); }
+        continue;
+      }
       if (['restored', 'skipped', 'left'].includes(f.status)) {
         if (!f.reason) no('reason-missing', f.status, 'a file that was not refactored is named with the reason');
         if (blobAt(root, base, f.path) !== blobAt(root, headSha, f.path)) no('not-restored', f.path, `the file is recorded as ${f.status} and differs from the commit the run started from`);
@@ -474,7 +555,7 @@ function auditCmd(root, a) {
   if (!shape.length) {
     // nothing else changed on the branch: the done specs, the planned homes, the baseline, the id index, selector evidence
     const top = tryGit(root, 'rev-parse', '--show-prefix') || '';
-    const allowed = new Set([BASELINE_FILE, INDEX_FILE, '.gitignore', ...(state.removed || []), ...state.files.filter((f) => f.status === 'done').flatMap((f) => [f.path, f.was].filter(Boolean)), ...((plan && plan.shared) || []).map((s) => s.home)].map((p) => `${top}${p}`));
+    const allowed = new Set([BASELINE_FILE, INDEX_FILE, STRICT_FILE, '.gitignore', ...(state.removed || []), ...state.files.filter((f) => f.status === 'done' || f.status === 'withdrawn').flatMap((f) => [f.path, f.was].filter(Boolean)), ...((plan && plan.shared) || []).map((s) => s.home)].map((p) => `${top}${p}`));
     const changed = (tryGit(root, 'diff', '--name-only', '--no-renames', state.base.commit, 'HEAD') || '').split('\n').filter(Boolean);
     const stray = changed.filter((p) => !allowed.has(p) && !p.startsWith(`${top}docs/evidence/`));
     if (stray.length) bad('unrecorded-change', null, stray.slice(0, 8).join(', '), 'the branch changes a file that is neither a done spec, a planned home, the baseline, the id index nor a removed file on record: every change of a run is recorded, and a config, a fixture or a repository change outside the plan is not a refactor of a spec');
@@ -482,7 +563,7 @@ function auditCmd(root, a) {
     if (existsSync(backups) && readdirSync(backups).length) bad('seed-left-behind', null, readdirSync(backups).join(', '), 'a proof was stopped while a wrong expectation was seeded: run prove for that spec again (it restores the spec first)');
   }
   const done = rows.filter((r) => r.status === 'done');
-  const out = { ok: findings.length === 0, summary: { files: rows.length, done: done.length, doneAndProved: done.filter((r) => !r.checks.length).length, notRefactored: rows.filter((r) => ['restored', 'skipped', 'left'].includes(r.status)).length, pending: rows.filter((r) => !['done', 'restored', 'skipped', 'left'].includes(r.status)).length, findings: findings.length }, files: rows, findings };
+  const out = { ok: findings.length === 0, summary: { files: rows.length, done: done.length, doneAndProved: done.filter((r) => !r.checks.length).length, notRefactored: rows.filter((r) => ['restored', 'skipped', 'left', 'withdrawn'].includes(r.status)).length, pending: rows.filter((r) => !['done', 'restored', 'skipped', 'left', 'withdrawn'].includes(r.status)).length, findings: findings.length }, files: rows, findings };
   if (a.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
   else {
     const s = out.summary;
@@ -505,7 +586,7 @@ function restoreCmd(root, a) {
   const pin = readJson(path.resolve(root, a.pin), 'the pin');
   if (pin.file !== rel) return fail(2, `the pin is of ${pin.file}, not of ${rel}`, 'name the pin written for this spec');
   const head = tryGit(root, 'rev-parse', 'HEAD');
-  if (!head || blobAt(root, head, rel) !== pin.objectId) return fail(1, `${rel} at HEAD is not the content the pin recorded: the spec was committed since`, 'a committed spec is taken back with git revert (workflow stage 5), not restored');
+  if (!head || blobAt(root, head, rel) !== pin.objectId) return fail(1, `${rel} at HEAD is not the content the pin recorded: the spec was committed since`, 'a committed spec is taken back with git revert (workflow step 5), not restored');
   const branch = tryGit(root, 'rev-parse', '--abbrev-ref', 'HEAD') || '';
   if (!branch.startsWith('achilles/refactor-')) return fail(1, `HEAD is on ${branch || 'no branch'}, not on a refactor-suite work branch`, 'restore works on the run\'s own branch (achilles/refactor-<run-id>) only: on any other branch the changes in the tree are the person\'s');
   const kept = new Set(pin.dirty || []);
@@ -523,6 +604,221 @@ function restoreCmd(root, a) {
   return 0;
 }
 
+// ── stages: carry, waive, withdraw, the boundary ──
+
+const stamp = () => new Date().toISOString();
+const branchStem = (state) => `achilles/refactor-${state['run-id']}`;
+const ATTRIBUTION = /co-authored-by:|generated with|claude-session:|claude\.ai\/code/i;
+
+function specEntry(root, a, what) {
+  if (a._.length !== 1 || !a.plan) throw new Usage(`${what} needs one spec file and --plan <plan.json>`);
+  const rel = relOf(root, a._[0]);
+  const planFile = path.resolve(root, a.plan);
+  const plan = readJson(planFile, 'the plan');
+  const sp = (plan.specs || []).find((x) => x.path === rel);
+  if (!sp) throw new Usage(`the plan has no entry for ${rel}`);
+  return { rel, planFile, plan, sp };
+}
+
+function savePlan(planFile, plan) {
+  const shape = schemaErrors('refactor-plan', plan);
+  if (shape.length) throw new Usage(`the plan would not have the shape of schemas/refactor-plan.schema.json: ${shape.slice(0, 4).join('; ')}`);
+  writeJson(planFile, plan);
+}
+
+/** A spec given up in its stage goes to a later stage with its open findings, once; the second time the person rules. */
+function carryCmd(root, a) {
+  const { rel, planFile, plan, sp } = specEntry(root, a, 'carry');
+  if (!a.state) throw new Usage('carry needs --state <state.json>: the file\'s open findings and the stages already started are read there');
+  const stateFile = path.resolve(root, a.state);
+  const state = readJson(stateFile, 'the state file');
+  const f = state.files.find((x) => x.path === rel);
+  if (!f) throw new Usage(`the state file has no entry for ${rel}`);
+  if (!['restored', 'skipped'].includes(f.status)) return fail(1, `${rel} is ${f.status}: only a spec given up in its stage (restored after its rounds, or skipped) is carried`, 'restore the spec first (`compliance-refactor restore`), record it restored with its open findings, then carry it');
+  if (!Number.isInteger(sp.stage)) return fail(1, `${rel} has no stage in the plan`, 'the plan gives every spec to refactor a stage');
+  const from = sp.stage;
+  const carried = sp.carried || [];
+  const ruling = a.ruling && String(a.ruling).trim().length >= 10 ? String(a.ruling).trim() : null;
+  if (carried.length && !ruling) {
+    const r = { ok: false, needsRuling: true, file: rel, stages: [...carried.map((c) => c.from), from], findings: f.openFindings || [], reason: f.reason || null };
+    if (a.json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
+    return fail(1, `${rel} was given up in stage ${carried.map((c) => c.from).join(', ')} and again in stage ${from}${f.reason ? ` (${f.reason})` : ''}`, 'stop with NEEDS_CONTEXT and ask the person for a ruling: a waiver (`compliance-refactor waive`), taking the spec out of the suite (`withdraw`), or the context for one more stage, recorded with their words (`carry … --ruling "<their reply>"`)');
+  }
+  const size = plan.stageSize || STAGE_SIZE;
+  const started = new Set((state.stages || []).filter((x) => x.status !== 'pending').map((x) => x.n));
+  const inStage = (n) => (plan.specs || []).filter((x) => x.action !== 'leave' && x.stage === n && x.path !== rel);
+  const last = Math.max(0, ...(plan.specs || []).filter((x) => Number.isInteger(x.stage)).map((x) => x.stage));
+  let to = Number.isInteger(a.to) ? a.to : null;
+  if (to !== null) {
+    if (to <= from || to > last + 1) return fail(2, `stage ${to} is not after stage ${from} and at most one past the last (${last + 1})`, 'name a later stage that exists, or the next new one');
+    if (started.has(to)) return fail(1, `stage ${to} has started`, 'carry the spec to a stage that has not started, or to a new last one');
+  } else {
+    for (let n = from + 1; n <= last && to === null; n++) if (!started.has(n) && inStage(n).length < size && inStage(n).some((x) => x.area === sp.area)) to = n;
+    if (to === null) to = last + 1;
+  }
+  const at = stamp();
+  sp.carried = [...carried, { from, findings: f.openFindings || [], ...(f.reason ? { reason: f.reason } : {}), ...(ruling ? { ruling } : {}), at }];
+  sp.stage = to;
+  savePlan(planFile, plan);
+  f.attempts = [...(f.attempts || []), { stage: from, rounds: f.rounds ?? 3, outcome: f.status, ...(f.reason ? { reason: f.reason } : {}), ...(f.openFindings ? { openFindings: f.openFindings } : {}) }];
+  for (const k of ['reason', 'openFindings', 'pin', 'proof', 'claims', 'review', 'commit', 'baselineCommit']) delete f[k];
+  Object.assign(f, { status: 'pending', stage: to, rounds: 0 });
+  if (Array.isArray(state.stages)) {
+    const st = state.stages.find((x) => x.n === to);
+    if (st) st.specs = [...new Set([...(st.specs || []), rel])];
+    else {
+      // a retire stage that was already listed stays last
+      for (const x of state.stages) if (x.kind === 'retire' && x.n >= to) { x.n += 1; x.branch = `${branchStem(state)}-stage-${x.n}`; }
+      state.stages.push({ n: to, kind: 'specs', area: sp.area, specs: [rel], status: 'pending', branch: `${branchStem(state)}-stage-${to}` });
+      state.stages.sort((x, y) => x.n - y.n);
+    }
+  }
+  state.updatedAt = at;
+  writeJson(stateFile, state);
+  const r = { ok: true, file: rel, from, to, newStage: to > last, findings: f.attempts.at(-1).openFindings || [] };
+  if (a.json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
+  else process.stdout.write(`compliance-refactor carry: ${rel} given up in stage ${from}, carried to stage ${to}${to > last ? ' (a new stage)' : ''} with ${r.findings.length} open finding(s); a second failure there needs the person's ruling\n`);
+  return 0;
+}
+
+function personArgs(a, what) {
+  if (!a.by || !a.ruling) throw new Usage(`${what} needs --by "<the person>" and --ruling "<their reply, quoted>"`);
+  const by = String(a.by).trim();
+  if (NOT_A_PERSON.test(by)) return { refused: `${by} is not a person: only the person ${what === 'waive' ? 'waives a spec' : 'takes a spec out of the suite'}` };
+  if (String(a.ruling).trim().length < 10) throw new Usage('--ruling quotes the person\'s reply (10 characters at least)');
+  return { by, ruling: String(a.ruling).trim() };
+}
+
+/** The person's waiver of a spec, written into the plan with their reason and words; --lift takes it back. */
+function waiveCmd(root, a) {
+  const { rel, planFile, plan, sp } = specEntry(root, a, 'waive');
+  const who = personArgs(a, 'waive');
+  if (who.refused) return fail(1, who.refused, 'ask the person; record their name and their reply as they gave them');
+  const at = stamp();
+  if (a.lift) {
+    if (!sp.waiver) return fail(1, `${rel} has no waiver to lift`, 'name a waived spec');
+    sp.lifted = [...(sp.lifted || []), { ...sp.waiver, liftedBy: who.by, liftRuling: who.ruling, liftedAt: at }];
+    delete sp.waiver;
+  } else {
+    if (!a.reason || String(a.reason).trim().length < 15) throw new Usage('waive needs --reason "<why the spec keeps its findings>" (15 characters at least)');
+    sp.waiver = { reason: String(a.reason).trim(), grantedBy: who.by, ruling: who.ruling, at };
+  }
+  savePlan(planFile, plan);
+  const r = { ok: true, file: rel, waived: !a.lift, by: who.by };
+  if (a.json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
+  else process.stdout.write(`compliance-refactor waive: ${rel} ${a.lift ? 'no longer waived' : 'waived'} by ${who.by}; written to the plan${a.lift ? '' : ': it keeps its findings and its count in the baseline, so the baseline stays until it is settled'}\n`);
+  return 0;
+}
+
+/** The person's decision to take a spec out of the suite: the run deletes it in a commit of its own. */
+function withdrawCmd(root, a) {
+  const { rel, planFile, plan, sp } = specEntry(root, a, 'withdraw');
+  const who = personArgs(a, 'withdraw');
+  if (who.refused) return fail(1, who.refused, 'ask the person; record their name and their reply as they gave them');
+  sp.withdrawn = { by: who.by, ruling: who.ruling, at: stamp() };
+  savePlan(planFile, plan);
+  const r = { ok: true, file: rel, by: who.by };
+  if (a.json) process.stdout.write(`${JSON.stringify(r, null, 2)}\n`);
+  else process.stdout.write(`compliance-refactor withdraw: ${rel} taken out of the suite by ${who.by}; delete it in a commit of its own (\`git rm ${rel}\`, \`test: withdraw ${path.basename(rel)} on the person's ruling\`) and record the file withdrawn with that commit\n`);
+  return 0;
+}
+
+/** Changed paths between two commits (no renames), relative to the project root. */
+function changedBetween(root, from, to) {
+  const top = tryGit(root, 'rev-parse', '--show-prefix') || '';
+  return (tryGit(root, 'diff', '--name-only', '--no-renames', from, to) || '').split('\n').filter(Boolean).map((p) => (p.startsWith(top) ? p.slice(top.length) : p));
+}
+
+/** The specs a stage answers for: those the plan puts in it, and those it gave up and carried on. */
+const stageSpecs = (plan, n) => (plan ? (plan.specs || []).filter((x) => x.action !== 'leave' && (x.stage === n || (x.carried || []).some((c) => c.from === n))) : []);
+
+/** Is the file settled for its stage n: done there, carried on from there, or settled by the person. */
+function settledIn(sp, f, n) {
+  if (!f) return false;
+  if (f.status === 'done' || f.status === 'left') return true;
+  if (sp.waiver || (sp.withdrawn && f.status === 'withdrawn')) return true;
+  return sp.stage > n && (sp.carried || []).some((c) => c.from === n);
+}
+
+/** The boundary of stage n: what `stage` checks, as findings. */
+function stageFindings(root, state, plan, st, { runDir }) {
+  const out = [];
+  const bad = (kind, text, detail) => out.push({ kind, file: null, text, detail });
+  const n = st.n;
+  const head = tryGit(root, 'rev-parse', 'HEAD');
+  if (!gitOk(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${st.branch}`)) bad('stage-branch', st.branch, 'each stage has its own branch, achilles/refactor-<run-id>-stage-<n>, stacked on the stage before');
+  const tip = tryGit(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${st.branch}`) || head;
+  if (!st.base || !gitOk(root, 'merge-base', '--is-ancestor', st.base, tip)) { bad('stage-base', st.base || '(none)', 'the stage records the commit its branch started from, and the branch holds it'); return out; }
+  const prev = (state.stages || []).filter((x) => x.n < n).sort((x, y) => y.n - x.n)[0];
+  if (prev && prev.head && !gitOk(root, 'merge-base', '--is-ancestor', prev.head, tip)) bad('stage-not-stacked', `stage ${prev.n} ends at ${prev.head.slice(0, 10)}, which stage ${n} does not hold`, 'a stage starts from the tip of the stage before, so its pull request carries only its own commits on top');
+  const changed = changedBetween(root, st.base, tip);
+  const files = new Map(state.files.map((f) => [f.path, f]));
+  const allowed = new Set([BASELINE_FILE, INDEX_FILE, '.gitignore']);
+  if (st.kind === 'shared') {
+    if (!(state.sharedReview && state.sharedReview.verdict === 'pass')) bad('shared-unreviewed', 'no passing sharedReview on record', 'the shared layer is committed after a fresh reviewer passed it');
+    for (const x of (plan && plan.shared) || []) allowed.add(x.home);
+  } else if (st.kind === 'retire') {
+    allowed.add(STRICT_FILE);
+    const strictAt = blobAt(root, tip, STRICT_FILE);
+    if (!strictAt || blobAt(root, tip, BASELINE_FILE)) bad('baseline-not-retired', `${st.branch} holds ${strictAt ? '' : `no ${STRICT_FILE}`}${!strictAt && blobAt(root, tip, BASELINE_FILE) ? ' and ' : ''}${blobAt(root, tip, BASELINE_FILE) ? BASELINE_FILE : ''}`, 'the retire stage removes the baseline and records the strict file with `achilles-spec-lint --retire-baseline`, at zero');
+    const rc = state.baseline && state.baseline.retired && state.baseline.retired.commit;
+    if (!rc || !gitOk(root, 'merge-base', '--is-ancestor', rc, tip) || gitOk(root, 'merge-base', '--is-ancestor', rc, st.base)) bad('baseline-not-retired', rc || 'no retirement commit on record', 'record the commit of the retirement (state baseline.retired.commit), made on this stage\'s branch');
+    else { const c = changedBetween(root, `${rc}^`, rc); if (c.some((p) => p !== BASELINE_FILE && p !== STRICT_FILE)) bad('retire-not-alone', c.join(', '), 'the retirement is a commit of its own: the baseline removed, the strict record added'); }
+  } else {
+    const list = stageSpecs(plan, n);
+    if (!list.length) bad('stage-empty', `stage ${n}`, 'the plan puts no spec in this stage');
+    for (const sp of list) {
+      const f = files.get(sp.path);
+      if (!settledIn(sp, f, n)) out.push({ kind: 'stage-unfinished', file: sp.path, text: f ? f.status : 'not in the state file', detail: 'a stage closes when each of its specs is done, carried to a later stage with its findings, or settled by the person (a waiver, a withdrawal)' });
+      if (f && f.status === 'done' && f.commit && !gitOk(root, 'merge-base', '--is-ancestor', f.commit, tip)) out.push({ kind: 'commit-missing', file: sp.path, text: f.commit, detail: 'the commit of a spec done in this stage is on its branch' });
+      if (f && (f.status === 'done' || f.status === 'withdrawn')) allowed.add(sp.path);
+      if (f && f.was) allowed.add(f.was);
+    }
+    // the baseline is lowered for every spec the stage finished
+    const text = gitReader(root, tip)(BASELINE_FILE);
+    if (text) {
+      let b = null;
+      try { b = JSON.parse(text); } catch { bad('baseline-unreadable', BASELINE_FILE, 'the baseline at the stage tip is valid JSON'); }
+      if (b) for (const sp of list) { const f = files.get(sp.path); if (f && f.status === 'done' && b.files && b.files[sp.path] && Object.values(b.files[sp.path].counts || {}).some((x) => x > 0)) out.push({ kind: 'stage-baseline-not-lowered', file: sp.path, text: `${BASELINE_FILE} still counts ${byRule(b.files[sp.path].counts)}`, detail: 'run `achilles-spec-lint --update-baseline` after each spec lands and commit it alone' }); }
+    }
+  }
+  const stray = changed.filter((p) => !allowed.has(p) && !p.startsWith('docs/evidence/'));
+  if (stray.length) bad('stage-stray', stray.slice(0, 8).join(', '), `stage ${n}'s branch changes only what the stage is about: its specs, the planned homes (stage 0), the baseline, the id index`);
+  const run = (state.suiteRuns || []).filter((r) => r.after === `stage-${n}`).at(-1);
+  const unknown = run ? (run.failed || []).filter((t) => !(state.knownRed || []).includes(t)) : [];
+  if (!run || !run.green || unknown.length) bad('stage-suite', run ? `the suite run after stage ${n} is ${run.green && !unknown.length ? 'green' : 'red'}` : `no suite run after stage ${n} on record`, 'a stage ends with the whole suite green (every test not recorded as known red), recorded as { "after": "stage-<n>" }');
+  for (const [kind, rec, def] of [['report', st.report, `stages/${n}/report.md`], ['pr', st.pr, `stages/${n}/pr.md`]]) {
+    const f = path.resolve(root, rec || path.join(runDir, def));
+    if (!existsSync(f)) { bad(`stage-${kind}-missing`, rec || path.join(runDir, def), kind === 'report' ? 'a stage ends with a short report: specs done, carried and settled, the baseline counts, the suite run' : 'a stage ends with the text of its pull request: title, base and head branch, what changed and how it was proved'); continue; }
+    if (kind === 'pr') {
+      const t = readFileSync(f, 'utf8');
+      if (!t.includes(st.branch)) bad('stage-pr-branch', rec || def, `the pull request text names its head branch (${st.branch})`);
+      if (ATTRIBUTION.test(t)) bad('stage-pr-attribution', rec || def, 'the pull request text carries no tool attribution');
+    }
+  }
+  return out;
+}
+
+function stageCmd(root, a) {
+  if (a._.length !== 2 || !/^\d+$/.test(a._[1])) throw new Usage('stage needs the state file and the stage number');
+  const stateFile = path.resolve(root, a._[0]);
+  const state = readJson(stateFile, 'the state file');
+  const shape = schemaErrors('refactor-suite-state', state);
+  if (shape.length) return fail(1, `the state file does not have the shape of schemas/refactor-suite-state.schema.json: ${shape.slice(0, 4).join('; ')}`, 'fix the named fields');
+  const n = Number(a._[1]);
+  const st = (state.stages || []).find((x) => x.n === n);
+  if (!st) return fail(1, `the state file lists no stage ${n}`, 'list the stages in the state when the plan is approved: 0 the shared layer, then the plan\'s, then the retirement');
+  const plan = state.plan && existsSync(path.resolve(root, state.plan)) ? readJson(path.resolve(root, state.plan), 'the plan') : null;
+  const findings = stageFindings(root, state, plan, st, { runDir: path.relative(root, path.dirname(stateFile)) });
+  const out = { ok: findings.length === 0, stage: n, kind: st.kind, branch: st.branch, findings };
+  if (a.json) process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+  else {
+    process.stdout.write(`compliance-refactor stage ${n} (${st.kind}${st.area ? `, ${st.area}` : ''}): ${out.ok ? 'the boundary holds' : `${findings.length} finding(s)`}; branch ${st.branch}\n`);
+    for (const f of findings) process.stderr.write(`[${f.kind}] ${f.file ?? `stage ${n}`}: ${f.text}\n→ ${f.detail}\n`);
+  }
+  return out.ok ? 0 : 1;
+}
+
 function main(argv) {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === '--help' || cmd === '-h') { process.stdout.write(`${USAGE}\n`); return cmd ? 0 : 2; }
@@ -536,6 +832,10 @@ function main(argv) {
     if (cmd === 'prove') return proveCmd(root, a);
     if (cmd === 'restore') return restoreCmd(root, a);
     if (cmd === 'audit') return auditCmd(root, a);
+    if (cmd === 'carry') return carryCmd(root, a);
+    if (cmd === 'waive') return waiveCmd(root, a);
+    if (cmd === 'withdraw') return withdrawCmd(root, a);
+    if (cmd === 'stage') return stageCmd(root, a);
     throw new Usage(`unknown command ${cmd}`);
   } catch (e) {
     if (e instanceof Usage) return fail(2, e.message, `use ${USAGE}`);

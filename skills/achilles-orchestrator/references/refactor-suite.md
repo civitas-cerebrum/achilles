@@ -1,6 +1,6 @@
 # Refactor-suite: the expert's guide
 
-What each expert of the [refactor-suite workflow](../workflows/refactor-suite.md) does. Your brief names one section; read that section, the plan and the files the brief lists, and nothing else of the suite. The rules a refactored test meets are [`test-baseline.md`](test-baseline.md); the shape it takes is [`spec-shape.md`](spec-shape.md); the calls it may make are [`api-reference.md`](api-reference.md). This file adds only what is particular to changing tests that already exist.
+What each expert of the [refactor-suite workflow](../workflows/refactor-suite.md) does. The workflow plans the suite file by file, works it in stages (the shared layer, then at most five specs of one app area at a time, each stage its own pull request) and ends at zero blocking findings, or at the person's waiver. Your brief names one section; read that section, the plan and the files the brief lists, and nothing else of the suite. The rules a refactored test meets are [`test-baseline.md`](test-baseline.md); the shape it takes is [`spec-shape.md`](spec-shape.md); the calls it may make are [`api-reference.md`](api-reference.md). This file adds only what is particular to changing tests that already exist.
 
 ## The one rule
 
@@ -17,7 +17,8 @@ You edit nothing under `tests/`. Write `survey.md` and the ledger where the brie
 3. **What exists.** Flow modules and their exported verbs, fixtures of the fixtures module, pages of the page repository, each with the number of specs that use it. A page-object class layer is named as such.
 4. **The lint.** `npx achilles-spec-lint --json`: blocking findings per file and per rule, the total, and the files with none.
 5. **The ledger.** `npx compliance-refactor ledger --out <path>`. Report its summary line, and any spec it could not read.
-6. **The order.** Specs with no blocking finding first (they are left), then the others, simplest first, a flaky file last.
+6. **The areas.** The app area of each spec: the feature it exercises, or the folder it lives in where the suite is laid out by feature. Name a handful, not one per file.
+7. **The order.** Specs with no blocking finding first (they are left), then the others by area, simplest first, a flaky file last in its area.
 
 ## Plan
 
@@ -29,7 +30,9 @@ You read the ledger, the survey and the support files that exist; you open no sp
 - **A repository entry** takes a selector the ledger found written inline (`R<n>`), every one of them: a spec author may not add entries, so a selector the plan misses stops that spec. One that already resolves to an entry needs no plan line; one that is the same element as an existing entry under another selector is declined naming that entry, and the spec states it as a claim. Name new ones `Page.element`.
 - **Near-duplicate pairs** (`D<n>`) are listed with `"decision": "report"` and a note on what differs. You never plan a merge or a deletion.
 - **Every other repeat** is declined with a reason a reviewer can check against the ledger.
-- **Specs:** `leave` for a file with no blocking finding, `refactor` for the rest, in the survey's order, each with the pieces it will use.
+- **Specs:** `leave` for a file with no blocking finding, `refactor` for the rest, in the survey's order, each with the pieces it will use, its `area`, and its `findings` by rule exactly as `npx achilles-spec-lint --json <spec>` counts the blocking ones (`{ "TB-A1": 6, "TB-F5": 1 }`). Every spec with a finding is planned; none is left for later in silence.
+- **Stages:** stage 0 is the shared layer. Then group the specs to refactor into stages of at most five (`stageSize`) of one app area, numbered 1, 2, … in the order they run, the `order` running through them; an area larger than five takes several stages, and a few leftovers of small areas may share one when you say so. Put the simplest specs first, so the first stage proves the shared layer on easy ground, and a flaky file last in its area. Each stage becomes one pull request: a reviewer should be able to read it in one sitting.
+- **What you never write:** `carried`, `waiver`, `withdrawn`. The commands write them, the first when a spec is given up in its stage, the others only with the person's words.
 
 Small beats clever: the plan for a suite of fifty specs is usually a handful of verbs. A module with more than seven verbs, a name ending in `Page`, and a verb that wraps one Steps call are refused.
 
@@ -43,7 +46,7 @@ Build what the plan lists, where it says, and nothing else. No spec changes in t
 
 ## One spec
 
-Your brief names one spec, its pin, the plan and the shared layer. You edit that spec and write at most one other file, the claims file the brief names.
+Your brief names one spec, its pin, the plan and the shared layer. You edit that spec and write at most one other file, the claims file the brief names. A spec carried from an earlier stage comes with the findings it was given up with: read them first, and when the same obstacle stands (a check that is red once it is flat, a scenario you cannot tell), return it at once with the evidence instead of trying the same rewrite again.
 
 1. **Read the pin** before the code: it lists each test's actions and checks as the comparison will read them, and each test's result on the live application. That list is what must survive.
 2. **Rewrite each test** to the baseline, in place, and touch no other file (the proof refuses a tree in which anything but this spec differs from `HEAD`): the same title (add the id and the tags the baseline asks for; do not reword what the test claims), the scenario's steps inline in order, repository names, the planned verbs for the chores the plan gave them, the outcome checks in the test body.

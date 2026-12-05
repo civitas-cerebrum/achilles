@@ -129,36 +129,46 @@ A phase that wrote or edited test code carries `"compliance": { "status": "pass"
   "status": "files",
   "pass": 1,
   "base": { "branch": "main", "commit": "<sha>" },
-  "branch": "achilles/refactor-<run-id>",
+  "branch": "achilles/refactor-<run-id>-stage-1",
   "runner": "npx playwright test",
-  "baseline": { "recorded": true, "before": { "blocking": 163, "files": 8 }, "after": null },
+  "baseline": { "recorded": true, "before": { "blocking": 163, "files": 8 }, "after": null, "retired": null },
   "knownRed": ["CHK-0031"],
   "ledger": ".achilles/runs/<run-id>/refactor/ledger.json",
   "plan": ".achilles/runs/<run-id>/refactor/plan.json",
   "planStatus": "approved",
   "planReview": { "verdict": "approve", "report": ".achilles/runs/<run-id>/reports/plan-review-1.md", "cycle": 1 },
+  "stage": 1,
+  "stages": [
+    { "n": 0, "kind": "shared", "status": "closed", "branch": "achilles/refactor-<run-id>-stage-0", "base": "<sha>", "head": "<sha>",
+      "report": ".achilles/runs/<run-id>/refactor/stages/0/report.md", "pr": ".achilles/runs/<run-id>/refactor/stages/0/pr.md", "approved": "go on" },
+    { "n": 1, "kind": "specs", "area": "cart", "specs": ["tests/e2e/cart.spec.ts", "tests/e2e/search.spec.ts"], "status": "in-progress", "branch": "achilles/refactor-<run-id>-stage-1", "base": "<sha>" },
+    { "n": 2, "kind": "specs", "area": "checkout", "specs": ["tests/e2e/pay.spec.ts", "tests/e2e/search.spec.ts"], "status": "pending", "branch": "achilles/refactor-<run-id>-stage-2" }
+  ],
   "shared": [ { "id": "V1", "kind": "verb", "name": "addTask", "home": "tests/e2e/flows/tasks.ts", "status": "committed", "commit": "<sha>" } ],
   "files": [
-    { "path": "tests/e2e/cart.spec.ts", "order": 2, "status": "done", "rounds": 1,
+    { "path": "tests/e2e/cart.spec.ts", "order": 2, "stage": 1, "status": "done", "rounds": 1,
       "pin": ".achilles/runs/<run-id>/refactor/pins/cart.spec.json",
       "claims": ".achilles/runs/<run-id>/refactor/claims/cart.spec.json",
       "proof": ".achilles/runs/<run-id>/refactor/proofs/cart.spec.json",
       "review": { "verdict": "pass", "objectId": "<git object id>", "report": ".achilles/runs/<run-id>/reports/cart-review-1.md", "cycle": 1 },
       "commit": "<sha>", "baselineCommit": "<sha>", "blocking": { "before": 17, "after": 0 } },
-    { "path": "tests/e2e/search.spec.ts", "order": 3, "status": "restored", "rounds": 3,
-      "reason": "the check on the result count is red once its swallowed failure is gone", "openFindings": ["search-c3-C-01"] }
+    { "path": "tests/e2e/search.spec.ts", "order": 3, "stage": 2, "status": "pending", "rounds": 0,
+      "attempts": [ { "stage": 1, "rounds": 3, "outcome": "restored", "reason": "the check on the result count is red once its swallowed failure is gone", "openFindings": ["search-c3-C-01"] } ] }
   ],
-  "suiteRuns": [ { "after": "shared-layer", "green": true, "passed": 41, "failed": [] } ],
+  "suiteRuns": [ { "after": "stage-0", "green": true, "passed": 41, "failed": [] } ],
   "updatedAt": "<ISO-8601>"
 }
 ```
 
-- `mode` ∈ `standard | stepwise | autonomous`; `status` is the stage in flight (`preflight`, `survey`, `plan`, `plan-checkpoint`, `shared-layer`, `files`, `close`, `complete`, `blocked`); `pass` is 1, or 2 for the one second pass.
-- Per file, `status` moves `pending → pinned → refactored → proved → reviewed → done`, or ends `restored` (three rounds failed; the file is as it was), `skipped` (not attempted) or `left` (already at the baseline), each with a `reason`. `rounds` counts 0 to 3. A `done` file carries its pin, its proof, its review verdict with the object id of the committed content, and its commit.
-- A status is a claim. `npx compliance-refactor audit <state.json>` re-derives every `done` file from its commit (the commit touches that spec alone, the pin is of the content it replaced, the comparison recomputed between the commit and its parent still holds, the proof and the verdict are of the content committed) and checks that every file that was not refactored is unchanged. The orchestrator runs it on every resume and at the close.
-- Resume: read the file, run the audit, continue with the first file that is not `done`, `restored`, `skipped` or `left`. A file left `pinned`, `refactored`, `proved` or `reviewed` with uncommitted edits in the tree is restored and started again from its pin.
-- The audit also checks the branch as a whole: every file that differs from the base commit is a done spec, a planned home, the baseline, the id index, selector evidence or a path in `removed`. A config, a fixture or a repository change outside the plan fails it.
-- Corrupt: a `done` file whose commit is absent from the history of `HEAD`; a pin that does not match the content its commit replaced; a file in the plan with no entry; the work branch missing. Stop with `BLOCKED`; never self-repair.
+- `mode` ∈ `standard | stepwise | autonomous`; `status` is the step in flight (`preflight`, `survey`, `plan`, `plan-checkpoint`, `shared-layer`, `files`, `stage-checkpoint`, `needs-ruling`, `retire`, `close`, `complete`, `blocked`); `pass` is 1, or 2 for the one second pass; `stage` is the stage in flight and `branch` its branch.
+- `stages`: 0 is the shared layer (`kind: shared`), then the plan's stages (`kind: specs`, with their area and specs), then, at zero, the retirement of the baseline (`kind: retire`). Each moves `pending → in-progress → closed`, has its own branch `achilles/refactor-<run-id>-stage-<n>` started from the tip of the stage before (`base`), and closes with its `head`, its `report` and its pull request text (`pr`) under `stages/<n>/`, and a green suite run recorded as `{ "after": "stage-<n>" }`. In `standard` and `stepwise` the person's go-ahead at the boundary is quoted in `approved` before the next stage starts. `npx compliance-refactor stage <state.json> <n>` checks one boundary; `carry` adds a stage when a spec moves past the last one.
+- Per file, `status` moves `pending → pinned → refactored → proved → reviewed → done`, or ends `restored` (three rounds failed; the file is as it was), `skipped` (not attempted), `left` (already at the baseline) or `withdrawn` (the person took it out of the suite; `commit` deletes it), each with a `reason`. `rounds` counts 0 to 3 in the current stage. A file given up in a stage is carried (`compliance-refactor carry`): it goes back to `pending` in a later stage, and the stage it was given up in is kept in `attempts`. A `done` file carries its pin, its proof, its review verdict with the object id of the committed content, and its commit.
+- The plan, not the state, holds the person's settlements: a `waiver` (reason, who granted it, their words, when) and a `withdrawn` entry per spec. A file `restored` or `skipped` at the end needs a waiver in the plan.
+- `baseline.retired` is the commit that removed `tests/compliance-baseline.json` and added `tests/compliance-strict.json`, made in the retire stage.
+- A status is a claim. `npx compliance-refactor audit <state.json>` re-derives every `done` file from its commit (the commit touches that spec alone, the pin is of the content it replaced, the comparison recomputed between the commit and its parent still holds, the proof and the verdict are of the content committed), checks that every file that was not refactored is unchanged, that every closed stage still holds at its boundary and that no stage started before the one before it closed (or, outside `autonomous`, before the person approved it). On a `complete` run it refuses a file left at its findings without the person's waiver, and a recorded baseline that was not retired when nothing is waived. The orchestrator runs it on every resume and at the close.
+- Resume: read the file, run the audit, switch to the branch of the stage in flight, continue with the first file of that stage that is not `done`, `restored`, `skipped`, `left` or `withdrawn`. A file left `pinned`, `refactored`, `proved` or `reviewed` with uncommitted edits in the tree is restored and started again from its pin. `needs-ruling`: the hand-back's question is asked again until the person rules.
+- The audit also checks the run as a whole: every file that differs from the base commit is a done or withdrawn spec, a planned home, the baseline or its strict record, the id index, selector evidence or a path in `removed`. A config, a fixture or a repository change outside the plan fails it. The base branch may move on as the person merges stage pull requests; it may not be rewritten.
+- Corrupt: a `done` file whose commit is absent from the history of `HEAD`; a pin that does not match the content its commit replaced; a file in the plan with no entry; a stage branch missing. Stop with `BLOCKED`; never self-repair.
 - Lifecycle: kept with the run directory; nothing under `.achilles/` is committed.
 
 ## Quarantine ledger

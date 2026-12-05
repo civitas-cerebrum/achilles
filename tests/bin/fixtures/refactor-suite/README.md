@@ -11,7 +11,7 @@ one written to the test baseline.
 | `project/` | the legacy specs and the scenario list, laid over the mini suite |
 | `refactored/` | the reference refactor: the shared layer (`flows/tasks.ts`, one verb) and the eight specs rewritten |
 | `repository-entries.json` | the two repository entries the reference refactor adds |
-| `plan.json` | the suite plan the reference refactor follows (`schemas/refactor-plan.schema.json`) |
+| `plan.json` | the suite plan the reference refactor follows (`schemas/refactor-plan.schema.json`): two app areas, `list` (stage 1, five specs) and `entry` (stage 2, three), each spec with its findings by rule as the lint counts them without a recorded baseline |
 | `claims/` | the one claim the reference refactor needs: the old `h1` selector is the repository's `heading` |
 | `bad/<name>/` | seven seeded bad refactors, each replacing one good spec: a dropped assertion, a softened check, a specific check turned into a presence check, two tests merged, a branch hidden in a single-use verb, a check moved before its action, a test marked `fixme` |
 | `fake-runner.mjs` | a stand-in for the test runner in the replay: no browser, no application |
@@ -28,7 +28,10 @@ the plan check passes the reference plan and refuses a single-use verb, an inven
 eight verbs, a repeat passed over in silence and unreported or merged near-duplicates; that the comparison accepts the
 reference refactor of every spec and refuses each of the seven bad ones, none of which the lint alone would stop; that a
 whole run (pin, prove, one commit per spec) is re-derived by the audit, and that a file marked done without its pin,
-its proof, its review or its own commit is not; that a check that cannot fail is found by the seeded run; and that the
+its proof, its review or its own commit is not; that a staged run (the baseline recorded, the shared layer and each
+stage on its own stacked branch, a spec given up in stage 2, carried to a new stage 3, given up again and stopped for
+the person's ruling, waived, then withdrawn, the baseline retired in stage 4) passes each stage boundary and the audit,
+and that each shortcut on the way is refused; that a check that cannot fail is found by the seeded run; and that the
 spec is always put back after seeding. The replay's runner is `fake-runner.mjs`: the live half of the proof (a real
 browser against the application) is not replayed here.
 

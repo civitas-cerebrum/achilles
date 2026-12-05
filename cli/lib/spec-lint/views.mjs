@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { gitSync, catBlobs } from './git.mjs';
-import { BASELINE_FILE } from './ids.mjs';
+import { BASELINE_FILE, STRICT_FILE } from './ids.mjs';
 import { workspaceInputs } from './surface.mjs';
 
 const git = (root, args) => gitSync(root, args);
@@ -23,6 +23,11 @@ export function headCommit(root) {
 /** The baseline file's text at `rev` (a commit, or `:` for the index), or null when it is not there. */
 export function baselineAt(root, rev) {
   try { return git(root, ['show', `${rev}:./${BASELINE_FILE}`]); } catch { return null; }
+}
+
+/** The strict record's text at `rev` (a commit, or `:` for the index), or null when it is not there. */
+export function strictAt(root, rev) {
+  try { return git(root, ['show', `${rev}:./${STRICT_FILE}`]); } catch { return null; }
 }
 
 /** The last commit in `rev`'s history that changed the baseline file, or null. */

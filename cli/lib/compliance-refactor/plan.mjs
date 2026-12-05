@@ -3,18 +3,34 @@
 // selectors become repository entries. The checks are the ones a reader would otherwise do by eye: nothing
 // that repeats is passed over in silence, no verb is planned for a single test, no module collects every verb,
 // no page-object layer comes back under another name, and near-duplicate tests are reported, not merged.
+// It also checks the route to zero: every spec with a blocking finding is planned for a stage of at most
+// `stageSize` specs, with its findings by rule as the lint counts them, and every waiver is the person's.
 export const PLAN_VERSION = 1;
 export const MAX_VERBS_PER_MODULE = 7;
+export const STAGE_SIZE = 5;
+/** A waiver or a ruling is the person's: a role or an agent name is not a person. */
+export const NOT_A_PERSON = /^(?:the\s+)?(?:orchestrator|author|reviewer|agent|expert|assistant|claude|achilles|pi|bot|ai|model|system|planner|planning author|auto(?:matic)?)\b/i;
 
 const PAGE_OBJECT = /(Page|PageObject|Screen|View|Panel|Widget|Component|PO|UI|Ui)$/;
 const PAGE_OBJECT_HOME = /(^|\/)(page-?objects?|pages|pom|screens)\//i;
 const CATCH_ALL_HOME = /(^|\/)(helpers?|utils?|common|shared|misc|lib)\.[cm]?[jt]sx?$/i;
 
+const sumOf = (c) => Object.values(c || {}).reduce((a, n) => a + n, 0);
+const sameFindings = (a, b) => {
+  const ka = Object.keys(a || {}).filter((k) => a[k]).sort();
+  const kb = Object.keys(b || {}).filter((k) => b[k]).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i] && a[k] === b[k]);
+};
+const byRule = (c) => (sumOf(c) ? Object.keys(c).filter((k) => c[k]).sort().map((k) => `${k} ${c[k]}`).join(', ') : 'none');
+export { byRule, sumOf };
+
 /**
  * `plan` is the plan document, `ledger` the suite ledger. `tree` (optional) describes the code as it is now:
  * `{ exportsOf(home) → Map(name → kind), fixtures: Set, repository: Map, helpers: { name → { file, tests } }, final }`.
+ * `lint` (optional) is the blocking findings per spec and rule now: Map(path → { rule: count }); without it the
+ * findings a plan states are not compared. `changed` names the specs whose content differs from the ledger's.
  */
-export function checkPlan(plan, ledger, { tree = null, maxVerbs = MAX_VERBS_PER_MODULE } = {}) {
+export function checkPlan(plan, ledger, { tree = null, lint = null, changed = new Set(), maxVerbs = MAX_VERBS_PER_MODULE } = {}) {
   const findings = [];
   const review = [];
   const bad = (kind, id, text, detail) => findings.push({ kind, id, text, detail });
@@ -33,6 +49,41 @@ export function checkPlan(plan, ledger, { tree = null, maxVerbs = MAX_VERBS_PER_
     orders.add(s.order);
   }
   for (const p of ledgerFiles.keys()) if (!seenSpec.has(p)) bad('spec-missing', p, p, 'every spec of the ledger has an entry: "refactor", or "leave" for a file that already meets the baseline');
+
+  // the route to zero: every spec with a finding has a stage, its findings by rule, and stages stay small
+  const size = plan.stageSize || STAGE_SIZE;
+  const stages = new Map();
+  for (const s of specs) {
+    const now = lint ? lint.get(s.path) || {} : null;
+    const settled = s.waiver || s.withdrawn;
+    if (s.waiver && NOT_A_PERSON.test(String(s.waiver.grantedBy || '').trim())) bad('waiver-not-person', s.path, `granted by ${s.waiver.grantedBy}`, 'only the person waives a spec: record their name and their words (`compliance-refactor waive … --by <name> --ruling "<their reply>"`)');
+    if (s.withdrawn && NOT_A_PERSON.test(String(s.withdrawn.by || '').trim())) bad('waiver-not-person', s.path, `withdrawn by ${s.withdrawn.by}`, 'only the person takes a spec out of the suite');
+    if (s.action === 'leave') {
+      if (now && sumOf(now) > 0 && !settled) bad('leave-with-findings', s.path, `${byRule(now)}`, 'a spec with a blocking finding is refactored in a stage, or the person waives it; "leave" is for a file that already meets the baseline');
+      continue;
+    }
+    if (!Number.isInteger(s.stage)) bad('stage-missing', s.path, s.path, 'every spec to refactor is planned for a stage (1, 2, …; the shared layer is stage 0)');
+    else (stages.get(s.stage) || stages.set(s.stage, []).get(s.stage)).push(s);
+    if (!s.area) bad('area-missing', s.path, s.path, 'a stage groups specs of one app area (a feature or a folder): name the area of each spec');
+    if (!s.findings) bad('findings-missing', s.path, s.path, 'each spec to refactor lists its blocking findings by rule, as `achilles-spec-lint --json` counts them');
+    // while the spec is as the ledger read it the plan states its findings exactly; once it changed, it may only have fewer
+    else if (now && !settled && (changed.has(s.path) ? Object.entries(now).some(([k, n]) => n > (s.findings[k] || 0)) : !sameFindings(s.findings, now))) bad('findings-mismatch', s.path, `the plan says ${byRule(s.findings)}, the lint finds ${byRule(now)}`, 'write the findings the lint counts now (`achilles-spec-lint --json <spec>`): the plan is the route to zero for exactly these');
+    if (now && sumOf(now) === 0 && !settled && !(s.carried || []).length) review.push({ kind: 'refactor-clean', id: s.path, text: `${s.path} has no blocking finding`, reason: 'a file with no blocking finding is usually left as it is: say why it is refactored (a judgment rule the lint cannot see)' });
+    const carried = s.carried || [];
+    carried.forEach((c, i) => {
+      if (Number.isInteger(s.stage) && c.from >= s.stage) bad('carried-backwards', s.path, `carried from stage ${c.from} to stage ${s.stage}`, 'a spec given up in a stage moves to a later stage');
+      if (i > 0 && !(c.ruling && String(c.ruling).trim().length >= 10)) bad('carried-twice', s.path, `failed in stage ${carried[i - 1].from} and in stage ${c.from}`, 'a spec that failed in two stages waits for the person\'s ruling (NEEDS_CONTEXT): a waiver, or the context for one more stage, recorded with their words (`carry … --ruling`)');
+    });
+  }
+  const numbers = [...stages.keys()].sort((a, b) => a - b);
+  numbers.forEach((n, i) => { if (n !== i + 1) bad('stage-gap', `stage ${n}`, `stages ${numbers.join(', ')}`, 'stages are numbered 1, 2, 3 … in the order they run, after the shared layer (stage 0)'); });
+  for (const [n, list] of stages) {
+    if (list.length > size) bad('stage-too-large', `stage ${n}`, `${list.length} specs: ${list.map((x) => x.path).join(', ')}`, `a stage holds at most ${size} specs, so each pull request stays reviewable: split it`);
+    const areas = [...new Set(list.map((x) => x.area).filter(Boolean))];
+    if (areas.length > 1) review.push({ kind: 'stage-mixed-area', id: `stage ${n}`, text: `stage ${n} holds the areas ${areas.join(', ')}`, reason: 'a stage groups one app area; a few leftovers of small areas may share one, and the plan says so' });
+  }
+  const ordered = specs.filter((x) => Number.isInteger(x.stage) && !(x.carried || []).length).sort((a, b) => a.order - b.order);
+  for (let i = 1; i < ordered.length; i++) if (ordered[i].stage < ordered[i - 1].stage) bad('stage-order', ordered[i].path, `order ${ordered[i].order} is in stage ${ordered[i].stage}, after order ${ordered[i - 1].order} in stage ${ordered[i - 1].stage}`, 'the order runs through the stages: number the specs stage by stage');
 
   const ids = new Set();
   const testsOf = new Map(ledger.files.map((f) => [f.path, new Set(f.tests.map((t) => t.key))]));
@@ -123,7 +174,7 @@ export function checkPlan(plan, ledger, { tree = null, maxVerbs = MAX_VERBS_PER_
 
   return {
     ok: findings.length === 0,
-    summary: { shared: shared.length, verbs: shared.filter((s) => s.kind === 'verb').length, fixtures: shared.filter((s) => s.kind === 'fixture').length, entries: shared.filter((s) => s.kind === 'repository-entry').length, specs: specs.length, refactor: specs.filter((s) => s.action === 'refactor').length, findings: findings.length, review: review.length },
+    summary: { shared: shared.length, verbs: shared.filter((s) => s.kind === 'verb').length, fixtures: shared.filter((s) => s.kind === 'fixture').length, entries: shared.filter((s) => s.kind === 'repository-entry').length, specs: specs.length, refactor: specs.filter((s) => s.action === 'refactor').length, stages: numbers.length, waived: specs.filter((s) => s.waiver).length, blocking: lint ? specs.reduce((a, s) => a + sumOf(lint.get(s.path)), 0) : null, findings: findings.length, review: review.length },
     findings, review,
   };
 }
@@ -134,8 +185,16 @@ export function renderPlan(plan, ledger) {
   const files = (s) => new Set((s.usedBy || []).map((u) => u.file)).size;
   const out = ['# Suite plan', '', `${ledger.summary.files} spec file(s), ${ledger.summary.tests} test(s); ${ledger.summary.sequences} repeated step sequence(s), ${ledger.summary.inlineSelectors} inline selector(s), ${ledger.summary.nearDuplicates} near-duplicate pair(s).`, '', '## Shared pieces', '', '| Id | Kind | Name | Home | Tests | Files | Replaces | Holds |', '|---|---|---|---|---|---|---|---|'];
   for (const s of plan.shared || []) out.push(`| ${s.id} | ${s.kind} | \`${s.signature || s.name}\` | ${s.home || ''} | ${users(s)} | ${files(s)} | ${(s.replaces || []).join(', ')} | ${s.holds || ''} |`);
-  out.push('', '## Specs, in order', '', '| # | Spec | Action | Uses | Blocking findings |', '|---|---|---|---|---|');
-  for (const s of [...(plan.specs || [])].sort((a, b) => a.order - b.order)) out.push(`| ${s.order} | ${s.path} | ${s.action} | ${(s.uses || []).join(', ')} | ${s.blocking ?? ''} |`);
+  const stageOf = (s) => (s.action === 'leave' ? 'left' : s.stage ?? '?');
+  const specs = [...(plan.specs || [])].sort((a, b) => (a.action === 'leave') - (b.action === 'leave') || (a.stage ?? 0) - (b.stage ?? 0) || a.order - b.order);
+  const numbers = [...new Set(specs.filter((s) => s.action !== 'leave' && Number.isInteger(s.stage)).map((s) => s.stage))].sort((a, b) => a - b);
+  out.push('', '## Stages', '', 'Stage 0 is the shared layer above, in a pull request of its own. Each later stage ends with the suite green, the baseline lowered, a short report and its own branch and pull request.', '', '| Stage | Area | Specs | Blocking findings |', '|---|---|---|---|');
+  for (const n of numbers) {
+    const list = specs.filter((s) => s.stage === n && s.action !== 'leave');
+    out.push(`| ${n} | ${[...new Set(list.map((s) => s.area))].join(', ')} | ${list.length} | ${list.reduce((a, s) => a + sumOf(s.findings), 0)} |`);
+  }
+  out.push('', '## Specs, by stage', '', '| Stage | # | Spec | Area | Findings by rule | Uses | Carried | Waiver |', '|---|---|---|---|---|---|---|---|');
+  for (const s of specs) out.push(`| ${stageOf(s)} | ${s.order} | ${s.path} | ${s.area || ''} | ${s.findings ? byRule(s.findings) : s.action === 'leave' ? 'none' : ''} | ${(s.uses || []).join(', ')} | ${(s.carried || []).map((c) => `from ${c.from}`).join('; ')} | ${s.waiver ? `${s.waiver.grantedBy}: ${s.waiver.reason}` : s.withdrawn ? `withdrawn by ${s.withdrawn.by}` : ''} |`);
   if ((plan.nearDuplicates || []).length) {
     out.push('', '## Near-duplicate tests (reported, not merged)', '');
     for (const d of plan.nearDuplicates) { const l = ledger.repeats.nearDuplicates.find((x) => x.id === d.id); out.push(`- ${d.id}: ${l ? `${l.a.file} ${l.a.test} ~ ${l.b.file} ${l.b.test} (${l.similarity})` : ''}${d.note ? `: ${d.note}` : ''}`); }

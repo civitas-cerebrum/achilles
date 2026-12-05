@@ -25,7 +25,7 @@ const GIT_ENV = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', G
 const env = (extra = {}) => { const e = { ...process.env, ...GIT_ENV, ...extra }; delete e.CLAUDE_PROJECT_DIR; delete e.GIT_INDEX_FILE; delete e.GIT_DIR; return e; };
 const git = (root, ...a) => { const r = spawnSync('git', ['-C', root, ...a], { encoding: 'utf8', env: env() }); assert.equal(r.status, 0, `git ${a.join(' ')}: ${r.stderr}`); return r.stdout.trim(); };
 
-const SPECS = ['complete', 'filter', 'delete', 'clear', 'duplicate', 'validation', 'count', 'empty'];
+const SPECS = ['complete', 'filter', 'delete', 'clear', 'count', 'duplicate', 'validation', 'empty'];
 const E = (name) => `tests/e2e/tasks-${name}.spec.ts`;
 const R = '.achilles/runs/replay/refactor';
 
@@ -302,6 +302,210 @@ test('refactor suite: a whole run, one commit per spec, is re-derived by the aud
   git(root, 'branch', '-f', 'main', base);
   git(root, 'switch', '-q', 'main');
   assert.ok(found(state).includes('wrong-branch'));
+});
+
+test('refactor suite: a staged run to zero — each stage on its own branch, a spec carried and then settled by the person, the baseline retired', () => {
+  const root = project();
+  const specLint = (...a) => spawnSync(process.execPath, [LINT, ...a], { cwd: root, encoding: 'utf8', env: env({ CLAUDE_PROJECT_DIR: root }) });
+  // the person's baseline, recorded before the run (its pre-commit check is not run in this replay)
+  assert.equal(specLint('--init-baseline').status, 0);
+  git(root, 'config', '--unset', 'core.hooksPath');
+  git(root, 'add', 'tests/compliance-baseline.json', '.githooks');
+  git(root, 'commit', '-q', '-m', 'chore(test): compliance baseline');
+  const base = git(root, 'rev-parse', 'HEAD');
+  check(root, ['ledger', '--out', `${R}/ledger.json`]);
+  const planFile = `${R}/plan.json`;
+  // with the id pattern pinned by the baseline, the untitled test of the count spec is one more blocking finding
+  const plan0 = JSON.parse(readFileSync(PLAN, 'utf8'));
+  const p1 = (planWithoutBaseline) => check(root, ['plan', planWithoutBaseline, '--ledger', `${R}/ledger.json`, '--json']);
+  writeFileSync(path.join(root, planFile), JSON.stringify(plan0));
+  assert.deepEqual(p1(planFile).json.findings.map((f) => [f.kind, f.id]), [['findings-mismatch', E('count')]]);
+  plan0.specs.find((x) => x.path === E('count')).findings['TB-I1'] = 1;
+  writeFileSync(path.join(root, planFile), JSON.stringify(plan0, null, 2));
+  const planCheck = () => check(root, ['plan', planFile, '--ledger', `${R}/ledger.json`, '--json']);
+  const p0 = planCheck();
+  assert.equal(p0.status, 0, JSON.stringify(p0.json && p0.json.findings));
+  assert.equal(p0.json.summary.stages, 2);
+  const planNow = () => JSON.parse(readFileSync(path.join(root, planFile), 'utf8'));
+
+  const stem = 'achilles/refactor-replay-stage-';
+  const RUN = '.achilles/runs/replay';
+  mkdirSync(path.join(root, RUN, 'reports'), { recursive: true });
+  const specsIn = (n) => planNow().specs.filter((x) => x.stage === n).map((x) => x.path);
+  const state = {
+    'refactor-suite-state-version': 1, 'run-id': 'replay', mode: 'standard', status: 'shared-layer', pass: 1, base: { branch: 'main', commit: base }, branch: `${stem}0`, runner: RUNNER,
+    baseline: { recorded: true, before: { blocking: 163, files: 8 }, after: null, retired: null }, plan: planFile, planStatus: 'approved', stage: 0,
+    stages: [{ n: 0, kind: 'shared', status: 'pending', branch: `${stem}0` }, { n: 1, kind: 'specs', area: 'list', specs: specsIn(1), status: 'pending', branch: `${stem}1` }, { n: 2, kind: 'specs', area: 'entry', specs: specsIn(2), status: 'pending', branch: `${stem}2` }],
+    shared: [], files: [{ path: E('add'), order: 1, status: 'left', reason: 'no blocking finding: already at the baseline' }], suiteRuns: [], updatedAt: new Date().toISOString(),
+  };
+  const saveState = () => writeFileSync(path.join(root, R, 'state.json'), JSON.stringify(state, null, 2));
+  const st = (n) => state.stages.find((x) => x.n === n);
+  const open = (n, kind = 'specs') => {
+    const tip = git(root, 'rev-parse', 'HEAD');
+    git(root, 'switch', '-q', '-c', `${stem}${n}`);
+    if (!st(n)) state.stages.push({ n, kind, status: 'pending', branch: `${stem}${n}` });
+    Object.assign(st(n), { status: 'in-progress', base: tip });
+    Object.assign(state, { stage: n, branch: `${stem}${n}` });
+  };
+  const boundary = (n, { green = true, pr = `refactor: stage ${n} of the suite to the test baseline\n\nhead: ${stem}${n}\n` } = {}) => {
+    state.suiteRuns = state.suiteRuns.filter((r) => r.after !== `stage-${n}`);
+    state.suiteRuns.push({ after: `stage-${n}`, green, passed: green ? 13 : 12, failed: green ? [] : ['TCTK-0004'] });
+    const dir = path.join(root, R, 'stages', String(n));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'report.md'), `# Stage ${n}\n`);
+    writeFileSync(path.join(dir, 'pr.md'), pr);
+    saveState();
+    const r = check(root, ['stage', `${R}/state.json`, String(n), '--json']);
+    assert.ok(r.json, r.err);
+    return { status: r.status, kinds: [...new Set(r.json.findings.map((f) => f.kind))].sort() };
+  };
+  const closeStage = (n) => { Object.assign(st(n), { status: 'closed', head: git(root, 'rev-parse', 'HEAD'), approved: 'yes, go on' }); saveState(); };
+  const lower = (name) => {
+    assert.equal(specLint('--update-baseline').status, 0);
+    git(root, 'add', 'tests/compliance-baseline.json');
+    git(root, 'commit', '-q', '-m', `chore(test): lower compliance baseline after tasks-${name}`);
+    return git(root, 'rev-parse', 'HEAD');
+  };
+  const doSpec = (name, order, n, { skipLower = false } = {}) => {
+    const { pin, proof, prove } = refactorOne(root, name, order);
+    assert.equal(prove.status, 0, `${name}: ${JSON.stringify(prove.json && prove.json.failures)} ${prove.err}`);
+    const c = commitSpec(root, name);
+    let claims;
+    if (existsSync(claimsOf(name))) { claims = `${R}/claims/tasks-${name}.json`; mkdirSync(path.join(root, R, 'claims'), { recursive: true }); writeFileSync(path.join(root, claims), readFileSync(claimsOf(name))); }
+    const report = `${RUN}/reports/tasks-${name}-review-1.md`;
+    writeFileSync(path.join(root, report), 'pass\n');
+    state.files.push({ path: E(name), order, stage: n, status: 'done', rounds: 1, pin, proof, ...(claims ? { claims } : {}), review: { verdict: 'pass', objectId: c.objectId, report, cycle: 1 }, commit: c.commit, ...(skipLower ? {} : { baselineCommit: lower(name) }), blocking: { before: 1, after: 0 } });
+  };
+  const giveUp = (name, order, n) => {
+    const pin = `${R}/pins/tasks-${name}.json`;
+    assert.equal(check(root, ['pin', E(name), '--out', pin, '--runner', RUNNER]).status, 0);
+    // the rounds' edits, then the restore that takes them back
+    overlay(root, 'refactored');
+    assert.equal(check(root, ['restore', E(name), '--pin', pin]).status, 0);
+    const f = state.files.find((x) => x.path === E(name));
+    const entry = { path: E(name), order, stage: n, status: 'restored', rounds: 3, pin, reason: 'the check on #legacy-total is red once its swallowed failure is gone', openFindings: [`tasks-${name}-c3-C-01`] };
+    if (f) Object.assign(f, entry); else state.files.push(entry);
+    saveState();
+  };
+  const closeRun = () => { state.suiteRuns = state.suiteRuns.filter((r) => r.after !== 'close'); state.suiteRuns.push({ after: 'close', green: true, passed: 13, failed: [] }); };
+  const carry = (name, ...more) => check(root, ['carry', E(name), '--plan', planFile, '--state', `${R}/state.json`, '--json', ...more]);
+  const audit = () => { saveState(); const r = check(root, ['audit', `${R}/state.json`, '--json']); assert.ok(r.json, `${r.err}\n${r.out}`); return { status: r.status, kinds: [...new Set(r.json.findings.map((x) => x.kind))].sort(), json: r.json }; };
+
+  // stage 0: the shared layer alone, on its own branch
+  open(0, 'shared');
+  addEntries(root);
+  mkdirSync(path.join(root, 'tests/e2e/flows'), { recursive: true });
+  writeFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), readFileSync(path.join(FIXTURE, 'refactored/tests/e2e/flows/tasks.ts.txt')));
+  git(root, 'add', 'tests/e2e/flows/tasks.ts', 'tests/e2e/page-repository.json');
+  git(root, 'commit', '-q', '-m', 'refactor(suite): shared layer — 1 verbs, 0 fixtures, 2 repository entries');
+  const layer = git(root, 'rev-parse', 'HEAD');
+  writeFileSync(path.join(root, RUN, 'reports/shared-layer-review-1.md'), 'greenlight\n');
+  state.shared = [{ id: 'V1', status: 'committed', commit: layer }];
+  assert.deepEqual(boundary(0).kinds, ['shared-unreviewed']);
+  state.sharedReview = { verdict: 'pass', objectId: git(root, 'rev-parse', `${layer}:tests/e2e/flows/tasks.ts`), report: `${RUN}/reports/shared-layer-review-1.md`, cycle: 1 };
+  assert.deepEqual(boundary(0), { status: 0, kinds: [] });
+  closeStage(0);
+
+  // stage 1: five specs of one area, each with its commit and the lowered baseline
+  open(1);
+  ['complete', 'filter', 'delete', 'clear'].forEach((name, i) => doSpec(name, i + 2, 1));
+  doSpec('count', 6, 1, { skipLower: true });
+  // the boundary refuses a spec whose count is still in the baseline, a red suite, a pull request text with attribution
+  assert.deepEqual(boundary(1).kinds, ['stage-baseline-not-lowered']);
+  state.files.at(-1).baselineCommit = lower('count');
+  assert.deepEqual(boundary(1, { green: false }).kinds, ['stage-suite']);
+  assert.deepEqual(boundary(1, { pr: `refactor: stage 1\n\nhead: ${stem}1\n\nCo-Authored-By: a tool <x@example.invalid>\n` }).kinds, ['stage-pr-attribution']);
+  // a stage that ends while one of its specs is still in flight has not ended, and its change is not on record
+  state.files.find((x) => x.path === E('count')).status = 'proved';
+  assert.deepEqual(boundary(1).kinds, ['stage-stray', 'stage-unfinished']);
+  state.files.find((x) => x.path === E('count')).status = 'done';
+  assert.deepEqual(boundary(1), { status: 0, kinds: [] });
+  closeStage(1);
+
+  // stage 2: two specs done; the third is given up after three rounds and carried to a new stage with its findings
+  open(2);
+  doSpec('duplicate', 7, 2);
+  doSpec('validation', 8, 2);
+  giveUp('empty', 9, 2);
+  assert.deepEqual(boundary(2).kinds, ['stage-unfinished']);
+  const c1 = carry('empty');
+  assert.equal(c1.status, 0, c1.err);
+  assert.deepEqual([c1.json.from, c1.json.to, c1.json.newStage, c1.json.findings], [2, 3, true, ['tasks-empty-c3-C-01']]);
+  Object.assign(state, JSON.parse(readFileSync(path.join(root, R, 'state.json'), 'utf8')));
+  const carried = planNow().specs.find((x) => x.path === E('empty'));
+  assert.deepEqual([carried.stage, carried.carried.length, carried.carried[0].from], [3, 1, 2]);
+  assert.deepEqual([st(3).kind, st(3).specs, state.files.find((x) => x.path === E('empty')).status], ['specs', [E('empty')], 'pending']);
+  assert.equal(planCheck().status, 0, JSON.stringify(planCheck().json.findings));
+  assert.deepEqual(boundary(2), { status: 0, kinds: [] });
+  closeStage(2);
+
+  // stage 3: given up again; carrying it a second time needs the person's ruling (NEEDS_CONTEXT)
+  open(3);
+  giveUp('empty', 9, 3);
+  const c2 = carry('empty');
+  assert.equal(c2.status, 1);
+  assert.equal(c2.json.needsRuling, true);
+  assert.deepEqual(c2.json.stages, [2, 3]);
+  assert.match(c2.err, /NEEDS_CONTEXT/);
+  state.status = 'needs-ruling';
+  assert.deepEqual(boundary(3).kinds, ['stage-unfinished']);
+  // a complete run with the spec at its findings and no waiver is refused
+  closeRun();
+  state.status = 'complete';
+  assert.ok(audit().kinds.includes('leftover-unwaived'));
+  // only the person waives
+  const waive = (by, ...more) => check(root, ['waive', E('empty'), '--plan', planFile, '--by', by, '--reason', 'the legacy total is no longer part of the app', '--ruling', 'waive it for now, I will decide about the test later', '--json', ...more]);
+  assert.equal(waive('the orchestrator').status, 1);
+  assert.equal(waive('reviewer').status, 1);
+  assert.equal(waive('Dana Smit').status, 0);
+  assert.equal(planNow().specs.find((x) => x.path === E('empty')).waiver.grantedBy, 'Dana Smit');
+  assert.deepEqual(boundary(3), { status: 0, kinds: [] });
+  closeStage(3);
+  closeRun();
+  // waived: the run may end, the baseline keeps the spec's count and stays
+  const waived = audit();
+  assert.equal(waived.status, 0, JSON.stringify(waived.json.findings));
+  // a stage after a stop the person did not approve is refused outside autonomous mode
+  delete st(1).approved;
+  assert.deepEqual(audit().kinds, ['stage-unapproved']);
+  st(1).approved = 'yes, go on';
+
+  // the person lifts the waiver and takes the spec out of the suite instead: deleted in a commit of its own
+  assert.equal(waive('Dana Smit', '--lift').status, 0);
+  assert.ok(audit().kinds.includes('leftover-unwaived'));
+  assert.equal(check(root, ['withdraw', E('empty'), '--plan', planFile, '--by', 'assistant', '--ruling', 'delete the empty-list test']).status, 1);
+  assert.equal(check(root, ['withdraw', E('empty'), '--plan', planFile, '--by', 'Dana Smit', '--ruling', 'delete the empty-list test, it checks nothing we ship']).status, 0);
+  git(root, 'rm', '-q', E('empty'));
+  git(root, 'commit', '-q', '-m', 'test: withdraw tasks-empty.spec.ts on the person\'s ruling');
+  const gone = git(root, 'rev-parse', 'HEAD');
+  Object.assign(state.files.find((x) => x.path === E('empty')), { status: 'withdrawn', commit: gone, reason: 'withdrawn on the person\'s ruling' });
+  for (const k of ['pin', 'openFindings']) delete state.files.find((x) => x.path === E('empty'))[k];
+  lower('empty');
+  assert.deepEqual(boundary(3), { status: 0, kinds: [] });
+  closeStage(3);
+  closeRun();
+  // nothing is waived now and the suite is at zero: the baseline must be retired
+  assert.deepEqual(audit().kinds, ['baseline-not-retired']);
+
+  // the retire stage: its own branch, the retirement its own commit
+  open(4, 'retire');
+  state.status = 'retire';
+  const retired = specLint('--retire-baseline');
+  assert.equal(retired.status, 0, retired.stderr);
+  git(root, 'add', 'tests/compliance-baseline.json', 'tests/compliance-strict.json');
+  git(root, 'commit', '-q', '-m', 'chore(test): retire compliance baseline at zero');
+  assert.deepEqual(boundary(4).kinds, ['baseline-not-retired']);
+  state.baseline.retired = { commit: git(root, 'rev-parse', 'HEAD'), stage: 4 };
+  assert.deepEqual(boundary(4), { status: 0, kinds: [] });
+  closeStage(4);
+  Object.assign(state, { status: 'complete', baseline: { ...state.baseline, after: { blocking: 0, files: 0 } } });
+  const final = audit();
+  assert.equal(final.status, 0, JSON.stringify(final.json.findings));
+  assert.deepEqual(final.json.summary, { files: 9, done: 7, doneAndProved: 7, notRefactored: 2, pending: 0, findings: 0 });
+  // each stage's branch holds the one before it; the baseline cannot be lowered or recorded again once retired
+  for (const n of [1, 2, 3, 4]) assert.equal(spawnSync('git', ['-C', root, 'merge-base', '--is-ancestor', `${stem}${n - 1}`, `${stem}${n}`], { env: env() }).status, 0);
+  assert.notEqual(specLint('--update-baseline').status, 0);
+  assert.notEqual(specLint('--init-baseline').status, 0);
 });
 
 test('refactor suite: a bad refactor committed anyway is caught from the commit, whatever the state file says', () => {

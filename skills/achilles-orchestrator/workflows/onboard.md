@@ -29,7 +29,7 @@ Author brief (scaffold scope: config, `package.json` scripts, `.gitignore`, `tes
 
 Exit: `npx playwright test --list` lists zero specs without error (you run it); the files exist; you read the config diff for `webServer.command` before the first run; the fixtures and setup code passed a compliance review ([`test-composition-standards.md`](../references/test-composition-standards.md) §7). Commit `chore: scaffold e2e suite`.
 
-The compliance baseline and the pre-commit check are the person's to record: an existing suite that has legacy findings gets one line in the hand-back naming the command (`npx achilles-spec-lint --init-baseline`, then `chore(test): compliance baseline`; [`test-baseline.md`](../references/test-baseline.md#baseline-and-ratchet)). No agent runs it.
+The compliance baseline and the pre-commit check are the person's to record: an existing suite that has legacy findings gets one line in the hand-back naming the command (`npx achilles-spec-lint --init-baseline`, then `chore(test): compliance baseline`; [`test-baseline.md`](../references/test-baseline.md#baseline-and-ratchet)). No agent runs it. Adoption is not blocked by the findings, and the baseline is not where they stay: the same onboarding gives the debt its route to zero. Run steps 1 and 2 of [refactor-suite](refactor-suite.md) (the survey and the staged suite plan, its check and its review) on a read-only brief: nothing under `tests/` is edited, nothing is committed for it, and the run's files stay under `.achilles/runs/<run-id>/refactor/`. The hand-back names the plan (`plan.md`: its stages, each spec's findings by rule) and the next step, a refactor-suite run from that plan, which the person starts.
 
 ## Phase 2: groundwork
 

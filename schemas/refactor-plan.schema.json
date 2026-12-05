@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/refactor-plan.schema.json",
   "title": "Refactor-suite plan",
-  "description": "The suite plan of the refactor-suite workflow (skills/achilles-orchestrator/workflows/refactor-suite.md), written by the planning author from the suite ledger and checked by `compliance-refactor plan`: which repeated step sequences become verbs or fixtures, which selectors become repository entries, the order of the specs, the near-duplicate tests to report, and the repeats left as they are with the reason. A page-object class is not a kind, and the only decision on near-duplicate tests is to report them.",
+  "description": "The suite plan of the refactor-suite workflow (skills/achilles-orchestrator/workflows/refactor-suite.md), written by the planning author from the suite ledger and checked by `compliance-refactor plan`: which repeated step sequences become verbs or fixtures, which selectors become repository entries, the near-duplicate tests to report, the repeats left as they are with the reason, and the route to zero: every spec with a blocking finding, its findings by rule, the shared pieces it uses and its stage (at most `stageSize` specs of one app area; the shared layer is stage 0). A spec given up in a stage carries its findings to a later one; only the person waives a spec or takes it out of the suite. A page-object class is not a kind, and the only decision on near-duplicate tests is to report them.",
   "type": "object",
   "additionalProperties": false,
   "required": ["refactor-plan-version", "shared", "specs", "nearDuplicates", "declined"],
@@ -10,6 +10,7 @@
     "refactor-plan-version": { "const": 1 },
     "run-id": { "type": "string", "minLength": 1 },
     "ledger": { "type": "string", "minLength": 1, "description": "the ledger the plan was made from" },
+    "stageSize": { "type": "integer", "minimum": 1, "maximum": 8, "description": "the most specs a stage holds (default 5)" },
     "shared": { "type": "array", "items": { "$ref": "#/$defs/shared" } },
     "specs": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/spec" } },
     "nearDuplicates": {
@@ -82,10 +83,56 @@
         "path": { "type": "string", "minLength": 1 },
         "order": { "type": "integer", "minimum": 1 },
         "action": { "enum": ["refactor", "leave"], "description": "leave: the file already meets the baseline and is not rewritten for style" },
+        "stage": { "type": "integer", "minimum": 1, "description": "the stage the spec is refactored in; stage 0 is the shared layer" },
+        "area": { "type": "string", "minLength": 1, "description": "the app area (a feature or a folder) a stage groups" },
+        "findings": { "type": "object", "propertyNames": { "pattern": "^TB-[A-Z][0-9]+[a-z]?$" }, "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "the spec's blocking findings by rule, as `achilles-spec-lint --json` counts them" },
         "uses": { "type": "array", "items": { "type": "string" } },
         "blocking": { "type": "integer", "minimum": 0 },
-        "note": { "type": "string" }
-      }
+        "note": { "type": "string" },
+        "carried": {
+          "type": "array",
+          "description": "each stage the spec was given up in after its three rounds, written by `compliance-refactor carry`; a second entry needs the person's ruling",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["from", "findings", "at"],
+            "properties": {
+              "from": { "type": "integer", "minimum": 1 },
+              "findings": { "type": "array", "items": { "type": "string" }, "description": "the open findings of the stage it was given up in" },
+              "reason": { "type": "string" },
+              "ruling": { "type": "string", "description": "the person's words that allow one more stage" },
+              "at": { "type": "string", "minLength": 10 }
+            }
+          }
+        },
+        "waiver": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reason", "grantedBy", "ruling", "at"],
+          "description": "the person's waiver, written by `compliance-refactor waive`: the spec keeps its findings and the run may end without it at zero",
+          "properties": {
+            "reason": { "type": "string", "minLength": 15 },
+            "grantedBy": { "type": "string", "minLength": 2, "description": "the person's name, as they gave it" },
+            "ruling": { "type": "string", "minLength": 10, "description": "the person's reply, quoted" },
+            "at": { "type": "string", "minLength": 10 }
+          }
+        },
+        "lifted": { "type": "array", "items": { "type": "object" }, "description": "waivers the person lifted, kept as they were" },
+        "withdrawn": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["by", "ruling", "at"],
+          "description": "the person took the spec out of the suite, written by `compliance-refactor withdraw`; the run deletes the file in a commit of its own",
+          "properties": {
+            "by": { "type": "string", "minLength": 2 },
+            "ruling": { "type": "string", "minLength": 10 },
+            "at": { "type": "string", "minLength": 10 }
+          }
+        }
+      },
+      "allOf": [
+        { "if": { "properties": { "action": { "const": "refactor" } }, "required": ["action"] }, "then": { "required": ["stage", "area", "findings"], "properties": { "stage": { "type": "integer" }, "area": { "type": "string" }, "findings": { "type": "object" } } } }
+      ]
     }
   }
 }
