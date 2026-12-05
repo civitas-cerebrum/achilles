@@ -809,7 +809,8 @@ function stageFindings(root, state, plan, st, { runDir }) {
     for (const sp of list) {
       const f = files.get(sp.path);
       if (!settledIn(sp, f, n)) out.push({ kind: 'stage-unfinished', file: sp.path, text: f ? f.status : 'not in the state file', detail: 'a stage closes when each of its specs is done, carried to a later stage with its findings, or settled by the person (a waiver, a withdrawal)' });
-      if (f && f.status === 'done' && f.commit && !gitOk(root, 'merge-base', '--is-ancestor', f.commit, tip)) out.push({ kind: 'commit-missing', file: sp.path, text: f.commit, detail: 'the commit of a spec done in this stage is on its branch' });
+      // a spec carried out of this stage is done in a later one: its commit and its count are that stage's
+      if (sp.stage === n && f && f.status === 'done' && f.commit && !gitOk(root, 'merge-base', '--is-ancestor', f.commit, tip)) out.push({ kind: 'commit-missing', file: sp.path, text: f.commit, detail: 'the commit of a spec done in this stage is on its branch' });
       else if (f && ['done', 'withdrawn'].includes(f.status) && f.commit && sp.stage === n && gitOk(root, 'merge-base', '--is-ancestor', f.commit, st.base)) out.push({ kind: 'commit-other-stage', file: sp.path, text: f.commit, detail: `the spec is planned for stage ${n} but its commit is before the stage's branch started: each stage's pull request carries its own specs` });
       if (f && (f.status === 'done' || f.status === 'withdrawn')) allowed.add(sp.path);
       if (f && f.was) allowed.add(f.was);
@@ -820,7 +821,7 @@ function stageFindings(root, state, plan, st, { runDir }) {
     if (text) {
       let b = null;
       try { b = JSON.parse(text); } catch { bad('baseline-unreadable', BASELINE_FILE, 'the baseline at the stage tip is valid JSON'); }
-      if (b) for (const sp of list) { const f = files.get(sp.path); if (f && f.status === 'done' && b.files && b.files[sp.path] && Object.values(b.files[sp.path].counts || {}).some((x) => x > 0)) out.push({ kind: 'stage-baseline-not-lowered', file: sp.path, text: `${BASELINE_FILE} still counts ${byRule(b.files[sp.path].counts)}`, detail: 'run `achilles-spec-lint --update-baseline` after each spec lands and commit it alone' }); }
+      if (b) for (const sp of list) { const f = files.get(sp.path); if (sp.stage === n && f && f.status === 'done' && b.files && b.files[sp.path] && Object.values(b.files[sp.path].counts || {}).some((x) => x > 0)) out.push({ kind: 'stage-baseline-not-lowered', file: sp.path, text: `${BASELINE_FILE} still counts ${byRule(b.files[sp.path].counts)}`, detail: 'run `achilles-spec-lint --update-baseline` after each spec lands and commit it alone' }); }
     }
   }
   const stray = changed.filter((p) => !allowed.has(p) && !p.startsWith('docs/evidence/'));

@@ -564,6 +564,13 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   state.baseline.recorded = false;
   assert.deepEqual(audit().kinds, ['baseline-record-mismatch']);
   state.baseline.recorded = true;
+  // a spec carried out of a stage and done in a later one is not held to the earlier stage's branch
+  const emptyWas = { ...state.files.find((x) => x.path === E('empty')) };
+  Object.assign(state.files.find((x) => x.path === E('empty')), { ...state.files.find((x) => x.path === E('duplicate')), path: E('empty'), stage: 3, commit: emptyWas.commit });
+  saveState();
+  assert.equal(check(root, ['stage', `${R}/state.json`, '2']).status, 0);
+  Object.assign(state.files.find((x) => x.path === E('empty')), emptyWas);
+  saveState();
   // each stage's branch holds the one before it; the baseline cannot be lowered or recorded again once retired
   for (const n of [1, 2, 3, 4]) assert.equal(spawnSync('git', ['-C', root, 'merge-base', '--is-ancestor', `${stem}${n - 1}`, `${stem}${n}`], { env: env() }).status, 0);
   assert.notEqual(specLint('--update-baseline').status, 0);
