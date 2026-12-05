@@ -153,6 +153,7 @@ validateStandaloneFixtures('schemas/self-repair-report.schema.json', 'schemas/se
 validateStandaloneFixtures('schemas/evidence-video.schema.json', 'schemas/evidence-video.fixtures');
 validateStandaloneFixtures('schemas/spec-lint-report.schema.json', 'schemas/spec-lint-report.fixtures');
 validateStandaloneFixtures('schemas/compliance-baseline.schema.json', 'schemas/compliance-baseline.fixtures');
+validateStandaloneFixtures('schemas/compliance-strict.schema.json', 'schemas/compliance-strict.fixtures');
 validateStandaloneFixtures('schemas/refactor-plan.schema.json', 'schemas/refactor-plan.fixtures');
 validateStandaloneFixtures('schemas/assertion-record.schema.json', 'schemas/assertion-record.fixtures');
 validateStandaloneFixtures('schemas/refactor-suite-state.schema.json', 'schemas/refactor-suite-state.fixtures');

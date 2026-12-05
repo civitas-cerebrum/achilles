@@ -9,6 +9,8 @@ const require = createRequire(import.meta.url);
 const { DEFAULT_ID_RE } = require('../../../claude-code/lib/test-id-scan.js');
 
 export const BASELINE_FILE = 'tests/compliance-baseline.json';
+/** The record of a retired baseline: no counts, every blocking finding fails (test-baseline.md §Baseline and ratchet). */
+export const STRICT_FILE = 'tests/compliance-strict.json';
 export const INDEX_FILE = 'tests/e2e/docs/test-ids.md';
 
 const compile = (src) => { try { return new RegExp(src); } catch { return null; } };
@@ -47,15 +49,18 @@ export function idPattern(root, factory, env = process.env, recorded = undefined
     if (re) return { re, pinned: true, source: 'specs.shape.titleIdPattern', text: shape, problems };
     problems.push(`specs.shape.titleIdPattern (${shape}) is not a valid regular expression`);
   }
+  // the baseline's pattern, else (the baseline retired) the one the strict record kept
   const bl = path.join(root, BASELINE_FILE);
-  if (recorded !== undefined || existsSync(bl)) {
+  const sf = path.join(root, STRICT_FILE);
+  const file = recorded !== undefined || existsSync(bl) ? BASELINE_FILE : existsSync(sf) ? STRICT_FILE : null;
+  if (file) {
     let rec = recorded === undefined ? null : recorded;
-    if (recorded === undefined) try { rec = JSON.parse(readFileSync(bl, 'utf8')).idPattern; } catch { problems.push(`${BASELINE_FILE} does not parse`); }
-    if (rec === 'house-default') return { re: DEFAULT_ID_RE, pinned: true, source: `${BASELINE_FILE} idPattern`, text: 'house-default', problems };
+    if (recorded === undefined) try { rec = JSON.parse(readFileSync(path.join(root, file), 'utf8')).idPattern; } catch { problems.push(`${file} does not parse`); }
+    if (rec === 'house-default') return { re: DEFAULT_ID_RE, pinned: true, source: `${file} idPattern`, text: 'house-default', problems };
     if (typeof rec === 'string' && rec) {
       const re = compile(rec);
-      if (re) return { re, pinned: true, source: `${BASELINE_FILE} idPattern`, text: rec, problems };
-      problems.push(`${BASELINE_FILE} idPattern (${rec}) is not a valid regular expression`);
+      if (re) return { re, pinned: true, source: `${file} idPattern`, text: rec, problems };
+      problems.push(`${file} idPattern (${rec}) is not a valid regular expression`);
     }
   }
   return { re: DEFAULT_ID_RE, pinned: false, source: 'house default', text: DEFAULT_ID_RE.source, problems };
