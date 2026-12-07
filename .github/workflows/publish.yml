@@ -6,9 +6,10 @@ on:
       - '[0-9]+.[0-9]+.[0-9]+'
       - '[0-9]+.[0-9]+.[0-9]+-*'
 
+# contents: write lets the last step create the GitHub release of the tag.
 permissions:
   id-token: write
-  contents: read
+  contents: write
 
 jobs:
   publish:
@@ -29,10 +30,16 @@ jobs:
       - name: 🧩  Install dependencies
         run: npm ci --ignore-scripts
 
-      - name: 🏷️  Tag matches package.json
+      - name: 🏷️  Tag matches package.json and the plugin manifest
         run: |
           v=$(node -p "require('./package.json').version")
+          p=$(node -p "require('./.claude-plugin/plugin.json').version")
           [ "$GITHUB_REF_NAME" = "$v" ] || { echo "tag $GITHUB_REF_NAME ≠ package.json $v"; exit 1; }
+          [ "$p" = "$v" ] || { echo ".claude-plugin/plugin.json $p ≠ package.json $v"; exit 1; }
+
+      # Before anything is published: a version without a changelog section is not released.
+      - name: 📝  Release notes from CHANGELOG.md
+        run: node scripts/release-notes.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md" && cat "$RUNNER_TEMP/release-notes.md"
 
       # All five suites: schemas, doc-drift lint, CLIs and install, reporter, adapter.
       - name: ✅  Suites (npm test)
@@ -49,3 +56,11 @@ jobs:
         run: npm publish --ignore-scripts --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      # The release standard (CONTRIBUTING.md, "Releasing"): every published version has a GitHub release.
+      - name: 🎉  GitHub release
+        run: |
+          pre=""; case "$GITHUB_REF_NAME" in *-*) pre="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md" $pre
+        env:
+          GH_TOKEN: ${{ github.token }}
