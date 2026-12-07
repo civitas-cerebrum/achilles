@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Appium 4 is supported for native app testing, next to Appium 3.** Nothing changes in a tested project: the same `@wdio/cli` 10.2.0 pin, capabilities files and specs run against either server. `skills/platform-testing/SKILL.md` §"Appium versions" pairs each Appium major with its driver majors (a driver major is made for one Appium major) and the Node version the Appium 4 server needs, and lists what an Appium 4 server does differently: it refuses removed start flags, warns on a driver made for Appium 3, refuses a negative `appium:newCommandTimeout`, ignores removed capabilities and logs at `info`. Failure diagnosis classes a mismatched driver and a refused start flag as environment failures. Checked on an Android emulator against Appium 3.9.1 (UiAutomator2 8.7.3) and Appium 4.0.2 (UiAutomator2 10.6.0): every sanctioned `wdio session` action returned the same result on both, and the element-interactions step acceptance suite (366 tests) passed 362 and 363, with the same three emulator failures on both and no test that passed on 3 and failed on 4. On the iOS simulator, element-interactions' read-only cross-platform spec passed on Appium 4.0.2 with XCUITest 13.8.6; the state-changing iOS paths have not been run on Appium 4.
+
 ## 0.2.4 — 2026-12-07
 
 ### Added
