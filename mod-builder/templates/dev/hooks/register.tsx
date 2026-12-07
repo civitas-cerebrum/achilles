@@ -184,6 +184,14 @@ async function tracker($: EngineInterface, o: Options, s: StageConfig, path: str
 
 // Tickets the developer reported: asked about once per session while unanswered; on yes, each new head commit of
 // an open PR that names the ticket or its subtasks is offered to the developer's agent for a handover.
+// A prompt from this mod starts a turn of its own once the session is idle. Awaiting that inside a
+// hook the session is waiting on (the typed command, a tool call) never returns: the session cannot
+// go idle while the hook runs. So a hook queues the prompt and returns; only the command itself,
+// typed by the person, submits with consent, which resolves as the prompt is queued.
+function queue($: EngineInterface, text: string) {
+  void $.prompt.submit({ text }).catch(() => undefined)
+}
+
 async function follow($: EngineInterface, o: Options, s: StageConfig) {
   if (isChild || isFollowing || !trackerReady(o, s)) return
   isFollowing = true
@@ -198,7 +206,7 @@ async function follow($: EngineInterface, o: Options, s: StageConfig) {
     if (ask.length) {
       askedThisSession = true
       await $.ui.notify(`${ask.length} ticket${ask.length === 1 ? '' : 's'} you reported: test ${ask.length === 1 ? 'it' : 'them'}?`, { title: TITLE }).catch(() => undefined)
-      await $.prompt.submit({ text: askPrompt(s, ask) })
+      queue($, askPrompt(s, ask))
     }
 
     const followed = marked.filter(t => t.answer === 'yes')
@@ -215,7 +223,7 @@ async function follow($: EngineInterface, o: Options, s: StageConfig) {
         if (t.offered?.[pr.url] === pr.headRefOid) continue
         offered = offered.map(x => (x.key === t.key ? { ...x, offered: { ...x.offered, [pr.url]: pr.headRefOid } } : x))
         if (runs.some(r => r.pr.url === pr.url && r.pr.headSha === pr.headRefOid)) continue
-        await $.prompt.submit({ text: offerPrompt(s, t, pr) })
+        queue($, offerPrompt(s, t, pr))
       }
     }
     if (offered !== marked) await saveReported($, offered)
@@ -423,7 +431,7 @@ export const register: Register = (on, options) => {
       case 'setup': {
         const current: Record<string, string> = { workspace: o.workspace || (s.workspace.inRepo ? '(not set: this repository)' : '(not set)'), env: myEnv(s, o), appUrl: o.appUrl || `(the env's default: ${envOf(s, myEnv(s, o))?.appUrl || 'none'})`, testEmail: o.testEmail || '(not set)', testPassword: o.testPassword ? '(set)' : '(not set)' }
         if (following(s).on) Object.assign(current, { trackerEmail: o.trackerEmail || '(not set)', trackerToken: o.trackerToken ? '(set)' : '(not set)' })
-        await $.prompt.submit({ text: setupPrompt($.plugin.root, current, s) })
+        await $.prompt.submit({ text: setupPrompt($.plugin.root, current, s), consent: `Typed /${COMMAND} setup` })
         return { text: `${TITLE} setup started.` }
       }
       case 'answer':
@@ -436,7 +444,7 @@ export const register: Register = (on, options) => {
         // The person's command goes through their agent, which reads the ticket's criteria and calls the tool.
         const h = p.handover
         const fields = Object.entries(h).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}: ${v}`).join('; ')
-        await $.prompt.submit({ text: `${PLUGIN}: the developer typed /${COMMAND}${fields ? ` (${fields})` : ''}. Find the ticket (${h.ticket ?? 'the ticket key in the branch or PR title'}), ${readTicket(s, h.ticket ?? 'it')}, and call the ${TOOLS.handover} tool with these fields plus criteria (its acceptance criteria, verbatim) and summary (its title and a few lines of description).` })
+        await $.prompt.submit({ text: `${PLUGIN}: the developer typed /${COMMAND}${fields ? ` (${fields})` : ''}. Find the ticket (${h.ticket ?? 'the ticket key in the branch or PR title'}), ${readTicket(s, h.ticket ?? 'it')}, and call the ${TOOLS.handover} tool with these fields plus criteria (its acceptance criteria, verbatim) and summary (its title and a few lines of description).`, consent: `Typed /${COMMAND}` })
         return { text: 'Handing over: reading the ticket first.' }
       }
     }

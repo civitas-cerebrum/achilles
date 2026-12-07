@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Mod builder: a generated mod's command answers.** The developer mod's `/<command> setup`, its handover form and its `reported` form, and the QA mod's `test <KEY>`, awaited a prompt that starts only once the session is idle, from inside the command the session was waiting on. The command never returned and Claude Code reported that no `command.run` hook answered it. The typed command now submits with `consent`, which resolves as the prompt is queued; prompts raised while following reported tickets and by the QA mod's `test` are queued without being awaited. `mod-builder/tests/commands.test.mjs` holds the templates to these two forms. Rebuild a mod made with an earlier builder to pick the fix up.
+
 ## 0.2.4 — 2026-12-07
 
 ### Added
