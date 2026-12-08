@@ -254,12 +254,22 @@ const ONLY_IDS = ONLY ? new Set(ONLY.split(',').map((s) => s.trim()).filter(Bool
 const queue = ONLY_IDS ? mutations.filter((m) => ONLY_IDS.has(m.id) || m.id === 'noop') : mutations
 const results = []
 
+// A run that injects a payload also says so with E2E_MUTATION_RUN=1: a suite may refuse a payload
+// without that opt-in, so a stray variable in a normal run cannot break it silently. The noop
+// control injects nothing and runs without the flag.
+const mutationEnv = (m) => {
+  const env = { ...process.env, E2E_MUTATION_CSS: m.css ?? '', E2E_MUTATION_INIT: m.init ?? '' }
+  if (m.css || m.init) env.E2E_MUTATION_RUN = '1'
+  else delete env.E2E_MUTATION_RUN
+  return env
+}
+
 const runOnce = (m) =>
   failedTests(
     spawnSync('npx', ['playwright', 'test', ...(m.specs?.length ? m.specs : specs), '--reporter=json'], {
       encoding: 'utf8',
       maxBuffer: 128 * 1024 * 1024,
-      env: { ...process.env, E2E_MUTATION_CSS: m.css ?? '', E2E_MUTATION_INIT: m.init ?? '' },
+      env: mutationEnv(m),
     }).stdout || '',
   )
 
