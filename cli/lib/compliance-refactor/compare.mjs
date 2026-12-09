@@ -164,16 +164,33 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     const aChecks = aEntries.filter((e) => e.type === 'check');
     const bChecks = bEntries.filter((e) => e.type === 'check');
     const used = new Set();
-    const free = (pred) => aChecks.filter((a) => !used.has(a) && pred(a)).sort((x, y) => (x.guards.length - y.guards.length) || (x.via.length - y.via.length) || (x.seq - y.seq));
+    const free = (pred, among = aChecks) => among.filter((a) => !used.has(a) && pred(a)).sort((x, y) => (x.guards.length - y.guards.length) || (x.via.length - y.via.length) || (x.seq - y.seq));
+    // the checks after the edit by family and target: a file of thousands of checks is paired in reasonable time
+    const byKey = new Map();
+    for (const a of aChecks) { const k = `${a.family}\0${a.target}`; (byKey.get(k) || byKey.set(k, []).get(k)).push(a); }
+    const sameKey = (x) => byKey.get(`${x.family}\0${x.target}`) || [];
     // every action the check followed is still before it, in the same test (a split test repeats what its checks need)
+    // the first position of each action in each part of the test after the edit, read once (the pairing asks often)
+    const firstAt = new Map();
+    for (const y of aActs) {
+      const m = firstAt.get(y.part) || firstAt.set(y.part, new Map()).get(y.part);
+      const t = entryText(y);
+      if (!m.has(t) || y.seq < m.get(t)) m.set(t, y.seq);
+    }
+    const anyPart = new Set(aActs.map(entryText));
+    const prior = new Map(); // before check → the unconditional actions it followed, as text, in order
+    const priorOf = (x) => {
+      if (!prior.has(x)) prior.set(x, bActs.filter((act) => act.seq < x.seq && act.type === 'action' && !act.guards.length).map(entryText).filter((t) => anyPart.has(t))); // gone altogether: reported as a dropped action
+      return prior.get(x);
+    };
+    // the latest of those first positions in a part: a counterpart after it ran after every one of them
+    const latest = new Map();
     const orderOk = (x, a) => {
-      for (const act of bActs) {
-        if (act.seq >= x.seq || act.type !== 'action' || act.guards.length) continue;
-        const txt = entryText(act);
-        if (!aActs.some((y) => entryText(y) === txt)) continue; // gone altogether: reported as a dropped action
-        if (!aActs.some((y) => y.part === a.part && y.seq < a.seq && entryText(y) === txt)) return txt;
-      }
-      return null;
+      const m = firstAt.get(a.part) || new Map();
+      const key = `${x.seq}:${a.part}`;
+      if (!latest.has(key)) latest.set(key, priorOf(x).reduce((n, t) => Math.max(n, m.has(t) ? m.get(t) : Infinity), -Infinity));
+      if (a.seq > latest.get(key)) return null;
+      return priorOf(x).find((t) => !(m.has(t) && m.get(t) < a.seq)) ?? null;
     };
     // the counterpart that holds every rule below: still after its actions, no more conditional, not moved into a verb
     const clean = (x, a) => !orderOk(x, a) && !(!x.guards.length && a.guards.length) && !(!x.via.length && a.via.length);
@@ -199,9 +216,9 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     };
     for (const x of bChecks) {
       const same = (a) => a.family === x.family && a.target === x.target;
-      let a = pick(x, free((y) => same(y) && y.negated === x.negated && y.expected === x.expected && y.strength >= x.strength));
+      let a = pick(x, free((y) => same(y) && y.negated === x.negated && y.expected === x.expected && y.strength >= x.strength, sameKey(x)));
       if (a) { accept(x, a, a.strength > x.strength ? 'stronger' : 'same'); continue; }
-      a = free((y) => same(y) && y.strength < x.strength && implied(x, y))[0];
+      a = free((y) => same(y) && y.strength < x.strength && implied(x, y), sameKey(x))[0];
       if (a) { used.add(a); out.softened.push(`${x.text}  →  ${a.text}`); problem('check-softened', x.text, `the check after the edit is weaker: ${a.text}`); continue; }
       a = free((y) => y.target === x.target && y.family === 'presence' && y.expected === '"visible"' && isValueFamily(x.family) && !x.negated)[0];
       if (a && !free((y) => same(y)).length) { used.add(a); out.softened.push(`${x.text}  →  ${a.text}`); problem('check-softened', x.text, `a specific check became a presence check: ${a.text}`); continue; }
