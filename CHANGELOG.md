@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.5 — 2026-12-09
+
 ### Fixed
 
 - **`compliance-refactor compare` no longer refuses a file compared with itself when a check repeats.** The same check written more than once (the same toast after each save) was paired with its counterparts by how deep in a helper each sat before where it ran, so an unchanged spec could be reported `check-reordered` or `check-now-conditional`. A check is now paired, in order of position, with a counterpart that keeps every rule (after the actions it followed, no more conditional, not moved into a verb), preferring one as conditional as it was; each pair is still held to every rule, and only when no counterpart keeps them is the problem reported, as before.
