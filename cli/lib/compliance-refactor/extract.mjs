@@ -15,7 +15,7 @@ import { testBindings, classifyCall, idOfTitle } from '../spec-lint/bindings.mjs
 import { tagsOf } from '../spec-lint/shapes.mjs';
 
 export const RECORD_VERSION = 1;
-const MAX_DEPTH = 8;
+const MAX_DEPTH = 16; // a second session is often four calls down (a flow, its invite, the session, the callback)
 const MAX_UNROLL = 64;
 const EXTENSIONS = ['', '.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs', '.jsx', '/index.ts', '/index.js', '/index.mjs'];
 const REPOSITORY_DEFAULTS = ['tests/e2e/page-repository.json', 'tests/platform/page-repository.json', 'tests/page-repository.json', 'page-repository.json'];
@@ -38,6 +38,8 @@ const STEPS_READS = {
   getText: 'text', getCount: 'count', getInputValue: 'value', getAttribute: 'attribute', isVisible: 'visible', isPresent: 'visible',
   getAll: 'texts', getAllTexts: 'texts', getUrl: 'url', getPageText: 'pagetext', getHtml: 'html',
 };
+/** The mark of what a test does through a browser session other than its own page (a second context, another page). */
+export const OTHER_SESSION = '[other session] ';
 const BUILTIN_FIXTURES = new Set(['page', 'steps', 'context', 'browser', 'request', 'repo', 'interactions', 'contextStore', 'browserName', 'baseURL', 'playwright']);
 
 const U = (text) => ({ t: 'unknown', text });
@@ -250,7 +252,11 @@ export class Extractor {
   push(cx, entry, node) {
     if (!cx.record) return;
     const e = { ...entry, guards: [...new Set([...(entry.guards || []), ...cx.guards, ...(cx.pos.floating && !entry.sync && entry.type !== 'wait' ? ['unawaited'] : [])])], via: [...cx.via], line: cx.pos.site ?? node.loc.start.line, ...(cx.pos.site === null && entry.type === "check" ? { endLine: node.loc.end.line } : {}) };
-    if (cx.via.length || e.guards.length || cx.mod.rel !== cx.spec || !e.bite || e.bite.start === undefined) delete e.bite;
+    // a check can be seeded where its literal is written in this test's own body: directly, or in a callback the test
+    // hands to a helper (the candidate's session), never in a helper, a hook or a fixture other tests share
+    const own = cx.via.length === 0 || (cx.testSpan && node.start >= cx.testSpan[0] && node.end <= cx.testSpan[1]);
+    if (!own || e.guards.length || cx.mod.rel !== cx.spec || !e.bite || e.bite.start === undefined) delete e.bite;
+    else e.bite = { ...e.bite, line: node.loc.start.line, endLine: node.loc.end.line };
     delete e.sync;
     cx.out.push(e);
   }
@@ -368,6 +374,8 @@ export class Extractor {
         const c = this.ev(node.callee, cx);
         const args = node.arguments.map((a) => this.ev(a, cx));
         if (c.t === 'class') return this.instantiate(c, args, cx, node);
+        const made = constructed(c, args);
+        if (made) return made;
         if (args.some(carries)) this.push(cx, { type: 'opaque', text: `new ${this.src(cx, node.callee)}` }, node);
         return U(this.src(cx, node));
       }
@@ -394,7 +402,7 @@ export class Extractor {
         return { t: 'bound', fn: m, self: o };
       }
       case 'expectation': return ['not', 'resolves', 'rejects'].includes(k) ? { ...o, not: k === 'not' ? !o.not : o.not } : { t: 'member', obj: o, prop: k };
-      case 'page': return k === 'keyboard' || k === 'mouse' || k === 'touchscreen' ? { t: 'input', device: k } : { t: 'member', obj: o, prop: k };
+      case 'page': return k === 'keyboard' || k === 'mouse' || k === 'touchscreen' ? { t: 'input', device: k, other: !!o.other } : { t: 'member', obj: o, prop: k };
       case 'stepsEl': return ['text', 'count', 'value', 'attributes', 'visible', 'css', 'enabled', 'checked'].includes(k) ? { t: 'matcher', target: o.target, path: [k], optional: o.optional, not: false } : { t: 'member', obj: o, prop: k };
       case 'matcher': return k === 'not' ? { ...o, not: !o.not } : { t: 'member', obj: o, prop: k };
       case 'lit': return typeof o.v === 'string' && k === 'length' ? L(o.v.length) : { t: 'member', obj: o, prop: k };
@@ -563,8 +571,8 @@ export class Extractor {
     if (/^Promise\.(allSettled|race|any)$/.test(calleeText)) { this.guarded(cx, calleeText === 'Promise.allSettled' ? 'settled' : 'race', () => args()); return U(calleeText); }
     const f = this.ev(callee, cx);
     switch (f.t) {
-      case 'fn': return this.invoke(f, args(), cx, f.name || calleeName(callee), node);
-      case 'bound': return this.invoke(f.fn, args(), cx, `${f.self.cls.name || 'object'}.${f.fn.name}`, node, f.self);
+      case 'fn': return this.invoke(f, args(), cx, labelOf(f, callee), node);
+      case 'bound': return this.invoke(f.fn, args(), cx, `${f.self.owner || f.self.cls.name || 'object'}.${f.fn.name}`, node, f.self);
       case 'expect': { const a = args(); return { t: 'expectation', subject: a[0] ?? U('?'), node: node.arguments[0], not: false, soft: false, message: node.arguments[1] }; }
       case 'baseFixture': { const a = args(); return { t: 'test', fixtures: new Map(), auto: [], repoPath: a[1] && a[1].t === 'lit' && typeof a[1].v === 'string' ? a[1].v : null }; }
       case 'mergeTests': { const out = { t: 'test', fixtures: new Map(), auto: [], repoPath: null }; for (const a of args()) if (a.t === 'test') { for (const [k, v] of a.fixtures) out.fixtures.set(k, v); out.auto.push(...a.auto); out.repoPath ??= a.repoPath; } return out; }
@@ -594,10 +602,10 @@ export class Extractor {
         return U(text());
       }
       case 'expectation': return this.expectCall(o, p, node, cx, argsOf());
-      case 'page': return this.pageCall(p, node, cx, argsOf());
+      case 'page': return this.pageCall(p, node, cx, argsOf(), o);
       case 'loc': return this.locCall(o, p, node, cx, argsOf());
-      case 'input': { const a = argsOf(); this.push(cx, { type: 'action', kind: p === 'press' || p === 'type' ? (p === 'press' ? 'pressKey' : 'typeSequentially') : `${o.device}.${p}`, target: null, value: valueText(a[0]) }, node); return L(undefined); }
-      case 'steps': return this.stepsCall(p, node, cx, argsOf());
+      case 'input': { const a = argsOf(); this.push(cx, { type: 'action', kind: p === 'press' || p === 'type' ? (p === 'press' ? 'pressKey' : 'typeSequentially') : `${o.device}.${p}`, target: o.other ? `${OTHER_SESSION}page` : null, value: valueText(a[0]) }, node); return L(undefined); }
+      case 'steps': return this.stepsCall(p, node, cx, argsOf(), o);
       case 'stepsEl': return this.stepsElCall(o, p, node, cx, argsOf());
       case 'matcher': return this.matcherCall(o, p, node, cx, argsOf());
       case 'test': return this.testCall(o, p, node, cx, argsOf);
@@ -631,6 +639,9 @@ export class Extractor {
         if (['forEach', 'map'].includes(p) && a[0] && a[0].t === 'fn') { this.guarded(cx, 'loop', () => this.invoke(a[0], [], cx, null, node)); return U(text()); }
         for (const v of a) if (v.t === 'fn' && (carries(o) || a.some(carries))) this.guarded(cx, 'callback', () => this.invoke(v, [], cx, null, node));
         if (carries(o) || a.some(carries)) this.push(cx, { type: 'opaque', text: `call:${text()}` }, node);
+        // a browser context of its own, and its page: what is done on that page is the other session's
+        if (o.t === 'fixture' && o.name === 'browser' && p === 'newContext') return { t: 'context' };
+        if ((o.t === 'fixture' && ['browser', 'context'].includes(o.name) && p === 'newPage') || (o.t === 'context' && p === 'newPage')) return { t: 'page', other: true };
         return U(this.src(cx, node));
       }
     }
@@ -670,21 +681,24 @@ export class Extractor {
     return { t: 'loc', sel: base ? `${base.sel} >> ${sel}` : sel };
   }
 
-  pageCall(p, node, cx, a) {
-    if (LOCATOR_CTORS.has(p)) return this.locator(null, p, node, cx, a);
+  pageCall(p, node, cx, a, pg = {}) {
+    const on = pg.other ? OTHER_SESSION : '';
+    const at = (sel) => ({ t: 'loc', sel: `${on}${sel}` });
+    const self = pg.other ? `${on}page` : null;
+    if (LOCATOR_CTORS.has(p)) return at(this.locator(null, p, node, cx, a).sel);
     const lit = (i) => (a[i] && a[i].t === 'lit' ? a[i].v : undefined);
-    if (p === 'goto') { this.push(cx, { type: 'action', kind: 'navigateTo', target: null, value: valueText(a[0], node.arguments[0], (n) => this.src(cx, n)) }, node); return L(undefined); }
-    if (p === 'reload') { this.push(cx, { type: 'action', kind: 'refresh', target: null, value: null }, node); return L(undefined); }
-    if (p === 'goBack' || p === 'goForward') { this.push(cx, { type: 'action', kind: 'backOrForward', target: null, value: JSON.stringify(p === 'goBack' ? 'back' : 'forward') }, node); return L(undefined); }
+    if (p === 'goto') { this.push(cx, { type: 'action', kind: 'navigateTo', target: self, value: valueText(a[0], node.arguments[0], (n) => this.src(cx, n)) }, node); return L(undefined); }
+    if (p === 'reload') { this.push(cx, { type: 'action', kind: 'refresh', target: self, value: null }, node); return L(undefined); }
+    if (p === 'goBack' || p === 'goForward') { this.push(cx, { type: 'action', kind: 'backOrForward', target: self, value: JSON.stringify(p === 'goBack' ? 'back' : 'forward') }, node); return L(undefined); }
     if (p === 'waitForTimeout') { this.push(cx, { type: 'wait', fixed: true, text: `fixed wait ${lit(0) ?? '?'} ms` }, node); return L(undefined); }
-    if (/^waitFor/.test(p)) { this.push(cx, { type: 'wait', fixed: false, text: `${p} ${typeof lit(0) === 'string' ? (p === 'waitForSelector' ? canonSelector(lit(0)) : lit(0)) : ''}`.trim() }, node); return p === 'waitForSelector' && typeof lit(0) === 'string' ? { t: 'loc', sel: canonSelector(lit(0)) } : U(p); }
-    if (p === 'url') return { t: 'read', family: 'url', target: 'page' };
-    if (p === 'title') return { t: 'read', family: 'title', target: 'page' };
-    if (p === 'content') return { t: 'read', family: 'pagetext', target: 'page' };
-    if ((ACTION_KIND[p] || LOCATOR_READS[p]) && typeof lit(0) === 'string') return this.locCall({ t: 'loc', sel: canonSelector(lit(0)) }, p, node, cx, a.slice(1), 1);
+    if (/^waitFor/.test(p)) { this.push(cx, { type: 'wait', fixed: false, text: `${p} ${typeof lit(0) === 'string' ? (p === 'waitForSelector' ? canonSelector(lit(0)) : lit(0)) : ''}`.trim() }, node); return p === 'waitForSelector' && typeof lit(0) === 'string' ? at(canonSelector(lit(0))) : U(p); }
+    if (p === 'url') return { t: 'read', family: 'url', target: `${on}page` };
+    if (p === 'title') return { t: 'read', family: 'title', target: `${on}page` };
+    if (p === 'content') return { t: 'read', family: 'pagetext', target: `${on}page` };
+    if ((ACTION_KIND[p] || LOCATOR_READS[p]) && typeof lit(0) === 'string') return this.locCall(at(canonSelector(lit(0))), p, node, cx, a.slice(1), 1);
     if (p === 'screenshot' || p === 'setViewportSize' || p === 'bringToFront' || p === 'close' || p === 'pause') return U(p);
     for (const v of a) if (v.t === 'fn' && p !== 'evaluate' && p !== 'evaluateHandle' && p !== 'addInitScript') this.guarded(cx, 'callback', () => this.invoke(v, [], cx, null, node));
-    this.push(cx, { type: 'opaque', text: `page.${p}` }, node);
+    this.push(cx, { type: 'opaque', text: `${on}page.${p}` }, node);
     return U(`page.${p}`);
   }
 
@@ -793,8 +807,9 @@ export class Extractor {
       }
     }
     if (s.t === 'page') {
-      if (matcher === 'toHaveURL' || matcher === 'toHaveTitle') { this.check(cx, node, { family: matcher === 'toHaveURL' ? 'url' : 'title', target: 'page', expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined); }
-      if (matcher === 'toHaveScreenshot') { this.check(cx, node, { family: 'visual', target: 'page', expected: a.length ? exp() : '*', strength: 3, negated: e.not, guards }, null); return L(undefined); }
+      const pt = `${s.other ? OTHER_SESSION : ''}page`;
+      if (matcher === 'toHaveURL' || matcher === 'toHaveTitle') { this.check(cx, node, { family: matcher === 'toHaveURL' ? 'url' : 'title', target: pt, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined); }
+      if (matcher === 'toHaveScreenshot') { this.check(cx, node, { family: 'visual', target: pt, expected: a.length ? exp() : '*', strength: 3, negated: e.not, guards }, null); return L(undefined); }
     }
     if (s.t === 'read' && !s.derived) {
       const t = s.target; const fam = s.family;
@@ -825,16 +840,20 @@ export class Extractor {
     return L(undefined);
   }
 
-  stepsCall(p, node, cx, a) {
+  stepsCall(p, node, cx, a, o = {}) {
     const src = (n) => this.src(cx, n);
     const N = node.arguments;
     const nameNode = unwrap(node.callee).property;
-    const tgt = () => this.stepsTarget(cx, a[0], a[1], N[0], N[1]);
+    // a Steps of another session (built over its own page) marks every target, the page included
+    const on = o.other ? OTHER_SESSION : '';
+    const rcx = o.repoPath ? { ...cx, repoPath: o.repoPath } : cx;
+    const self = o.other ? `${on}page` : null;
+    const tgt = () => { const t = this.stepsTarget(rcx, a[0], a[1], N[0], N[1]); return { ...t, target: `${on}${t.target}` }; };
     const exp = (i) => expectedText(a[i], N[i], src);
     const optional = a.some((v) => v && v.t === 'obj' && v.props.get('optional') && v.props.get('optional').v === true) ? ['optional'] : undefined;
     if (p === 'on' || p === 'expect') { const t = tgt(); return { t: 'stepsEl', target: t.target, ref: t.ref, optional: false }; }
-    if (p === 'navigateTo') { this.push(cx, { type: 'action', kind: 'navigateTo', target: null, value: valueText(a[0], N[0], src) }, node); return L(undefined); }
-    if (p === 'refresh' || p === 'backOrForward') { this.push(cx, { type: 'action', kind: p, target: null, value: a[0] ? valueText(a[0], N[0], src) : null }, node); return L(undefined); }
+    if (p === 'navigateTo') { this.push(cx, { type: 'action', kind: 'navigateTo', target: self, value: valueText(a[0], N[0], src) }, node); return L(undefined); }
+    if (p === 'refresh' || p === 'backOrForward') { this.push(cx, { type: 'action', kind: p, target: self, value: a[0] ? valueText(a[0], N[0], src) : null }, node); return L(undefined); }
     if (p === 'pace') { this.push(cx, { type: 'wait', fixed: true, text: `pace ${a[0] && a[0].t === 'lit' ? a[0].v : '?'} ms` }, node); return L(undefined); }
     if (/^waitFor/.test(p)) { this.push(cx, { type: 'wait', fixed: false, text: `${p} ${a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' ? tgt().target : ''}`.trim() }, node); return L(undefined); }
     if (p === 'repeat' || p === 'retryUntil') {
@@ -843,12 +862,12 @@ export class Extractor {
       return L(undefined);
     }
     if (STEPS_READS[p]) {
-      if (['getUrl', 'getPageText'].includes(p)) return { t: 'read', family: STEPS_READS[p], target: 'page' };
+      if (['getUrl', 'getPageText'].includes(p)) return { t: 'read', family: STEPS_READS[p], target: `${on}page` };
       const t = tgt();
       const fam = STEPS_READS[p];
       return { t: 'read', family: fam === 'attribute' ? `attribute:${a[2] && a[2].t === 'lit' ? a[2].v : '?'}` : fam, target: t.target, ref: t.ref };
     }
-    if (/^(get|is)[A-Z]/.test(p)) { const t = a[0] && a[1] ? tgt() : { target: 'page' }; return { t: 'read', family: p, target: t.target, ref: t.ref }; }
+    if (/^(get|is)[A-Z]/.test(p)) { const t = a[0] && a[1] ? tgt() : { target: `${on}page` }; return { t: 'read', family: p, target: t.target, ref: t.ref }; }
     if (/^verify/.test(p)) {
       const c = (family, t, expected, strength, m, negated = false) => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, negated, guards: optional }, m);
       switch (p) {
@@ -883,14 +902,14 @@ export class Extractor {
           return L(undefined);
         }
         case 'verifyEnabled': c('state', tgt(), '"enabled"', 3, null); return L(undefined);
-        case 'verifyUrlContains': c('url', { target: 'page' }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
-        case 'verifyPageTitle': c('title', { target: 'page' }, exp(0), 3, this.mutation(cx, N[0])); return L(undefined);
-        case 'verifyPageContainsText': c('pagetext', { target: 'page' }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
-        case 'verifyPageNotContainsText': c('pagetext', { target: 'page' }, exp(0), 2, null, true); return L(undefined);
+        case 'verifyUrlContains': c('url', { target: `${on}page` }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
+        case 'verifyPageTitle': c('title', { target: `${on}page` }, exp(0), 3, this.mutation(cx, N[0])); return L(undefined);
+        case 'verifyPageContainsText': c('pagetext', { target: `${on}page` }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
+        case 'verifyPageNotContainsText': c('pagetext', { target: `${on}page` }, exp(0), 2, null, true); return L(undefined);
         case 'verifyOrder': case 'verifyListOrder': c('order', tgt(), exp(2), 3, null); return L(undefined);
         default: {
-          const two = a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' && typeof a[0].v === 'string' && typeof a[1].v === 'string' && this.repository(cx.repoPath)?.has(`${a[1].v}.${a[0].v}`);
-          const t = two ? tgt() : { target: 'page' };
+          const two = a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' && typeof a[0].v === 'string' && typeof a[1].v === 'string' && this.repository(rcx.repoPath)?.has(`${a[1].v}.${a[0].v}`);
+          const t = two ? tgt() : { target: `${on}page` };
           const rest = N.slice(two ? 2 : 0);
           c(p, t, rest.length ? rest.map((n, i) => exp(i + (two ? 2 : 0))).join(', ') : '*', 3, rest.length ? this.mutation(cx, rest[rest.length - 1]) : null);
           return L(undefined);
@@ -899,7 +918,7 @@ export class Extractor {
     }
     // every other Steps call acts
     const targeted = a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' && typeof a[0].v === 'string' && typeof a[1].v === 'string';
-    const t = targeted ? tgt() : { target: null };
+    const t = targeted ? tgt() : { target: self };
     const rest = N.slice(targeted ? 2 : 0).filter((n, i) => { const v = a[i + (targeted ? 2 : 0)]; return !(v && v.t === 'obj' && [...v.props.keys()].every((k) => ['optional', 'timeout', 'force', 'strategy'].includes(k))); });
     const value = rest.length ? rest.map((n) => valueText(this.ev(n, { ...cx, record: false }), n, src)).join(', ') : null;
     this.push(cx, { type: 'action', kind: p === 'clickIfPresent' ? 'click' : p, target: t.target, ...(t.ref ? { ref: t.ref } : {}), value, guards: p === 'clickIfPresent' ? ['optional'] : optional }, node);
@@ -1008,6 +1027,7 @@ export class Extractor {
       for (let f = t.frame; f; f = f.parent) frames.unshift(f);
       const testVal = this.testValueOf(t.call, mod, t.frame.scope);
       const cx = this.context(mod, new Scope(t.frame.scope), { repoPath: testVal ? testVal.repoPath : null });
+      cx.testSpan = [t.call.start, t.call.end];
       const setup = []; const body = []; const teardown = [];
       const run = (fn, sink, label, isBody) => {
         const bag = new Map();
@@ -1074,7 +1094,7 @@ export class Extractor {
       // `use` switches the sink: what follows it is teardown
       if (fx.node.body.type === 'BlockStatement') for (const st of fx.node.body.body) this.exec(st, sub); else this.ev(fx.node.body, sub);
       setup.push(...pre); teardown.unshift(...post);
-      bag.set(name, state.used && state.value ? state.value : { t: 'fixture', name });
+      bag.set(name, state.used && state.value ? ownedBy(state.value, `fixture:${name}`) : { t: 'fixture', name });
       running.delete(name);
     }
   }
@@ -1088,6 +1108,33 @@ function propKeyOf(p) {
 }
 const keyOf = (m) => (m.key.type === 'Identifier' ? m.key.name : m.key.type === 'PrivateName' ? `#${m.key.id.name}` : m.key.type === 'StringLiteral' ? m.key.value : null);
 const calleeName = (c) => (c.type === 'Identifier' ? c.name : isMember(c) ? propName(c) : null);
+/**
+ * A fixture's value, marked as the fixture's: its methods are named `fixture:<name>.<method>` where they are called
+ * (a function value is named `fixture:<name>`), so the plan check knows them as the fixture. A copy: the value may
+ * be a module constant that other code uses unmarked.
+ */
+function ownedBy(v, owner) {
+  if (v.t === 'fn') return { ...v, owner, ownSelf: true };
+  if (v.t === 'obj') return { ...v, props: new Map([...v.props].map(([k, x]) => [k, x.t === 'fn' ? { ...x, owner } : x])) };
+  if (v.t === 'inst') return { ...v, owner };
+  return v;
+}
+/**
+ * What `new` builds from the framework packages: a page repository over a page, and a Steps over a repository. A
+ * Steps over any page but the test's own (a page of a second browser context) is another session's.
+ */
+function constructed(c, args) {
+  if (!c || c.t !== 'unknown' || !/^@civitas-cerebrum\//.test(c.pkg || '')) return null;
+  if (c.text === 'ElementRepository') return { t: 'erepo', page: args[0] || null, path: args[1] && args[1].t === 'lit' && typeof args[1].v === 'string' ? args[1].v : null };
+  if (c.text === 'Steps') {
+    const r = args[0];
+    const own = !!r && r.t === 'erepo' && !!r.page && r.page.t === 'page' && !r.page.other;
+    return { t: 'steps', ...(own ? {} : { other: true }), repoPath: r && r.t === 'erepo' ? r.path : null };
+  }
+  return null;
+}
+/** The label a called function value is recorded under. */
+const labelOf = (f, callee) => (f.ownSelf ? f.owner : f.owner ? `${f.owner}.${f.name || calleeName(callee)}` : f.name || calleeName(callee));
 /** The value carries the driver, the Steps API or something built from them: a call that receives it may act. */
 const carries = (v) => !!v && ['page', 'steps', 'loc', 'inst', 'fixture', 'stepsEl', 'input'].includes(v.t);
 function readsThis(node) {

@@ -175,6 +175,18 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       }
       return null;
     };
+    // the counterpart that holds every rule below: still after its actions, no more conditional, not moved into a verb
+    const clean = (x, a) => !orderOk(x, a) && !(!x.guards.length && a.guards.length) && !(!x.via.length && a.via.length);
+    // A check that repeats (the same toast after each save) has as many counterparts as it has occurrences. They are
+    // paired in order of position, preferring one that holds the rules and is as conditional as the check was, so
+    // an unchanged file pairs every check with itself. Each pair is still held to every rule by accept(): only when
+    // no counterpart holds them does the first by the old preference (least conditional, shallowest) take the problem.
+    const pick = (x, cands) => {
+      const fits = cands.filter((a) => clean(x, a));
+      if (!fits.length) return cands[0];
+      const like = (a) => ((a.guards.length > 0) === (x.guards.length > 0) ? 0 : 1);
+      return fits.sort((p, q) => (like(p) - like(q)) || (p.seq - q.seq))[0];
+    };
     const accept = (x, a, how) => {
       used.add(a);
       const late = orderOk(x, a);
@@ -187,7 +199,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     };
     for (const x of bChecks) {
       const same = (a) => a.family === x.family && a.target === x.target;
-      let a = free((y) => same(y) && y.negated === x.negated && y.expected === x.expected && y.strength >= x.strength)[0];
+      let a = pick(x, free((y) => same(y) && y.negated === x.negated && y.expected === x.expected && y.strength >= x.strength));
       if (a) { accept(x, a, a.strength > x.strength ? 'stronger' : 'same'); continue; }
       a = free((y) => same(y) && y.strength < x.strength && implied(x, y))[0];
       if (a) { used.add(a); out.softened.push(`${x.text}  →  ${a.text}`); problem('check-softened', x.text, `the check after the edit is weaker: ${a.text}`); continue; }
@@ -218,17 +230,21 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       const holds = new Map((plan.shared || []).map((s) => [s.kind === 'fixture' ? `fixture:${s.name}` : s.name, s.holds || null]));
       const helpers = after.helpers || {};
       const beforeVia = new Set(bEntries.flatMap((e) => e.via));
+      // a planned piece by its own name, or a method of a planned fixture (`fixture:<name>.<method>`)
+      const pieceOf = (v) => { if (planned.has(v)) return v; const m = /^(fixture:[^.]+)\./.exec(v); return m && planned.has(m[1]) ? m[1] : null; };
       const seen = new Set();
       for (const e of aEntries) for (const v of e.via) {
+        // what a planned piece calls is the piece: it was decided in the plan and reviewed with the shared layer
+        if (pieceOf(v)) break;
         if (['beforeEach', 'afterEach', 'beforeAll', 'afterAll'].includes(v) || seen.has(v)) continue;
         seen.add(v);
-        if (planned.has(v) || beforeVia.has(v)) continue;
+        if (beforeVia.has(v)) continue;
         const h = helpers[v];
         if (h && h.file === after.file) { if (h.tests < 2) problem('single-use-helper', v, 'a helper in the spec file that only this test calls: write its steps in the test (a helper is for a chore two tests of the file share)'); continue; }
         problem('unplanned-helper', v, 'the test now goes through a verb, fixture or helper the suite plan does not have: shared pieces are decided once, in the plan');
       }
       for (const e of aEntries) {
-        const v = e.via.find((n) => planned.has(n));
+        const v = e.via.map(pieceOf).find(Boolean);
         if (v && e.guards.length && !holds.get(v) && !seen.has(`g:${v}`)) { seen.add(`g:${v}`); problem('undeclared-branch', v, `the plan says ${v} holds no branch, retry or poll, and "${entryText(e)}" runs under ${e.guards.join(', ')} inside it`); }
       }
     }

@@ -3,6 +3,7 @@
 // selectors written inline in more than one place (a repository entry), and pairs of tests that do nearly the
 // same thing (reported, never merged).
 import { entryText } from './compare.mjs';
+import { OTHER_SESSION } from './extract.mjs';
 
 export const LEDGER_VERSION = 1;
 const MAX_GRAM = 8;
@@ -61,10 +62,12 @@ export function buildLedger(records, { repository = null } = {}) {
   const byRepo = new Map();
   if (repository) for (const [ref, s] of repository) if (s && !byRepo.has(s)) byRepo.set(s, ref);
   for (const x of tests) for (const e of x.t.entries) {
-    if (!e.target || e.ref || !/^(css|xpath|text|role|label|placeholder|title|alttext)=/.test(e.target)) continue;
-    const s = sel.get(e.target) || { selector: e.target, occurrences: [] };
+    // the same selector in another browser session is the same repository entry
+    const target = e.target && e.target.startsWith(OTHER_SESSION) ? e.target.slice(OTHER_SESSION.length) : e.target;
+    if (!target || e.ref || !/^(css|xpath|text|role|label|placeholder|title|alttext)=/.test(target)) continue;
+    const s = sel.get(target) || { selector: target, occurrences: [] };
     if (!s.occurrences.some((o) => o.file === x.file && o.test === x.t.key)) s.occurrences.push({ file: x.file, test: x.t.key, line: e.line });
-    sel.set(e.target, s);
+    sel.set(target, s);
   }
   const selectors = [...sel.values()].sort((a, b) => b.occurrences.length - a.occurrences.length || a.selector.localeCompare(b.selector))
     .map((s, i) => ({ id: `R${i + 1}`, selector: s.selector, uses: s.occurrences.length, files: new Set(s.occurrences.map((o) => o.file)).size, repository: byRepo.get(s.selector) || null, occurrences: s.occurrences }));
