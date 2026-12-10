@@ -1,6 +1,6 @@
 {
   "name": "@civitas-cerebrum/achilles",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "description": "Autonomous quality-assurance methodology: harness-neutral agent skills and agent definitions, return-shape schemas and a Playwright reporter, with a Claude Code plugin adapter (delegate_qa, /achilles, the orchestrator and its experts).",
   "scripts": {
     "postinstall": "node scripts/postinstall.js",
@@ -8,6 +8,7 @@
     "test:bin": "node --test tests/bin/*.test.mjs tests/install/*.test.mjs tests/pi/*.test.mjs",
     "test:reporter": "node --test --test-concurrency=1 reporter/tests/*.test.mjs",
     "test:adapter": "node --test claude-code/tests/lib/*/*.test.js && node scripts/claude-plugin.mjs validate . && node scripts/claude-plugin.mjs test .",
+    "test:mod-builder": "node --test mod-builder/tests/*.test.mjs",
     "schemas:lint": "node scripts/compile-schemas.mjs && node scripts/validate-schema-fixtures.mjs",
     "test": "node scripts/run-suites.mjs",
     "check:pack": "node scripts/check-pack.mjs",
@@ -94,10 +95,6 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/civitas-cerebrum/achilles.git"
-  },
-  "overrides": {
-    "nodemailer": "^10.2.1",
-    "html-to-text": "10.0.1"
   },
   "author": "Umut Ay Bora",
   "engines": {

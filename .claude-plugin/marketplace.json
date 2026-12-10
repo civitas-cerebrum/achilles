@@ -7,6 +7,11 @@
       "name": "achilles",
       "source": "./",
       "description": "Autonomous QA methodology: delegate_qa, /achilles, the orchestrator and its experts, the skills."
+    },
+    {
+      "name": "achilles-mod-builder",
+      "source": "./mod-builder",
+      "description": "Builds a team's own QA mod on the Achilles method from an interview: a QA pipeline mod and a developer QA-stage mod."
     }
   ]
 }

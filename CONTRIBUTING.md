@@ -41,6 +41,21 @@ Report the three checks in one line each in the issue or PR body.
 - A deny or advice message leads with the action to take, then what was wrong, then a `References:` block of one to three repo-relative `skills/.../<file>.md` paths naming the rule it enforces. Cited paths must exist.
 - Agent definitions under `agents/achilles-<role>.md` are hand-authored: tools and path scopes are the role boundary. Changing a role's scope changes that file, the adapter's data file that mirrors it, and the lint that reads both, in one commit.
 
+## Releasing
+
+A release is a version on npm, a tag and a GitHub release, all three, made by one tag push. Nobody runs `npm publish` or writes a GitHub release by hand.
+
+1. **Release PR**, branch `release/<version>`, nothing else in it:
+   - `package.json`, `package-lock.json` and `.claude-plugin/plugin.json` carry the new version.
+   - In `CHANGELOG.md` the entries under Unreleased move under a new `## <version> — <date>` heading; an empty Unreleased stays on top. That section becomes the GitHub release notes, word for word, so it reads for someone who uses Achilles.
+   - `npm test` is green. `node scripts/release-notes.mjs <version>` prints the notes.
+2. **Merge** the PR once CI is green.
+3. **Tag** the merge commit on `main` with the bare version (`0.2.4`, no `v`) and push the tag.
+4. **The publish workflow does the rest:** it checks that the tag, `package.json` and the plugin manifest agree and that the changelog has the section, runs the suites, publishes to npm with provenance, and creates the GitHub release from the section (a version with a `-suffix` as a pre-release).
+5. **Check** that the release shows as Latest on the repository page and that `npm view @civitas-cerebrum/achilles version` gives the new version.
+
+If the workflow fails after the npm publish, do not re-run it (npm refuses a version twice): create the release with `gh release create <version> --verify-tag --notes "$(node scripts/release-notes.mjs <version>)"`.
+
 ## PR checklist
 
 - [ ] Duplicate search, upstream diff and framework version reported in the body
@@ -48,5 +63,5 @@ Report the three checks in one line each in the issue or PR body.
 - [ ] No harness vocabulary added under `skills/`; no methodology restated under `claude-code/`
 - [ ] Every new or changed rule cites its canonical home; no re-pasted shared rules
 - [ ] New deny has ≥2 allow cases; message ends with `References:`
-- [ ] `Reported-by:` present when an issue is closed; no AI attribution trailers; no version bump
+- [ ] `Reported-by:` present when an issue is closed; no AI attribution trailers; no version bump (a release PR is the exception, see Releasing)
 - [ ] `CHANGELOG.md` entry under Unreleased
