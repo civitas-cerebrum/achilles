@@ -46,7 +46,7 @@ A native app target (iOS, Android) runs the same probe with the platform files i
 
 | Level | Condition (platform) | Meaning |
 |---|---|---|
-| **A** | `@civitas-cerebrum/element-interactions` OR `@civitas-cerebrum/element-repository` below 0.4.0 or absent (read the installed versions under `node_modules/`), OR `@wdio/cli` not pinned at `10.2.0` in `devDependencies`, OR `webdriverio` absent | Framework or inspection tool not installed. Both 0.4.0 releases are required and neither is published yet, so until they are every platform project is at level A |
+| **A** | `@civitas-cerebrum/element-interactions` below 0.4.0 OR `@civitas-cerebrum/element-repository` below 0.3.5, or either absent (read the installed versions under `node_modules/`), OR `@wdio/cli` not pinned at `10.2.0` in `devDependencies`, OR `webdriverio` absent | Framework or inspection tool not installed, or installed at a release without the platform Steps (element-interactions 0.4.0 and element-repository 0.3.5 are the first with them; both are published) |
 | **B** | Any of these missing: `playwright.platform.config.ts`, `tests/platform/fixtures/base.ts`, at least one `tests/capabilities/*.json` with `platformName`, `tests/capabilities/README.md`, the page repository (below) | Installed, not scaffolded |
 | **C** | Scaffold present, but `tests/platform/docs/app-context.md` has no screen entries | Scaffolded, never inspected. Single scenarios can land once their screens are inspected; a suite cannot |
 | **None** | All checks pass | Onboarded for platform |
@@ -60,5 +60,5 @@ Rules that differ from the web cascade:
 
 | Workflow on a platform target | A | B | C | None |
 |---|---|---|---|---|
-| one platform scenario | `BLOCKED` naming the missing 0.4.0 release while one is unpublished; otherwise `NEEDS_CONTEXT`: offer the platform pipeline or the one-task platform scaffold | one-task platform scaffold of the missing files, then proceed | inspect the scenario's screens, then proceed | proceed |
-| platform pipeline ("platform-onboard" / "onboard the iOS / Android app") | from `Preflight` (which hands back `BLOCKED` while a 0.4.0 release is unpublished) | `Scaffold` writes only the missing files | `Preflight` and `Scaffold` verify only (Preflight still writes `devices[]` when the ledger is new); first producing phase is `Inspect` | do not re-run; route to the ask's own work |
+| one platform scenario | `BLOCKED` naming the package to install or upgrade when the framework is missing or too old; otherwise `NEEDS_CONTEXT`: offer the platform pipeline or the one-task platform scaffold | one-task platform scaffold of the missing files, then proceed | inspect the scenario's screens, then proceed | proceed |
+| platform pipeline ("platform-onboard" / "onboard the iOS / Android app") | from `Preflight` (which hands back `BLOCKED` when the framework is missing or below the required releases) | `Scaffold` writes only the missing files | `Preflight` and `Scaffold` verify only (Preflight still writes `devices[]` when the ledger is new); first producing phase is `Inspect` | do not re-run; route to the ask's own work |

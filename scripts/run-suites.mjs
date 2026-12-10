@@ -9,6 +9,7 @@ const SUITES = [
   ['bin', 'test:bin'],
   ['reporter', 'test:reporter'],
   ['adapter', 'test:adapter'],
+  ['mod-builder', 'test:mod-builder'],
 ];
 
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';

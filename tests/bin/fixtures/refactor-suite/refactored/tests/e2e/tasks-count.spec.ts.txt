@@ -1,0 +1,16 @@
+import { test } from './fixtures/base';
+import { addTask } from './flows/tasks';
+
+test.describe('open count', () => {
+  test('TCTK-0011 · the open count follows adds and completions', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Write report');
+    await addTask(steps, 'Call plumber');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 2 });
+    await steps.verifyText('openCount', 'TasksPage', '2 open');
+
+    await steps.check('taskToggles', 'TasksPage');
+
+    await steps.verifyText('openCount', 'TasksPage', '1 open');
+  });
+});

@@ -1,0 +1,268 @@
+// Compares the assertion record of a spec before a refactor with the record after it. The refactor passes
+// when every test is still there, every check has a counterpart that is at least as strong and no more
+// conditional than it was, every check still runs after the actions it ran after, and no unconditional
+// action went missing without a stated reason. Additions are fine and are named.
+//
+// The author may state three kinds of equivalence the code cannot show (`claims`): a selector that is the same
+// element as a repository entry, a test that was retitled or split, an action that was dropped on purpose.
+// A fourth, a pairing of checks, is accepted only where the check before the edit could not be read (a value or
+// target that is an expression, a pattern): a claim can never excuse a check the reader can see was weakened. Every claim that
+// was used is listed for the reviewer, who decides it.
+import { stripId } from './extract.mjs';
+
+const BLIND = (c) => /^expr:/.test(c.expected) || /^expr:/.test(c.target) || /^\/.*\/[a-z]*$/.test(c.expected) || c.family === 'expect' || / expr:/.test(c.expected);
+const VALUE_FAMILIES = new Set(['text', 'count', 'value', 'state', 'order', 'url', 'title', 'pagetext', 'visual', 'html']);
+const isValueFamily = (f) => VALUE_FAMILIES.has(f) || f.startsWith('attribute:') || f.startsWith('css:');
+const unquote = (s) => { try { const v = JSON.parse(s); return typeof v === 'string' ? v : null; } catch { return null; } };
+const actionText = (a) => `${a.kind}${a.target ? ` ${a.target}` : ''}${a.value !== null && a.value !== undefined ? ` ${a.value}` : ''}`;
+export const entryText = (e) => (e.type === 'check' ? e.text : e.type === 'action' ? actionText(e) : e.text);
+
+/** Does the weaker check `a` follow from the stronger check `b` (same family and target)? */
+function implied(b, a) {
+  if (a.negated !== b.negated) return false;
+  if (a.expected === '*') return true;
+  if (b.family === 'count') {
+    const n = Number(b.expected);
+    const m = /^(>=|<=|>|<)(-?\d+)$/.exec(a.expected);
+    if (!Number.isFinite(n) || !m) return false;
+    const k = Number(m[2]);
+    return m[1] === '>' ? n > k : m[1] === '>=' ? n >= k : m[1] === '<' ? n < k : n <= k;
+  }
+  const bs = unquote(b.expected); const as = unquote(a.expected);
+  return bs !== null && as !== null && bs.includes(as);
+}
+
+function pairTests(before, after, claims, problems, review) {
+  const pairs = [];
+  const usedAfter = new Map(); // after key → before key
+  const left = new Set(before.tests.map((t) => t.key));
+  const afterBy = new Map(after.tests.map((t) => [t.key, t]));
+  const take = (b, as, how) => {
+    for (const a of as) {
+      if (usedAfter.has(a.key)) { problems.push({ kind: 'tests-merged', test: b.key, text: `${b.key} and ${usedAfter.get(a.key)} both end in ${a.key}`, detail: 'two tests may not become one: each keeps its own test' }); return false; }
+    }
+    for (const a of as) usedAfter.set(a.key, b.key);
+    left.delete(b.key);
+    pairs.push({ before: b, after: as, how });
+    return true;
+  };
+  // stated first: a claim names what the titles cannot show
+  for (const c of claims.tests || []) {
+    const b = before.tests.find((t) => t.key === c.from || t.title === c.from || t.id === c.from);
+    const as = (c.to || []).map((k) => afterBy.get(k) || after.tests.find((t) => t.title === k || t.id === k));
+    if (!b || !as.length || as.some((x) => !x)) { problems.push({ kind: 'claim-refused', test: c.from, text: `test claim ${c.from} → ${(c.to || []).join(', ')}`, detail: 'the claim names a test that is not in the record' }); continue; }
+    if (take(b, as, as.length > 1 ? 'split' : 'renamed')) review.push({ kind: as.length > 1 ? 'test-split' : 'test-renamed', test: b.key, text: `${b.key} → ${as.map((x) => x.key).join(', ')}`, reason: c.reason || '' });
+  }
+  for (const b of before.tests) {
+    if (!left.has(b.key)) continue;
+    const a = (b.id && after.tests.find((t) => t.id === b.id && !usedAfter.has(t.key)))
+      || after.tests.find((t) => !usedAfter.has(t.key) && t.key === b.key)
+      || after.tests.find((t) => !usedAfter.has(t.key) && stripId(t.title) === stripId(b.title) && stripId(b.title) !== '');
+    if (!a) continue;
+    take(b, [a], 'same');
+    // the id held the pair together while the words changed: the title is what a red run reports
+    if (stripId(a.title) !== stripId(b.title)) review.push({ kind: 'test-retitled', test: b.key, text: `"${stripId(b.title)}" → "${stripId(a.title)}"`, reason: 'the title names what the test proves: a refactor keeps it, or the claims say why it changed' });
+  }
+  for (const k of left) {
+    const b = before.tests.find((t) => t.key === k);
+    problems.push({ kind: 'test-dropped', test: k, text: `${k} (${b.title})`, detail: 'the test is not in the file after the edit; a retitled or split test is stated as a claim, a merged or deleted one is refused' });
+  }
+  const added = after.tests.filter((t) => !usedAfter.has(t.key));
+  for (const a of added) review.push({ kind: 'test-added', test: a.key, text: `${a.key} (${a.title})`, reason: 'new coverage is not part of a refactor: say where the test came from' });
+  return pairs;
+}
+
+/**
+ * Compares two records of one file. `claims` is the author's claims object, `plan` the suite plan (optional),
+ * `resolveRef` turns a repository reference (`Page.element`) into the canonical target of the after tree.
+ */
+export function compareRecords(before, after, { claims = {}, plan = null, resolveRef = () => null } = {}) {
+  const problems = [];
+  const review = [];
+  const usedClaims = [];
+  for (const p of [...before.problems, ...after.problems]) problems.push({ kind: p.kind, test: null, text: p.text, detail: 'the file must be readable before and after the edit' });
+
+  // stated selector equivalences, applied to the before record
+  const targetMap = new Map();
+  for (const c of claims.targets || []) {
+    const to = resolveRef(c.to) || (/^[\w$]+\.[\w$]+$/.test(c.to) ? `repo=${c.to}` : c.to);
+    targetMap.set(c.from, { to, claim: c });
+  }
+  const mapTarget = (t, testKey) => {
+    const m = t && targetMap.get(t);
+    if (!m) return t;
+    if (!usedClaims.some((u) => u.kind === 'target' && u.from === m.claim.from)) { usedClaims.push({ kind: 'target', from: m.claim.from, to: m.claim.to, reason: m.claim.reason || '' }); review.push({ kind: 'target-claim', test: testKey, text: `${m.claim.from} is ${m.claim.to}`, reason: m.claim.reason || '' }); }
+    return m.to;
+  };
+
+  const tests = [];
+  for (const pair of pairTests(before, after, claims, problems, review)) {
+    const b = pair.before;
+    const key = b.key;
+    const bEntries = b.entries.map((e) => ({ ...e, target: mapTarget(e.target, key) }));
+    const aEntries = pair.after.flatMap((t, ti) => t.entries.map((e) => ({ ...e, part: ti, seq: ti * 100000 + e.seq })));
+    const out = { key, to: pair.after.map((t) => t.key), how: pair.how, matched: [], strengthened: [], added: [], dropped: [], softened: [], changed: [], moved: [], reordered: [], actions: { matched: 0, dropped: [], conditionalDropped: [], added: [], nowConditional: [] } };
+    const problem = (kind, text, detail) => problems.push({ kind, test: key, text, detail });
+
+    // test-level standing
+    const aMods = new Set(pair.after.flatMap((t) => t.modifiers));
+    for (const m of aMods) if (!b.modifiers.includes(m)) problem('test-disabled', `${m} on ${pair.after.map((t) => t.key).join(', ')}`, 'a test that ran before the edit is skipped, expected to fail or conditionally skipped after it');
+    const aTags = new Set(pair.after.flatMap((t) => t.tags));
+    for (const t of ['@known-defect', '@flaky', '@quarantine']) if (aTags.has(t) && !b.tags.includes(t)) problem('test-requalified', `${t} added`, 'a refactor does not change what a red run of the test means');
+    if (b.generated) review.push({ kind: 'generated-test', test: key, text: `${key} was declared from a loop or with a computed title`, reason: 'each generated case needs its own hand-written test: check that none is missing' });
+    if (pair.after.some((t) => t.generated)) problem('test-generated', key, 'the test is declared from a loop or with a computed title after the edit');
+
+    // actions
+    const aActs = aEntries.filter((e) => e.type === 'action' || e.type === 'opaque');
+    const bActs = bEntries.filter((e) => e.type === 'action' || e.type === 'opaque');
+    const usedA = new Set();
+    const actPair = new Map(); // before seq → after entry
+    const find = (pred) => aActs.find((a) => !usedA.has(a) && pred(a));
+    for (const x of bActs) {
+      const txt = entryText(x);
+      let a = find((y) => y.type === x.type && entryText(y) === txt && (y.guards.length > 0) === (x.guards.length > 0))
+        || find((y) => y.type === x.type && entryText(y) === txt)
+        || (x.type === 'action' ? find((y) => y.type === 'action' && y.kind === x.kind && y.target === x.target && (/^expr:/.test(String(y.value)) || /^expr:/.test(String(x.value)))) : null);
+      if (a) {
+        usedA.add(a); actPair.set(x.seq, a); out.actions.matched++;
+        if (!x.guards.length && a.guards.length) { out.actions.nowConditional.push(txt); problem('action-now-conditional', txt, `it ran every time before the edit and now runs under ${a.guards.join(', ')}${a.via.length ? ` in ${a.via.join(' → ')}` : ''}`); }
+        else if (x.guards.length && a.guards.length && !x.via.length && a.via.length) review.push({ kind: 'branch-moved', test: key, text: txt, reason: `the conditional action moved out of the test into ${a.via.join(' → ')}: only a chore around the scenario may live there, and a verb that only this test uses does not clear the branch` });
+        continue;
+      }
+      const claim = (claims.actions || []).find((c) => (c.test === key || c.test === b.id || !c.test) && c.dropped === txt);
+      if (claim) { usedClaims.push({ kind: 'action', test: key, dropped: txt, reason: claim.reason || '' }); review.push({ kind: 'action-dropped-claim', test: key, text: txt, reason: claim.reason || '' }); out.actions.dropped.push(txt); continue; }
+      if (x.guards.length) { out.actions.conditionalDropped.push(txt); review.push({ kind: 'conditional-action-dropped', test: key, text: txt, reason: `it ran only under ${x.guards.join(', ')} before the edit and is gone: check the scenario does not need it` }); continue; }
+      out.actions.dropped.push(txt);
+      problem(x.type === 'opaque' ? 'call-dropped' : 'action-dropped', txt, 'an action the test always performed is gone; state why in the claims (actions) or put it back');
+    }
+    // what the test does now and did not before: a navigation or reload between an action and its check, or the
+    // same action once more, changes what the checks see; anything else is the reviewer's to read
+    const split = pair.after.length > 1;
+    for (const a of aActs) {
+      if (usedA.has(a)) continue;
+      const txt = entryText(a);
+      out.actions.added.push(txt);
+      const repeat = bActs.some((x) => entryText(x) === txt);
+      if (split && repeat) continue; // each part of a split test repeats what its checks need
+      const claim = (claims.actions || []).find((c) => (c.test === key || c.test === b.id) && c.added === txt);
+      if (claim) { usedClaims.push({ kind: 'action', test: key, added: txt, reason: claim.reason || '' }); review.push({ kind: 'action-added-claim', test: key, text: txt, reason: claim.reason || '' }); continue; }
+      if (a.type === 'action' && ['navigateTo', 'refresh', 'backOrForward'].includes(a.kind)) problem('action-added', txt, 'a navigation or reload the test did not have puts a fresh page between an action and its checks, so a check can pass whatever the action did; take it out, or state in the claims (actions, added) why the scenario has it');
+      else if (repeat) problem('action-added', txt, 'the test performs this action once more than before the edit; take it out, or state in the claims (actions, added) why');
+      else review.push({ kind: 'action-added', test: key, text: txt, reason: 'the test performs an action it did not before: it must not stand between an action and the check of its outcome' });
+    }
+    // the actions the test always performed keep their order
+    const lastAt = new Map();
+    for (const x of bActs) {
+      const a = actPair.get(x.seq);
+      if (x.type !== 'action' || x.guards.length || !a || a.guards.length) continue;
+      const prev = lastAt.get(a.part);
+      if (prev && a.seq < prev.seq) problem('action-reordered', entryText(x), `it ran after "${prev.txt}" before the edit and runs before it now`);
+      else lastAt.set(a.part, { seq: a.seq, txt: entryText(x) });
+    }
+
+    // checks
+    const aChecks = aEntries.filter((e) => e.type === 'check');
+    const bChecks = bEntries.filter((e) => e.type === 'check');
+    const used = new Set();
+    const free = (pred) => aChecks.filter((a) => !used.has(a) && pred(a)).sort((x, y) => (x.guards.length - y.guards.length) || (x.via.length - y.via.length) || (x.seq - y.seq));
+    // every action the check followed is still before it, in the same test (a split test repeats what its checks need)
+    const orderOk = (x, a) => {
+      for (const act of bActs) {
+        if (act.seq >= x.seq || act.type !== 'action' || act.guards.length) continue;
+        const txt = entryText(act);
+        if (!aActs.some((y) => entryText(y) === txt)) continue; // gone altogether: reported as a dropped action
+        if (!aActs.some((y) => y.part === a.part && y.seq < a.seq && entryText(y) === txt)) return txt;
+      }
+      return null;
+    };
+    const accept = (x, a, how) => {
+      used.add(a);
+      const late = orderOk(x, a);
+      if (late) { out.reordered.push(x.text); problem('check-reordered', x.text, `it ran after "${late}" before the edit and no longer does in its test`); return; }
+      if (!x.guards.length && a.guards.length) { out.softened.push(x.text); problem('check-now-conditional', x.text, `it ran every time before the edit and now runs under ${a.guards.join(', ')}${a.via.length ? ` in ${a.via.join(' → ')}` : ''}`); return; }
+      if (x.guards.length && a.guards.length && !x.via.length && a.via.length) { out.softened.push(x.text); problem('check-branch-moved', x.text, `the conditional check moved out of the test into ${a.via.join(' → ')}: a verb never holds the scenario's outcome, and moving a branch does not clear it`); return; }
+      if (!x.via.length && a.via.length) { out.moved.push(x.text); problem('check-moved', x.text, `the check left the test body for ${a.via.join(' → ')}: a check the test held stays in the test, where the reader sees it (a verb may check its own effect as well, never instead)`); return; }
+      if (how === 'stronger' || (x.guards.length && !a.guards.length)) out.strengthened.push(`${x.text}  →  ${a.text}`);
+      else out.matched.push(x.text);
+    };
+    for (const x of bChecks) {
+      const same = (a) => a.family === x.family && a.target === x.target;
+      let a = free((y) => same(y) && y.negated === x.negated && y.expected === x.expected && y.strength >= x.strength)[0];
+      if (a) { accept(x, a, a.strength > x.strength ? 'stronger' : 'same'); continue; }
+      a = free((y) => same(y) && y.strength < x.strength && implied(x, y))[0];
+      if (a) { used.add(a); out.softened.push(`${x.text}  →  ${a.text}`); problem('check-softened', x.text, `the check after the edit is weaker: ${a.text}`); continue; }
+      a = free((y) => y.target === x.target && y.family === 'presence' && y.expected === '"visible"' && isValueFamily(x.family) && !x.negated)[0];
+      if (a && !free((y) => same(y)).length) { used.add(a); out.softened.push(`${x.text}  →  ${a.text}`); problem('check-softened', x.text, `a specific check became a presence check: ${a.text}`); continue; }
+      const claim = (claims.checks || []).find((c) => (c.test === key || c.test === b.id || !c.test) && c.before === x.text);
+      if (claim) {
+        const afters = (claim.after || []).map((t) => aChecks.find((y) => !used.has(y) && y.text === t));
+        if (!afters.length || afters.some((y) => !y)) problem('claim-refused', x.text, `the claim names a check that is not in the record after the edit: ${(claim.after || []).join(' | ')}`);
+        else if (!BLIND(x)) problem('claim-refused', x.text, 'the check before the edit is readable from the code, so the comparison decides, not a claim: write its counterpart with a literal or an exported constant the comparison can read');
+        else if (!x.guards.length && afters.some((y) => y.guards.length)) problem('check-now-conditional', x.text, 'the claimed counterpart runs under a condition');
+        else if (afters.some((y) => y.target !== x.target || (x.family !== 'presence' && (y.family === 'presence' || y.strength < 2)))) problem('claim-refused', x.text, 'a claimed counterpart checks the same element, and a value where the old check checked a value');
+        else { for (const y of afters) used.add(y); usedClaims.push({ kind: 'check', test: key, before: x.text, after: claim.after, reason: claim.reason || '' }); review.push({ kind: 'check-claim', test: key, text: `${x.text}  →  ${claim.after.join(' | ')}`, reason: claim.reason || '' }); out.matched.push(x.text); continue; }
+        out.dropped.push(x.text);
+        continue;
+      }
+      a = free((y) => same(y))[0];
+      if (a) { used.add(a); out.changed.push(`${x.text}  →  ${a.text}`); problem('check-changed', x.text, `the expected value or its direction changed: ${a.text}`); continue; }
+      out.dropped.push(x.text);
+      problem('check-dropped', x.text, 'no check after the edit covers it');
+    }
+    for (const a of aChecks) if (!used.has(a)) out.added.push(a.text);
+    if (pair.after.length > 1) pair.after.forEach((t, ti) => { if (!aChecks.some((c) => c.part === ti)) problem('split-without-check', t.key, 'a part of a split test checks nothing: every test of a split holds the checks of its own case'); });
+
+    // what the test now reaches outside itself
+    if (plan) {
+      const planned = new Set((plan.shared || []).filter((s) => s.kind === 'verb' || s.kind === 'fixture').map((s) => (s.kind === 'fixture' ? `fixture:${s.name}` : s.name)));
+      const holds = new Map((plan.shared || []).map((s) => [s.kind === 'fixture' ? `fixture:${s.name}` : s.name, s.holds || null]));
+      const helpers = after.helpers || {};
+      const beforeVia = new Set(bEntries.flatMap((e) => e.via));
+      const seen = new Set();
+      for (const e of aEntries) for (const v of e.via) {
+        if (['beforeEach', 'afterEach', 'beforeAll', 'afterAll'].includes(v) || seen.has(v)) continue;
+        seen.add(v);
+        if (planned.has(v) || beforeVia.has(v)) continue;
+        const h = helpers[v];
+        if (h && h.file === after.file) { if (h.tests < 2) problem('single-use-helper', v, 'a helper in the spec file that only this test calls: write its steps in the test (a helper is for a chore two tests of the file share)'); continue; }
+        problem('unplanned-helper', v, 'the test now goes through a verb, fixture or helper the suite plan does not have: shared pieces are decided once, in the plan');
+      }
+      for (const e of aEntries) {
+        const v = e.via.find((n) => planned.has(n));
+        if (v && e.guards.length && !holds.get(v) && !seen.has(`g:${v}`)) { seen.add(`g:${v}`); problem('undeclared-branch', v, `the plan says ${v} holds no branch, retry or poll, and "${entryText(e)}" runs under ${e.guards.join(', ')} inside it`); }
+      }
+    }
+    tests.push(out);
+  }
+
+  const unused = [];
+  for (const c of claims.targets || []) if (!usedClaims.some((u) => u.kind === 'target' && u.from === c.from)) unused.push(`target ${c.from}`);
+  for (const c of claims.actions || []) if (!usedClaims.some((u) => u.kind === 'action' && u.dropped === c.dropped)) unused.push(`action ${c.dropped}`);
+  for (const c of claims.checks || []) if (!usedClaims.some((u) => u.kind === 'check' && u.before === c.before) && !problems.some((p) => p.kind === 'claim-refused' && p.text === c.before)) unused.push(`check ${c.before}`);
+
+  const sum = (f) => tests.reduce((n, t) => n + f(t), 0);
+  return {
+    ok: problems.length === 0,
+    file: after.file,
+    summary: {
+      tests: tests.length, matched: sum((t) => t.matched.length), strengthened: sum((t) => t.strengthened.length), added: sum((t) => t.added.length),
+      dropped: sum((t) => t.dropped.length), softened: sum((t) => t.softened.length), changed: sum((t) => t.changed.length), reordered: sum((t) => t.reordered.length),
+      actionsDropped: sum((t) => t.actions.dropped.length), problems: problems.length, review: review.length,
+    },
+    tests, problems, review, claims: { used: usedClaims, unused },
+  };
+}
+
+/** The comparison as lines a person reads. */
+export function renderComparison(r) {
+  const out = [`assertion record: ${r.file}: ${r.ok ? 'nothing dropped or softened' : `${r.problems.length} problem(s)`}; ${r.summary.tests} test(s), ${r.summary.matched} check(s) matched, ${r.summary.strengthened} strengthened, ${r.summary.added} added`];
+  for (const p of r.problems) out.push(`[${p.kind}] ${p.test ?? r.file}: ${p.text}\n→ ${p.detail}`);
+  for (const t of r.tests) {
+    for (const x of t.strengthened) out.push(`  stronger  ${t.key}: ${x}`);
+    for (const x of t.added) out.push(`  added     ${t.key}: ${x}`);
+    for (const x of t.actions.added) out.push(`  added action ${t.key}: ${x}`);
+  }
+  for (const v of r.review) out.push(`  to review [${v.kind}] ${v.test ?? ''}: ${v.text}${v.reason ? ` (${v.reason})` : ''}`);
+  for (const u of r.claims.unused) out.push(`  unused claim: ${u}`);
+  return out.join('\n');
+}

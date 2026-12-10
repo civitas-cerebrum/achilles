@@ -1,0 +1,20 @@
+import { test, expect } from './fixtures/base';
+
+const TITLES = ['Write report', 'Call plumber', 'Water plants'];
+
+test.describe('clearing completed tasks', () => {
+  test('TCTK-0007 · Clear done removes completed tasks and keeps open ones', async ({ page }) => {
+    await page.goto('/');
+    for (const title of TITLES) {
+      await page.locator('[data-testid="new-task"]').fill(title);
+      await page.locator('[data-testid="add-task"]').click();
+    }
+    await page.locator('[data-testid="task-toggle"]').first().check();
+    await page.locator('[data-testid="clear-done"]').click();
+    await expect(page.locator('[data-testid="task-item"]')).toHaveCount(2);
+    for (const title of ['Call plumber', 'Water plants']) {
+      await expect(page.locator('[data-testid="task-list"]')).toContainText(title);
+    }
+    await expect(page.locator('[data-testid="open-count"]')).toHaveText('2 open');
+  });
+});

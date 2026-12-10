@@ -53,6 +53,7 @@ Restated rules drift into contradictions (inline-selector policy, `test.fail()`,
 | Compliance review of every touched test (when, by whom, where the verdict is recorded) | §7 of this file; how it is run: `../../review/SKILL.md` §"Mode 5: compliance (every touched test, every workflow)" |
 | The author's own exit check (the lint, then the read) | [`stages-protocol.md`](stages-protocol.md) §"Stage 4b: API compliance review" |
 | Flat spec shape, where things go, what to do when a test seems to need a branch, a loop or a raw call | [`spec-shape.md`](spec-shape.md) |
+| Refactoring existing tests without weakening them (the assertion record, claims, the seeded-failure check) | [`refactor-suite.md`](refactor-suite.md); the workflow in [`../workflows/refactor-suite.md`](../workflows/refactor-suite.md) |
 | Commit subjects | [`commit-conventions.md`](commit-conventions.md) |
 
 ## §3 Contradiction resolutions (normative record)
@@ -134,6 +135,7 @@ The judge asks whether this is the right test. The compliance review asks whethe
 | hunt-bugs, `bug-discovery` phase 6 | reproduction specs | combined with the per-return Stage B reviewer | the run's resume file, `compliance[]` |
 | repair-suite and `failure-diagnosis` heals | edited specs, verbs, fixtures | one compliance reviewer per round over every file the round's heals touched, before any heal of the round is committed; a single-test heal gets its own | `report.json` and `report.md` of the repair run (`compliance` per healed file), and the run's resume file |
 | repair-suite whole rewrites | via `test-composer` | as `test-composer` | as `test-composer` |
+| refactor-suite | the shared layer (verbs, fixtures, repository entries), then each refactored spec | a standalone compliance reviewer over the shared layer before its commit, then one per spec before that spec's commit, each with the refactor additions of the review skill (the assertion-record comparison, the claims) | the refactor state file, the file's `review` object, and the run's resume file, `compliance[]` |
 | verify-change phase 7 | durable tests, sentinels | a standalone compliance reviewer after the 8b loop closes and before 8d proposes the commit; a re-verification round reviews what it changed | the run's resume file, `compliance[]`, when the reviewer returns (before 8d proposes anything), and then the verify note's Readability line |
 | onboard Phase 1 and Phase 2 | fixtures, setup, `auth.ts` | a standalone compliance reviewer over the code files, before the phase's commit; the phase-gate reviewer checks the verdict exists | the pipeline ledger, the phase row's `compliance` object |
 | onboard Phase 3, 5, 6 | via author-scenario, expand-coverage, hunt-bugs | as those workflows | as those workflows, and cited by the phase-gate verdict |

@@ -1,0 +1,13 @@
+import { test, expect } from './fixtures/base';
+
+test.describe('duplicate titles', () => {
+  test('TCTK-0008 · a duplicate title is refused with a message', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('[data-testid="new-task"]').fill('Buy milk');
+    await page.locator('[data-testid="add-task"]').click();
+    await page.locator('[data-testid="new-task"]').fill('Buy milk');
+    await page.locator('[data-testid="add-task"]').click();
+    await expect(page.locator('[data-testid="add-error"]')).toHaveText('That task is already on the list');
+    await expect(page.locator('[data-testid="task-item"]')).toHaveCount(1);
+  });
+});

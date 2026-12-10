@@ -19,6 +19,63 @@
     },
     "compliance": {
       "$ref": "#/$defs/compliance"
+    },
+    "assertions": {
+      "type": "object",
+      "description": "Refactor-suite only (review skill, Refactor-suite gates): the reviewer's own run of the assertion-record comparison and its ruling on every item the comparison listed for review and every claim the author made.",
+      "additionalProperties": false,
+      "required": [
+        "command",
+        "ok",
+        "rulings"
+      ],
+      "properties": {
+        "command": {
+          "type": "string",
+          "pattern": "compliance-refactor",
+          "description": "The compare command the reviewer ran itself."
+        },
+        "ok": {
+          "type": "boolean",
+          "description": "The comparison reported no problem."
+        },
+        "rulings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "item",
+              "result",
+              "reason"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "minLength": 1
+              },
+              "test": {
+                "type": "string"
+              },
+              "item": {
+                "type": "string",
+                "minLength": 1
+              },
+              "result": {
+                "enum": [
+                  "accept",
+                  "reject"
+                ]
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 10
+              }
+            }
+          }
+        }
+      }
     }
   },
   "$defs": {

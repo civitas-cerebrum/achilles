@@ -67,6 +67,10 @@ jobs:
         if: ${{ !cancelled() && steps.install.conclusion == 'success' }}
         run: npm run test:adapter
 
+      - name: 🧱  Mod builder tests
+        if: ${{ !cancelled() && steps.install.conclusion == 'success' }}
+        run: npm run test:mod-builder
+
       - name: 📦  Tarball contents
         if: ${{ !cancelled() && steps.install.conclusion == 'success' && matrix.os == 'ubuntu-latest' && matrix.node == '24' }}
         run: node scripts/check-pack.mjs

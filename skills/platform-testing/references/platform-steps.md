@@ -1,8 +1,8 @@
 # Platform steps: the API surface for native app tests
 
-The one file that holds the platform API of `@civitas-cerebrum/element-interactions` 0.4.0 and `@civitas-cerebrum/element-repository` 0.4.0. Every other skill and reference points here instead of repeating a signature.
+The one file that holds the platform API of `@civitas-cerebrum/element-interactions` 0.4.0 and `@civitas-cerebrum/element-repository` 0.3.5. Every other skill and reference points here instead of repeating a signature.
 
-**Both 0.4.0 releases are required, and neither is published yet.** Until they are, the platform modality cannot run in a consumer project: a project with either package below 0.4.0 is at cascade level A for platform ([`../../achilles-orchestrator/references/cascade.md`](../../achilles-orchestrator/references/cascade.md) §"Platform projects"). The signatures below follow the agreed 0.4.0 surface; once the packages are published, the installed typings win over this file where they differ, and the difference is reported as a framework gap ([`../../achilles-orchestrator/references/framework-gap.md`](../../achilles-orchestrator/references/framework-gap.md)). The web Steps API is unchanged and lives in [`../../achilles-orchestrator/references/api-reference.md`](../../achilles-orchestrator/references/api-reference.md); shared steps keep the names and argument order documented there on every platform.
+**element-interactions 0.4.0 and element-repository 0.3.5 (or later) are required; both are published.** A project with element-interactions below 0.4.0 or element-repository below 0.3.5 is at cascade level A for platform ([`../../achilles-orchestrator/references/cascade.md`](../../achilles-orchestrator/references/cascade.md) §"Platform projects"). The signatures below follow the published surface; the installed typings win over this file where they differ, and the difference is reported as a framework gap ([`../../achilles-orchestrator/references/framework-gap.md`](../../achilles-orchestrator/references/framework-gap.md)). The web Steps API is unchanged and lives in [`../../achilles-orchestrator/references/api-reference.md`](../../achilles-orchestrator/references/api-reference.md); shared steps keep the names and argument order documented there on every platform.
 
 Read this file in full before writing a platform spec, a platform fixture or a platform page-repository entry. Never write a platform step, option or selector key from memory.
 
@@ -255,5 +255,5 @@ On a failed platform test the fixture attaches, through `testInfo.attach`, `fail
 
 ## Package facts
 
-- `@civitas-cerebrum/element-repository` 0.4.0 and `@civitas-cerebrum/element-interactions` 0.4.0, both required and neither published yet; element-interactions depends on element-repository `^0.4.0`.
+- `@civitas-cerebrum/element-interactions` 0.4.0 and `@civitas-cerebrum/element-repository` 0.3.5 (or later), both required and published; element-interactions depends on element-repository `^0.3.5`.
 - `webdriverio ^10` is an optional peer, imported dynamically; web users install nothing new. The driver type in every signature is `WebdriverIO.Browser`.

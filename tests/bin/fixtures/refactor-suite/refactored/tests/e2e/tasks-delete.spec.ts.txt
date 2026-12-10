@@ -1,0 +1,27 @@
+import { test } from './fixtures/base';
+import { addTask } from './flows/tasks';
+
+test.describe('deleting tasks', () => {
+  test('TCTK-0005 · deleting a task removes it and lowers the open count', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Write report');
+    await addTask(steps, 'Call plumber');
+
+    await steps.click('taskDeleteButtons', 'TasksPage');
+
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 1 });
+    await steps.verifyText('taskTitles', 'TasksPage', 'Call plumber');
+    await steps.verifyText('openCount', 'TasksPage', '1 open');
+  });
+
+  test('TCTK-0006 · deleting the only task brings the empty state back', { tag: ['@e2e'] }, async ({ steps }) => {
+    await steps.navigateTo('/');
+    await addTask(steps, 'Write report');
+
+    await steps.click('taskDeleteButtons', 'TasksPage');
+
+    await steps.verifyPresence('emptyState', 'TasksPage');
+    await steps.verifyText('emptyState', 'TasksPage', 'Nothing to do yet');
+    await steps.verifyCount('taskItems', 'TasksPage', { exactly: 0 });
+  });
+});

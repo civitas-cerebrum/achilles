@@ -1,0 +1,33 @@
+{
+  "assertion-record-version": 1,
+  "file": "tests/e2e/tasks-complete.spec.ts",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "objectId": "fedcba9876543210fedcba9876543210fedcba98",
+  "pinnedAt": "2026-01-01T00:00:00.000Z",
+  "runner": "npx playwright test",
+  "tests": [
+    {
+      "key": "TCTK-0003",
+      "id": "TCTK-0003",
+      "title": "TCTK-0003 · completing a task lowers the open count",
+      "describes": [
+        "completing tasks"
+      ],
+      "tags": [],
+      "modifiers": [],
+      "generated": false,
+      "line": 4,
+      "endLine": 14,
+      "standing": "green",
+      "entries": [
+        {
+          "seq": 0,
+          "guards": [],
+          "via": [],
+          "line": 5,
+          "type": "assertion"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/refactor-suite-state.schema.json",
+  "title": "Refactor-suite state",
+  "description": "The state file of a refactor-suite run (.achilles/runs/<run-id>/refactor/state.json), written by the orchestrator after every landed step and read first on a resume. `compliance-refactor audit` re-derives every file recorded as done from the commits: a status is a claim, the commit and the records are the fact.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["refactor-suite-state-version", "run-id", "mode", "status", "pass", "base", "branch", "runner", "baseline", "files", "updatedAt"],
+  "properties": {
+    "refactor-suite-state-version": { "const": 1 },
+    "run-id": { "type": "string", "minLength": 1 },
+    "mode": { "enum": ["standard", "stepwise", "autonomous"] },
+    "status": { "enum": ["preflight", "survey", "plan", "plan-checkpoint", "shared-layer", "files", "close", "complete", "blocked"] },
+    "pass": { "enum": [1, 2] },
+    "base": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["branch", "commit"],
+      "properties": {
+        "branch": { "type": "string" },
+        "commit": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" }
+      }
+    },
+    "branch": { "type": "string", "minLength": 1, "description": "the work branch of the run" },
+    "runner": { "type": "string", "minLength": 1, "description": "how the suite is run, from the survey" },
+    "scope": { "type": "array", "items": { "type": "string" } },
+    "framework": { "type": "string" },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recorded", "before"],
+      "properties": {
+        "recorded": { "type": "boolean", "description": "the project has tests/compliance-baseline.json" },
+        "before": { "$ref": "#/$defs/counts" },
+        "after": { "anyOf": [{ "$ref": "#/$defs/counts" }, { "type": "null" }] }
+      }
+    },
+    "knownRed": { "type": "array", "items": { "type": "string" }, "description": "tests red before any change: recorded as known, excluded from \"the suite is green\" for this run" },
+    "ledger": { "type": "string" },
+    "plan": { "type": "string" },
+    "planStatus": { "enum": ["none", "draft", "checked", "reviewed", "approved"] },
+    "planReview": { "$ref": "#/$defs/planReview" },
+    "shared": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "type": "string" },
+          "name": { "type": "string" },
+          "home": { "type": "string" },
+          "status": { "enum": ["planned", "built", "committed", "existing", "dropped"] },
+          "commit": { "type": ["string", "null"] },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "sharedReview": { "$ref": "#/$defs/review" },
+    "files": { "type": "array", "items": { "$ref": "#/$defs/file" } },
+    "suiteRuns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["after", "green"],
+        "properties": {
+          "after": { "type": "string", "description": "the step the run followed: baseline, shared-layer, a spec path, close" },
+          "green": { "type": "boolean", "description": "every test not recorded as known red passed" },
+          "passed": { "type": "integer" },
+          "failed": { "type": "array", "items": { "type": "string" } },
+          "at": { "type": "string" }
+        }
+      }
+    },
+    "finalReview": { "$ref": "#/$defs/planReview" },
+    "removed": { "type": "array", "items": { "type": "string" }, "description": "support files no spec uses any more, deleted at the close in their own commit" },
+    "rulings": { "type": "array", "items": { "type": "string" } },
+    "updatedAt": { "type": "string", "minLength": 10 }
+  },
+  "$defs": {
+    "counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blocking", "files"],
+      "properties": {
+        "blocking": { "type": "integer", "minimum": 0 },
+        "files": { "type": "integer", "minimum": 0, "description": "files with at least one blocking finding" },
+        "command": { "type": "string" }
+      }
+    },
+    "planReview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "report"],
+      "properties": {
+        "verdict": { "enum": ["approve", "reject", "escalate"] },
+        "report": { "type": "string", "minLength": 1 },
+        "cycle": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "report"],
+      "properties": {
+        "verdict": { "enum": ["pass", "fail"] },
+        "objectId": { "type": "string" },
+        "report": { "type": "string", "minLength": 1 },
+        "cycle": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "order", "status"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "was": { "type": "string", "description": "the path before the refactor, when the file was renamed" },
+        "order": { "type": "integer", "minimum": 1 },
+        "status": { "enum": ["pending", "pinned", "refactored", "proved", "reviewed", "done", "restored", "skipped", "left"], "description": "done: committed with its proof and review; restored: three rounds failed and the file is back as it was; skipped: not attempted, with the reason; left: already at the baseline" },
+        "rounds": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "pin": { "type": "string" },
+        "claims": { "type": "string" },
+        "proof": { "type": "string" },
+        "review": { "$ref": "#/$defs/review" },
+        "commit": { "type": ["string", "null"] },
+        "baselineCommit": { "type": ["string", "null"] },
+        "blocking": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "before": { "type": "integer", "minimum": 0 }, "after": { "type": "integer", "minimum": 0 } }
+        },
+        "reason": { "type": "string" },
+        "openFindings": { "type": "array", "items": { "type": "string" } },
+        "seedingWaived": { "type": "string", "minLength": 15, "description": "why no failure could be induced for this file" },
+        "strengthened": { "type": "array", "items": { "type": "string" } }
+      },
+      "allOf": [
+        { "if": { "properties": { "status": { "enum": ["restored", "skipped", "left"] } } }, "then": { "required": ["reason"], "properties": { "reason": { "type": "string", "minLength": 10 } } } },
+        { "if": { "properties": { "status": { "const": "done" } } }, "then": { "required": ["pin", "proof", "review", "commit"], "properties": { "pin": { "type": "string", "minLength": 1 }, "proof": { "type": "string", "minLength": 1 }, "review": { "type": "object" }, "commit": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" } } } }
+      ]
+    }
+  }
+}
