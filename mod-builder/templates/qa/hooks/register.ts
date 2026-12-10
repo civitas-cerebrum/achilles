@@ -109,7 +109,9 @@ async function testTicket($: EngineInterface, key: string): Promise<string> {
   const c = JSON.parse(r.stdout) as Claim
   await update($, loopAtom, x => ({ on: x.on, claim: claimId(c), label: label(c) }))
   await show($, await read($, loopAtom))
-  await $.prompt.submit({ text: claimPrompt(c, r.stdout) })
+  // Not awaited: the prompt starts its turn once the session is idle, which it cannot be while the
+  // command or the tool call that brought us here is still running.
+  void $.prompt.submit({ text: claimPrompt(c, r.stdout) }).catch(() => undefined)
   return `__MOD__ claimed ${label(c)} for a test on __MOD_SHARED_ENV__; it runs in this session now.`
 }
 
