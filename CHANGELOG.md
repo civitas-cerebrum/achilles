@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Claude Code installs the plugin's packages again.** Claude Code installs none of a plugin's packages when its `package.json` sets `overrides`, so an installed plugin had no `node_modules` (0.1.8 to 0.2.4) and its own tools failed with `ERR_MODULE_NOT_FOUND`: return-shape and ledger checks reported "could not be checked", the commit gate's lint could not run and compliance-review verdicts were not recorded. The two overrides (`nodemailer`, `html-to-text`) are removed; `mailparser` 3.14.1 already resolves them to the patched releases, and `npm audit` reports none. `tests/install/package.test.mjs` fails if `overrides` comes back, and the weekly audit fixer bumps the dependency that pins a vulnerable package instead of adding one.
+
 ## 0.2.4 — 2026-12-07
 
 ### Added
