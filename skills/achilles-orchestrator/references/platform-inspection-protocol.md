@@ -301,7 +301,9 @@ The inspection tool was proven on a real iOS device. What held:
 
 What the protocol encodes from it: `--all` on every snapshot; the app flag on every `open`, equal to the file's app id; the base path inside `--appium-url`; capabilities (udid, `deviceName`, a short `newCommandTimeout`, `noReset`, `autoAcceptAlerts: false`) only from the capabilities file, with every CLI default overridden explicitly; swipe a `[hidden]` element into view before acting on it; no `back` on iOS; positional selectors never land without a better alternative.
 
-Not yet proven, so treat as unverified and report surprises: Android (everything), `fill` on a text field, `long-press`, `contexts` on a hybrid app, and two sessions on two devices at once.
+On an Android emulator (Android 14), against an Appium 3.9.1 server and an Appium 4.0.2 server in turn, these returned the same result on both: `open android ... --package <id>`, `info`, `status`, `snapshot -i --all --selectors` (also with `--diff`), `screenshot` of the screen and of a ref, `source`, `tap <ref>`, `rotate landscape` / `portrait`, `background`, `keyboard hide`, `dialog status`, `logs --source logcat`, `app launch <id>` and `close`. The tool needs nothing different for Appium 4.
+
+Not yet proven, so treat as unverified and report surprises: a real Android device, `fill` on a text field, `long-press`, `contexts` on a hybrid app, and two sessions on two devices at once.
 
 Other constraints:
 

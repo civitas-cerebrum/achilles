@@ -53,8 +53,25 @@ Collected in the orchestrator's preflight (phase 1); any missing item is a `NEED
 - **The framework.** `@civitas-cerebrum/element-interactions` 0.4.0 or later **and** `@civitas-cerebrum/element-repository` 0.3.5 or later in the tested project (both published; element-interactions 0.4.0 depends on element-repository `^0.3.5`). A project with either package below that is at cascade level A for platform ([cascade.md](../achilles-orchestrator/references/cascade.md) §"Platform projects") and the preflight hands back `BLOCKED` naming the package to upgrade. The API this skill writes against is [`references/platform-steps.md`](references/platform-steps.md).
 - **The app.** Its id (`bundleId` on iOS, `appPackage` on Android) in the capabilities file, or a build (`.ipa`/`.app`, `.apk`/`.aab`) and the command that produces it.
 - **A capabilities file per device** under `tests/capabilities/`, with `platformName` matching `E2E_PLATFORM`, or the values for one (platform, device class, real or virtual, OS version, app id), which the scaffold phase writes into the file.
-- **An Appium server** with the platform's driver (XCUITest, UiAutomator2), given as a URL with its base path or as an `${ENV_NAME}` reference (normally `${APPIUM_URL}`). A literal private URL is never committed.
+- **An Appium server** with the platform's driver (XCUITest, UiAutomator2), given as a URL with its base path or as an `${ENV_NAME}` reference (normally `${APPIUM_URL}`). A literal private URL is never committed. Appium 3 and Appium 4 are both supported, with no setting to choose between them; the server states its version in `GET <server>/status` (`value.build.version`). A driver major is made for one Appium major, so server and drivers are upgraded together (§"Appium versions").
 - **Tooling.** `npx --no-install wdio --version` prints `10.2.0`; Node meets WebdriverIO 10's minimum (advisory: older Node may work but is unsupported). No browser download.
+
+### Appium versions
+
+| Appium server | UiAutomator2 driver | XCUITest driver | Node on the server's machine |
+|---|---|---|---|
+| 3.x | 8.x | up to 12.x | as Appium 3 requires |
+| 4.x | 9.x or 10.x | 13.x | `^22.22.2 \|\| ^24.15.0 \|\| >=26` |
+
+The tested project needs nothing different for either: the same `@wdio/cli` 10.2.0 pin, the same capabilities files, the same specs. What an Appium 4 server does differently, checked against 4.0.2:
+
+- **It refuses to start with a flag Appium 4 removed** (`--allow-cors`, `--strict-caps` among them): `Unrecognized arguments`. That is the server owner's start command to fix, an environment failure.
+- **It loads a driver made for Appium 3 with a start-up warning** ("may be incompatible with the current version of Appium"). That pairing is untested; report the warning as a setup fault and ask for the matching driver.
+- **It refuses a negative `appium:newCommandTimeout`** at session start (`Invalid newCommandTimeout value`). The scaffold's 300 is unaffected.
+- **It ignores a capability it removed** (`appium:eventTimings`, for example) and opens the session as before; delete such a key from the file when you meet it.
+- **It logs at `info` by default.** When a failure needs the driver's detail, the server owner starts it with `--log-level debug`.
+
+What that rests on: an Android emulator run side by side on Appium 3.9.1 and 4.0.2 (inspection actions and the framework's step acceptance suite, same results on both), and the framework's read-only spec on an iOS simulator with Appium 4.0.2 and XCUITest 13.8.6. No real device and no state-changing iOS path has run on Appium 4 yet; report a surprise there as a finding, with the server's version.
 
 The orchestrator records the target in the run's resume file at preflight; when the project has `achilles-factory-rules.json`, the scaffold author adds it to `contexts` in the platform shape:
 
