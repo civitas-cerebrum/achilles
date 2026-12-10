@@ -2,9 +2,10 @@
 
 ## Unreleased
 
-### Fixed
+### Added
 
-
+- **The refactor-suite workflow plans file by file, works in stages and ends at zero.** The suite plan lists every spec with a blocking finding, its findings by rule as the lint counts them, the shared pieces it uses, its app area and its stage; `compliance-refactor plan` refuses a spec with a finding that is left or has no stage, findings that are not the lint's, a stage of more than five specs, a gap in the stage numbers and a waiver that is not the person's. The shared layer is stage 0; then stages of at most five specs of one area, each on its own branch (`achilles/refactor-<run-id>-stage-<n>`, stacked on the stage before) and ending with the suite green, the baseline lowered, a stage report and its pull request text; `compliance-refactor stage <state> <n>` checks that boundary. `standard` mode stops at the plan and at each stage boundary, `stepwise` also before each spec, `autonomous` goes on. A spec given up after three rounds is restored and carried to a later stage with its findings (`compliance-refactor carry`); given up again, the run stops with `NEEDS_CONTEXT` for the person's ruling: a waiver (`waive`, with their name, reason and words), taking the spec out of the suite (`withdraw`), or the context for one more stage. `audit` refuses a complete run with a spec left at its findings without a waiver, and a recorded baseline not retired when nothing is waived. At zero the run retires the baseline in a stage of its own. Onboarding an existing suite still records the baseline and now also writes the staged plan (survey and plan only, no edits).
+- **`achilles-spec-lint --retire-baseline`: the baseline retired at zero, strict checks after it.** It refuses while the suite at `HEAD` has any blocking finding, and otherwise removes `tests/compliance-baseline.json` and writes `tests/compliance-strict.json` (`schemas/compliance-strict.schema.json`: the id pattern and pre-commit check the baseline pinned, no counts). The retiring change passes the ratchet only at zero and alone, and CI names it for the owner's review. From then on the pre-commit check, `--ratchet` and CI fail on every blocking finding, touched or not; removing or editing the record, or recording a baseline again, fails; `--init-baseline` and `--update-baseline` refuse.
 
 ## 0.2.4 — 2026-12-07
 

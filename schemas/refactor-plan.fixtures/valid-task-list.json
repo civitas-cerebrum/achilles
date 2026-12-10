@@ -115,6 +115,15 @@
       "path": "tests/e2e/tasks-complete.spec.ts",
       "order": 2,
       "action": "refactor",
+      "stage": 1,
+      "area": "list",
+      "findings": {
+        "TB-A1": 6,
+        "TB-A2": 1,
+        "TB-A3": 1,
+        "TB-A5": 6,
+        "TB-F1": 1
+      },
       "uses": [
         "V1"
       ]
@@ -123,6 +132,12 @@
       "path": "tests/e2e/tasks-filter.spec.ts",
       "order": 3,
       "action": "refactor",
+      "stage": 1,
+      "area": "list",
+      "findings": {
+        "TB-F3": 1,
+        "TB-F5": 1
+      },
       "uses": [
         "V1"
       ]
@@ -131,6 +146,14 @@
       "path": "tests/e2e/tasks-delete.spec.ts",
       "order": 4,
       "action": "refactor",
+      "stage": 1,
+      "area": "list",
+      "findings": {
+        "TB-A1": 14,
+        "TB-A2": 2,
+        "TB-A3": 5,
+        "TB-A5": 14
+      },
       "uses": [
         "V1"
       ]
@@ -139,31 +162,64 @@
       "path": "tests/e2e/tasks-clear.spec.ts",
       "order": 5,
       "action": "refactor",
+      "stage": 1,
+      "area": "list",
+      "findings": {
+        "TB-A1": 7,
+        "TB-A2": 1,
+        "TB-A3": 3,
+        "TB-A5": 7
+      },
       "uses": [
         "V1",
         "E2"
       ]
     },
     {
-      "path": "tests/e2e/tasks-duplicate.spec.ts",
+      "path": "tests/e2e/tasks-count.spec.ts",
       "order": 6,
       "action": "refactor",
+      "stage": 1,
+      "area": "list",
+      "findings": {
+        "TB-A1": 8,
+        "TB-A2": 1,
+        "TB-A3": 1,
+        "TB-A5": 8,
+        "TB-F5": 1
+      },
+      "uses": [
+        "V1"
+      ]
+    },
+    {
+      "path": "tests/e2e/tasks-duplicate.spec.ts",
+      "order": 7,
+      "action": "refactor",
+      "stage": 2,
+      "area": "entry",
+      "findings": {
+        "TB-A1": 6,
+        "TB-A2": 1,
+        "TB-A3": 2,
+        "TB-A5": 6
+      },
       "uses": [
         "V1"
       ]
     },
     {
       "path": "tests/e2e/tasks-validation.spec.ts",
-      "order": 7,
-      "action": "refactor",
-      "uses": [
-        "V1"
-      ]
-    },
-    {
-      "path": "tests/e2e/tasks-count.spec.ts",
       "order": 8,
       "action": "refactor",
+      "stage": 2,
+      "area": "entry",
+      "findings": {
+        "TB-A1": 14,
+        "TB-A2": 2,
+        "TB-A3": 6,
+        "TB-A5": 14
+      },
       "uses": [
         "V1"
       ]
@@ -172,6 +228,14 @@
       "path": "tests/e2e/tasks-empty.spec.ts",
       "order": 9,
       "action": "refactor",
+      "stage": 2,
+      "area": "entry",
+      "findings": {
+        "TB-A1": 8,
+        "TB-A2": 2,
+        "TB-A3": 5,
+        "TB-A5": 8
+      },
       "uses": [
         "V1",
         "E1"

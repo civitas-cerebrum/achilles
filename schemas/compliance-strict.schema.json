@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/compliance-strict.schema.json",
+  "title": "Compliance baseline retired",
+  "description": "tests/compliance-strict.json, written by `achilles-spec-lint --retire-baseline` in the change that removes tests/compliance-baseline.json once the suite has no blocking finding of the test baseline (skills/achilles-orchestrator/references/test-baseline.md). It holds no counts: from the commit that records it, every blocking finding fails the pre-commit check and CI, touched or not. It keeps what the baseline pinned that is not a count: the test-id pattern and the recorded pre-commit check. Removing or changing it is a change of the rule inputs, the repository owner's alone.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "strict", "ruleset", "engine", "retiredFrom", "idPattern"],
+  "properties": {
+    "version": { "const": 1 },
+    "strict": { "const": true },
+    "ruleset": { "type": "string", "pattern": "^tb-[0-9]+$", "description": "the ruleset in force when the baseline was retired, for the record: the strict checks count every rule the installed Achilles blocks on" },
+    "engine": { "type": "string", "minLength": 1, "description": "the Achilles version that retired the baseline" },
+    "retiredFrom": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "the commit whose suite was linted to zero blocking findings when the baseline was retired" },
+    "idPattern": { "type": "string", "minLength": 1, "description": "the test-id pattern the retired baseline pinned (a regular expression with the id in group 1), or \"house-default\"" },
+    "hook": {
+      "type": "object",
+      "description": "the pre-commit check the retired baseline recorded",
+      "additionalProperties": false,
+      "required": ["mode", "path"],
+      "properties": {
+        "mode": { "enum": ["githooks", "chained", "wrapped", "lefthook", "shared"] },
+        "path": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

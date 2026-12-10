@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "strict": true,
+  "ruleset": "tb-1",
+  "engine": "0.4.0",
+  "retiredFrom": "0123456789abcdef0123456789abcdef01234567",
+  "hook": {
+    "mode": "githooks",
+    "path": ".githooks/pre-commit"
+  }
+}

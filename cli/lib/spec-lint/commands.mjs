@@ -9,17 +9,19 @@
 //                                   only lowered; --ci also lists deleted test ids and waiver changes
 //   --pre-commit                    the same on the index against HEAD's baseline; fails open when it cannot run
 //   --install-hook                  install the pre-commit check alone (every other clone)
+//   --retire-baseline               at zero blocking findings at HEAD: remove the baseline and record
+//                                   tests/compliance-strict.json; from then on every blocking finding fails
 //
 // Each returns { code, report } and prints through the given `out` / `err` writers.
 import { createRequire } from 'node:module';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { lintProject, factoryRules, PACKAGE_ROOT, RULEBOOK, DEFAULT_FILE_BUDGET_MS } from './engine.mjs';
 import { stagedChange, baseChange, ChangeError } from './touched.mjs';
 import { idPattern } from './ids.mjs';
-import { BASELINE_FILE, parseBaseline, serialize, recount, makeBaseline, remap, ratchet, checkCopy, updateBaseline, inferIdPattern } from './baseline.mjs';
+import { BASELINE_FILE, STRICT_FILE, parseBaseline, serialize, recount, makeBaseline, remap, ratchet, checkCopy, updateBaseline, inferIdPattern, parseStrict, serializeStrict, zeroBaseline, blockingTotal } from './baseline.mjs';
 import { CURRENT_RULESET, promotedBetween } from './rulesets.mjs';
-import { headCommit, baselineAt, baselineCommit, baselineInHistory, renamesSince, headView, indexView, contentKeyParts, prefixOf, isShallow, lastValidBaseline } from './views.mjs';
+import { headCommit, baselineAt, strictAt, baselineCommit, baselineInHistory, renamesSince, headView, indexView, contentKeyParts, prefixOf, isShallow, lastValidBaseline } from './views.mjs';
 import { inputsAt, inputsOnDisk, compareInputs, inputPaths, unevaluatedConfigs, unevaluatedLine } from './inputs.mjs';
 import { cacheKey, readCache, writeCache } from './cache.mjs';
 import { installHook, HookError } from './hooks.mjs';
@@ -46,7 +48,8 @@ function lineOf(f) {
 
 const cellName = (v) => `${v.file}${v.scope === 'test' ? ` test ${v.key}` : v.scope === 'describe' ? ` describe "${v.key}"` : v.scope === 'file scope' ? ' (file scope)' : ''}`;
 
-function ratchetLine(v, where) {
+function ratchetLine(v, where, strict = false) {
+  if (strict) return three('ratchet', `${v.scope === 'totals' ? `${v.rule}: ${v.now} in the suite` : `${cellName(v)} ${v.rule}: ${v.now}`}, and the baseline is retired ${where}: no blocking finding is allowed, touched or not`, `fix ${v.scope === 'totals' ? 'the suite' : 'it'}: a change to a support module, a fixture or the framework version can add findings to tests it did not touch, so fix what raised it`);
   const what = v.scope === 'totals'
     ? `${v.rule}: ${v.now} in the suite, ${v.baseline} in the baseline ${where}`
     : `${cellName(v)} ${v.rule}: ${v.now} now, ${v.baseline} in the baseline ${where} (untouched code gained findings)`;
@@ -63,6 +66,13 @@ function copyLine(v, where) {
     case 'lowered': return three('baseline', `${f}: ${cellName(v)} ${v.rule} is recorded as ${v.recorded}, but the code has ${v.content}`, 'counts are recomputed from the code: fix the findings first, then run `achilles-spec-lint --update-baseline`');
     case 'padded': return three('baseline', `${f}: ${cellName(v)} ${v.rule} is recorded as ${v.recorded}, but the code has ${v.content}`, 'a new baseline records exactly what the code has: write it with `achilles-spec-lint --init-baseline`');
     case 'recreated': return three('baseline', `${f}: the change records a new baseline, but ${v.at ? `commit ${v.at.slice(0, 12)}` : 'an ancestor'} held one that was deleted since`, `restore that baseline (\`git checkout ${v.at ? v.at.slice(0, 12) : '<commit>'}^ -- ${f}\` or the last commit that had it): recording a new one would forgive every finding it counted`);
+    case 'retire-not-zero': return three('baseline', `${f}: the change retires the baseline with ${v.n} blocking finding(s) left in the suite (${v.files.slice(0, 5).join(', ')}${v.files.length > 5 ? ', …' : ''})`, 'restore the baseline (`git checkout <base> -- ' + f + '`) and remove ' + STRICT_FILE + ': a baseline is retired only when the suite has no blocking finding; pay the findings down first (the refactor-suite workflow)');
+    case 'retire-mixed': return three('baseline', `${f}: the change that retires the baseline also changes ${v.files.slice(0, 5).join(', ')}${v.files.length > 5 ? ', …' : ''}`, 'retire the baseline in a change of its own that removes ' + f + ' and adds ' + STRICT_FILE + ' and nothing else (`achilles-spec-lint --retire-baseline` writes both)');
+    case 'retire-record': return three('baseline', `${STRICT_FILE}: ${v.detail}`, 'write the record with `achilles-spec-lint --retire-baseline`, never by hand: it keeps the id pattern and the pre-commit check the baseline recorded');
+    case 'strict-removed': return three('baseline', `${STRICT_FILE}: the change removes the record of the retired baseline ${where}`, `restore it (\`git checkout <base> -- ${STRICT_FILE}\`): once the baseline is retired every blocking finding fails; going back to a baseline is the repository owner's decision, made in a change of its own`);
+    case 'strict-changed': return three('baseline', `${STRICT_FILE}: ${v.detail}`, `restore it (\`git checkout <base> -- ${STRICT_FILE}\`): the record of a retired baseline is written once by \`achilles-spec-lint --retire-baseline\``);
+    case 'strict-rebaselined': return three('baseline', `${f}: the change records a baseline, but the baseline was retired ${where} (${STRICT_FILE})`, `remove ${f}: after the retirement every blocking finding is fixed, not counted; recording a baseline again is the repository owner's decision, made in a change of its own`);
+    case 'strict-unearned': return three('baseline', `${STRICT_FILE}: the change adds the record of a retired baseline, but no baseline is recorded ${where}`, `remove ${STRICT_FILE}: a project goes strict by retiring a recorded baseline at zero (\`achilles-spec-lint --init-baseline\`, then \`--retire-baseline\` once the suite is clean)`);
     case 'upgrade-mixed': return three('baseline', `${f}: the ruleset upgrade (${v.detail}) comes with other changes: ${v.files.slice(0, 5).join(', ')}${v.files.length > 5 ? ', …' : ''}`, 'make the ruleset upgrade a change of its own that touches only the baseline file, then the other changes');
     default: return three('baseline', `${f}: ${v.detail}`, 'restore the field: only `achilles-spec-lint --update-baseline` changes the baseline, and the id pattern is a rule input that needs the person\'s decision');
   }
@@ -155,6 +165,7 @@ const lsIndex = (root, rel) => { try { return gitSync(root, ['ls-files', '--', r
 export function initBaseline(root, { out, err, budgetMs, activate = [] }) {
   const head = headCommit(root);
   if (!head) throw new UsageError('there is no commit yet: commit the suite first; the baseline is recorded from HEAD');
+  if (existsSync(path.join(root, STRICT_FILE)) || lsIndex(root, STRICT_FILE)) throw new UsageError(`the baseline was retired (${STRICT_FILE}): every blocking finding is fixed, not counted; recording a baseline again is the repository owner's decision: the change that removes the record fails the ratchet and CI (strict-removed), so it lands only by an owner's admin merge`);
   if (existsSync(path.join(root, BASELINE_FILE)) || lsIndex(root, BASELINE_FILE)) throw new UsageError(`${BASELINE_FILE} exists already: a baseline is recorded once; lower it with --update-baseline`);
   if (baselineInHistory(root)) {
     const at = lastHolder(root) || baselineCommit(root, 'HEAD');
@@ -209,6 +220,7 @@ export function installHookCmd(root, { out, activate = [] }) {
 
 export function updateBaselineCmd(root, { out, err, upgrade, budgetMs }) {
   const text = readFile(path.join(root, BASELINE_FILE));
+  if (text === null && existsSync(path.join(root, STRICT_FILE))) throw new UsageError(`${BASELINE_FILE} was retired (${STRICT_FILE}): there is no count to lower; every blocking finding fails`);
   if (text === null) throw new UsageError(`${BASELINE_FILE} does not exist: record one with --init-baseline`);
   const parsed = parseBaseline(text);
   if (parsed.problems) throw new UsageError(`${BASELINE_FILE} is not a valid baseline: ${parsed.problems.join('; ')}`);
@@ -226,19 +238,64 @@ export function updateBaselineCmd(root, { out, err, upgrade, budgetMs }) {
   return { code: increases.length ? 1 : 0, report: { tool: 'achilles-spec-lint', mode: 'update-baseline', ok: !increases.length, changed, lowered, increases, ruleset: next.ruleset } };
 }
 
+// ── --retire-baseline ─────────────────────────────────────────────────────
+
+/**
+ * Retires the baseline once the suite at HEAD has no blocking finding: removes the baseline file and writes
+ * the strict record (the id pattern and the pre-commit check the baseline pinned, the ruleset, the commit).
+ * Exit 1 with the files that still have findings when the suite is not at zero.
+ */
+export function retireBaselineCmd(root, { out, err, budgetMs }) {
+  const head = headCommit(root);
+  if (!head) throw new UsageError('there is no commit yet: the baseline is retired from HEAD');
+  if (existsSync(path.join(root, STRICT_FILE)) || lsIndex(root, STRICT_FILE)) throw new UsageError(`${STRICT_FILE} exists already: the baseline is retired`);
+  const text = baselineAt(root, 'HEAD');
+  if (text === null) throw new UsageError(`HEAD holds no ${BASELINE_FILE}: a baseline is retired from a recorded one (record it with --init-baseline first)`);
+  if (readFile(path.join(root, BASELINE_FILE)) !== text) throw new UsageError(`${BASELINE_FILE} differs from HEAD: commit or restore it first; the retirement is read from HEAD`);
+  const parsed = parseBaseline(text);
+  if (parsed.problems) throw new UsageError(`${BASELINE_FILE} at HEAD is not valid: ${parsed.problems.join('; ')}`);
+  const b = parsed.baseline;
+  const { report } = suiteLint(root, { view: headView(root), baselineIdPattern: b.idPattern, budgetMs, useCache: false });
+  const counts = recount(report);
+  const n = blockingTotal(counts);
+  if (n > 0) {
+    const files = Object.entries(counts.files).filter(([, f]) => Object.keys(f.counts).length).map(([rel, f]) => `${rel} (${Object.values(f.counts).reduce((a, x) => a + x, 0)})`).sort();
+    err(three('baseline', `HEAD ${head.slice(0, 12)} has ${n} blocking finding(s) in ${files.length} file(s): ${files.slice(0, 8).join(', ')}${files.length > 8 ? ', …' : ''}`, 'pay them down first (the refactor-suite workflow lowers the baseline spec by spec), then retire it: a baseline is retired at zero only'));
+    out(`spec-lint: retire-baseline: not retired; ${n} blocking finding(s) left at HEAD`);
+    return { code: 1, report: { tool: 'achilles-spec-lint', mode: 'retire-baseline', ok: false, retired: false, blocking: n, files } };
+  }
+  const record = { version: 1, strict: true, ruleset: CURRENT_RULESET, engine: ENGINE, retiredFrom: head, idPattern: b.idPattern, ...(b.hook ? { hook: b.hook } : {}) };
+  const abs = path.join(root, STRICT_FILE);
+  mkdirSync(path.dirname(abs), { recursive: true });
+  writeFileSync(abs, serializeStrict(record));
+  rmSync(path.join(root, BASELINE_FILE), { force: true });
+  out(`spec-lint: retired ${BASELINE_FILE} at HEAD ${head.slice(0, 12)} (no blocking finding in ${report.summary.files} file(s)); wrote ${STRICT_FILE}: from that commit on every blocking finding fails the pre-commit check and CI, touched or not; id pattern ${b.idPattern === 'house-default' ? 'the house default' : b.idPattern} kept`);
+  out(`Commit the two files alone; CI names the change "protected input changed: needs the owner's review":\n  git add ${BASELINE_FILE} ${STRICT_FILE}\n  git commit -m "chore(test): retire compliance baseline at zero"`);
+  return { code: 0, report: { tool: 'achilles-spec-lint', mode: 'retire-baseline', ok: true, retired: true, strict: STRICT_FILE, retiredFrom: head, idPattern: b.idPattern } };
+}
+
 // ── --ratchet / --pre-commit ──────────────────────────────────────────────
 
-function check(root, { change, view, refRev, copyText, renames, where, budgetMs, ci = false, strictInputs, inputsNow }) {
+function check(root, { change, view, refRev, copyText, strictText = null, renames, where, budgetMs, ci = false, strictInputs, inputsNow }) {
+  // a retired baseline at the reference: the project is held to zero, whatever a baseline file says
+  const strictRefText = refRev ? strictAt(root, refRev) : null;
+  const strictRef = strictRefText === null ? null : parseStrict(strictRefText);
+  if (strictRef && strictRef.problems) throw new UsageError(`the record of the retired baseline ${where} (${STRICT_FILE}) is not valid: ${strictRef.problems.join('; ')}`);
+  const strict = strictRef ? strictRef.record : null;
   // the reference: the baseline at the reference commit, or the last valid one before it when that copy is corrupt
-  const refFound = refRev ? lastValidBaseline(root, refRev, (t) => parseBaseline(t)) : null;
+  const refFound = refRev && !strict ? lastValidBaseline(root, refRev, (t) => parseBaseline(t)) : null;
   const ref = refFound ? parseBaseline(refFound.text) : null;
   if (ref && ref.problems) throw new UsageError(`the baseline ${where} is not valid, nor is any earlier copy: ${ref.problems.join('; ')}`);
   const parsedCopy = copyText === null ? null : parseBaseline(copyText);
   // the change's copy follows the same renames: a file moved without an update keeps its entry
   const copy = parsedCopy && parsedCopy.baseline ? { baseline: remap(parsedCopy.baseline, renames) } : parsedCopy;
-  const refB = ref ? remap(ref.baseline, renames) : null;
-  const opted = !!(refB || copy);
-  const pattern = refB ? refB.idPattern : copy && copy.baseline ? copy.baseline.idPattern : undefined;
+  const strictCopy = strictText === null ? null : parseStrict(strictText);
+  // strict counts every rule this Achilles blocks on: a rule a later release adds or promotes blocks at once
+  const refB = strict ? zeroBaseline({ ...strict, ruleset: CURRENT_RULESET }) : ref ? remap(ref.baseline, renames) : null;
+  // the change that retires the baseline: removes the file and records the retirement, nothing else
+  const retiring = !strict && !!refB && !copy && !!strictCopy;
+  const opted = !!(refB || copy || strictCopy);
+  const pattern = refB ? refB.idPattern : copy && copy.baseline ? copy.baseline.idPattern : strictCopy && strictCopy.record ? strictCopy.record.idPattern : undefined;
   // the rule inputs come from the reference commit, never from the change being checked
   const inputs = refRev ? inputsAt(root, refRev) : null;
   const now = inputs ? inputsNow() : null;
@@ -248,8 +305,9 @@ function check(root, { change, view, refRev, copyText, renames, where, budgetMs,
   if (inputs && strictInputs) inputChanges.push(...surfaceChanges(root, refRev).map(({ files, ...c }) => { linkFiles.push(...(files || [])); return c; }));
   const unevaluated = inputs ? unevaluatedConfigs(now, inputs) : [];
   // a change of protected inputs alone passes, reported for the owner's review; mixed with test code it is refused
+  if (retiring) inputChanges.push({ input: STRICT_FILE, detail: 'the compliance baseline is retired at zero blocking findings: from here every blocking finding fails, touched or not', weakens: false });
   const paths = inputs ? new Set([...inputPaths(inputs, now), ...PIN_FILES, ...linkFiles]) : new Set();
-  const inputsOnly = inputChanges.length > 0 && [...change.files.keys()].every((f) => paths.has(f) || f === BASELINE_FILE);
+  const inputsOnly = inputChanges.length > 0 && [...change.files.keys()].every((f) => paths.has(f) || f === BASELINE_FILE || f === STRICT_FILE);
   const { report, cache } = suiteLint(root, { view, change, baselineIdPattern: opted ? pattern : undefined, budgetMs, useCache: !ci, inputs });
   const touched = report.findings.filter((f) => f.severity === 'blocking' && !f.waived && f.touched !== false);
   const copyRuleset = copy && copy.baseline ? copy.baseline.ruleset : null;
@@ -257,8 +315,8 @@ function check(root, { change, view, refRev, copyText, renames, where, budgetMs,
   // rules newer than the reference's ruleset are held to the reference commit's own content, counted by this engine
   const refContent = needRefContent ? recount(suiteLint(root, { view: headView(root, refRev), baselineIdPattern: refB.idPattern, budgetMs, useCache: !ci, inputs }).report) : null;
   const r = refB ? ratchet(refB, recount(report, { filter: (f) => f.touched === false }), { refContent }) : { violations: [], notes: [] };
-  const copyProblems = opted ? checkCopy(refB, copy, recount(report), { refContent }) : [];
-  if (refB && copyRuleset && copyRuleset !== refB.ruleset) {
+  const copyProblems = !opted ? [] : strict ? strictProblems(strict, copy, strictCopy) : retiring ? retireProblems(refB, strictCopy, recount(report), change) : strictCopy ? [{ kind: 'strict-unearned' }] : checkCopy(refB, copy, recount(report), { refContent });
+  if (!strict && refB && copyRuleset && copyRuleset !== refB.ruleset) {
     const others = [...change.files.keys()].filter((f) => f !== BASELINE_FILE);
     if (others.length) copyProblems.push({ kind: 'upgrade-mixed', detail: `${refB.ruleset} to ${copyRuleset}`, files: others });
   }
@@ -269,12 +327,41 @@ function check(root, { change, view, refRev, copyText, renames, where, budgetMs,
     if (at) copyProblems.push({ kind: 'recreated', at });
   }
   const protectedFail = strictInputs && !inputsOnly ? inputChanges.filter((c) => c.weakens) : [];
-  return { report, cache, touched, ratchet: r, copyProblems, opted, ref: refB, refAt: refFound ? refFound.at : null, refRev, inputChanges, unevaluated, protectedFail, review: strictInputs && inputsOnly };
+  return { report, cache, touched, ratchet: r, copyProblems, opted, strict: !!strict, retiring, ref: refB, refAt: refFound ? refFound.at : null, refRev, inputChanges, unevaluated, protectedFail, review: strictInputs && inputsOnly };
+}
+
+/** A strict reference: the change keeps the record as it is and records no baseline. */
+function strictProblems(strict, copy, strictCopy) {
+  const out = [];
+  if (copy) out.push({ kind: 'strict-rebaselined' });
+  if (!strictCopy) out.push({ kind: 'strict-removed' });
+  else if (strictCopy.problems) out.push(...strictCopy.problems.map((p) => ({ kind: 'strict-changed', detail: p })));
+  else if (serializeStrict(strictCopy.record) !== serializeStrict(strict)) out.push({ kind: 'strict-changed', detail: 'the record of the retired baseline was changed' });
+  return out;
+}
+
+/**
+ * The change that retires the baseline: the suite it records has no blocking finding (touched or not), it
+ * touches only the two files, and the record keeps the baseline's id pattern and pre-commit check under the
+ * current ruleset.
+ */
+function retireProblems(refB, strictCopy, content, change) {
+  if (strictCopy.problems) return strictCopy.problems.map((p) => ({ kind: 'retire-record', detail: p }));
+  const out = [];
+  const rec = strictCopy.record;
+  const n = blockingTotal(content);
+  if (n > 0) out.push({ kind: 'retire-not-zero', n, files: Object.keys(content.files).filter((f) => Object.keys(content.files[f].counts).length).sort() });
+  const others = [...change.files.keys()].filter((f) => f !== BASELINE_FILE && f !== STRICT_FILE);
+  if (others.length) out.push({ kind: 'retire-mixed', files: others });
+  if (rec.idPattern !== refB.idPattern) out.push({ kind: 'retire-record', detail: `idPattern ${JSON.stringify(rec.idPattern)} is not the baseline's ${JSON.stringify(refB.idPattern)}` });
+  if (JSON.stringify(rec.hook || null) !== JSON.stringify(refB.hook || null)) out.push({ kind: 'retire-record', detail: `the recorded pre-commit check ${JSON.stringify(rec.hook || null)} is not the baseline's ${JSON.stringify(refB.hook || null)}` });
+  if (rec.ruleset !== CURRENT_RULESET) out.push({ kind: 'retire-record', detail: `a baseline is retired under the current ruleset ${CURRENT_RULESET}, not ${rec.ruleset}` });
+  return out;
 }
 
 function printCheck(res, { out, err, mode, where, tag }) {
   for (const f of res.touched) err(lineOf(f));
-  for (const v of res.ratchet.violations) err(ratchetLine(v, where));
+  for (const v of res.ratchet.violations) err(ratchetLine(v, where, res.strict));
   for (const v of res.copyProblems) err(copyLine(v, where));
   for (const n of res.ratchet.notes) err(`[ratchet] note: ${n}`);
   for (const u of res.unevaluated) err(`[${tag}] note: ${unevaluatedLine(u)}`);
@@ -285,13 +372,13 @@ function printCheck(res, { out, err, mode, where, tag }) {
     : `[${tag}] protected input changed: ${c.input}: ${c.detail} (${c.weakens ? 'weakens' : 'tightens'})${c.weakens && tag === 'pre-commit' ? '; this commit is checked with the inputs of HEAD, and CI refuses it mixed with test code' : ''}`);
   const s = res.report.summary;
   const ss = res.report.stepsSurface;
-  out(`spec-lint: ${mode}: ${ss && ss.linked ? `Steps surface ${ss.version} ${ss.linked}, unverified; ` : ""}${s.files} file(s), ${res.touched.length} blocking in touched code, ${s.legacy ?? 0} legacy; ${res.opted ? `${res.ratchet.violations.length} ratchet violation(s), ${res.copyProblems.length} baseline-file problem(s) against the baseline ${where}` : 'no compliance baseline (the ratchet starts with `achilles-spec-lint --init-baseline`)'}; ${res.inputChanges.length} protected input change(s) (${res.inputChanges.filter((c) => c.weakens).length} weakening, ${res.protectedFail.length} refused); cache ${res.cache}${res.cache === 'hit' ? '' : `; ${res.report.timing.ms} ms`}`);
+  out(`spec-lint: ${mode}: ${ss && ss.linked ? `Steps surface ${ss.version} ${ss.linked}, unverified; ` : ""}${s.files} file(s), ${res.touched.length} blocking in touched code, ${s.legacy ?? 0} legacy; ${res.strict ? `strict (the baseline is retired ${where}): ${res.ratchet.violations.length} finding count(s) above zero in untouched code, ${res.copyProblems.length} record problem(s)` : res.opted ? `${res.ratchet.violations.length} ratchet violation(s), ${res.copyProblems.length} baseline-file problem(s) against the baseline ${where}${res.retiring ? '; the change retires the baseline' : ''}` : 'no compliance baseline (the ratchet starts with `achilles-spec-lint --init-baseline`)'}; ${res.inputChanges.length} protected input change(s) (${res.inputChanges.filter((c) => c.weakens).length} weakening, ${res.protectedFail.length} refused); cache ${res.cache}${res.cache === 'hit' ? '' : `; ${res.report.timing.ms} ms`}`);
 }
 
 const okOf = (res) => !res.touched.length && !res.ratchet.violations.length && !res.copyProblems.length && !res.protectedFail.length;
 
 const jsonOf = (res, mode, extra = {}) => ({
-  tool: 'achilles-spec-lint', mode, ok: okOf(res), baseline: res.opted ? { ruleset: res.ref ? res.ref.ruleset : null, violations: res.ratchet.violations, problems: res.copyProblems, notes: res.ratchet.notes } : null,
+  tool: 'achilles-spec-lint', mode, ok: okOf(res), baseline: res.opted ? { ruleset: res.ref ? res.ref.ruleset : null, ...(res.strict ? { strict: true } : {}), ...(res.retiring ? { retiring: true } : {}), violations: res.ratchet.violations, problems: res.copyProblems, notes: res.ratchet.notes } : null,
   protectedInputs: { changes: res.inputChanges, unevaluated: res.unevaluated }, ...(res.review ? { review: 'protected input changed: needs the owner\'s review' } : {}), cache: res.cache, lint: res.report, ...extra,
 });
 
@@ -300,7 +387,7 @@ export function ratchetCmd(root, { out, err, base, ci, budgetMs }) {
   const mb = change.base;
   const where = `at the merge-base ${mb.slice(0, 12)}`;
   const res = check(root, {
-    change, view: null, refRev: mb, copyText: readFile(path.join(root, BASELINE_FILE)),
+    change, view: null, refRev: mb, copyText: readFile(path.join(root, BASELINE_FILE)), strictText: readFile(path.join(root, STRICT_FILE)),
     renames: renamesSince(root, baselineCommit(root, mb)), where, budgetMs, ci, strictInputs: true, inputsNow: () => inputsOnDisk(root),
   });
   printCheck(res, { out, err, mode: ci ? 'ci' : 'ratchet', where, tag: ci ? 'ci' : 'ratchet' });
@@ -343,7 +430,7 @@ export function preCommit(root, { out, err, budgetMs }) {
     const change = stagedChange(root);
     const head = headCommit(root);
     const res = check(root, {
-      change, view: indexView(root), refRev: head ? 'HEAD' : null, copyText: baselineAt(root, ''),
+      change, view: indexView(root), refRev: head ? 'HEAD' : null, copyText: baselineAt(root, ''), strictText: strictAt(root, ''),
       renames: head ? renamesSince(root, baselineCommit(root, 'HEAD'), { cached: true }) : new Map(), where: 'at HEAD', budgetMs,
       strictInputs: false, inputsNow: () => inputsAt(root, ''),
     });

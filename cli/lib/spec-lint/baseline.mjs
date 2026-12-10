@@ -22,10 +22,11 @@ import { fileURLToPath } from 'node:url';
 import Ajv from 'ajv/dist/2020.js';
 import { RULESETS, CURRENT_RULESET, PER_CHANGE, promotedBetween } from './rulesets.mjs';
 
-export { BASELINE_FILE } from './ids.mjs';
+export { BASELINE_FILE, STRICT_FILE } from './ids.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCHEMA = path.resolve(HERE, '..', '..', '..', 'schemas', 'compliance-baseline.schema.json');
+const STRICT_SCHEMA = path.resolve(HERE, '..', '..', '..', 'schemas', 'compliance-strict.schema.json');
 const BUCKETS = ['tests', 'describes'];
 
 let validator = null;
@@ -35,6 +36,38 @@ function schemaValidator() {
   validator = ajv.compile(JSON.parse(readFileSync(SCHEMA, 'utf8')));
   return validator;
 }
+
+let strictValidator = null;
+
+/**
+ * Parses the record of a retired baseline (tests/compliance-strict.json): { record } or { problems }. It holds
+ * no counts; a project that has it is held to zero blocking findings.
+ */
+export function parseStrict(text, { rulesets = RULESETS } = {}) {
+  let doc;
+  try { doc = JSON.parse(text); } catch (e) { return { problems: [`does not parse as JSON (${e.message})`] }; }
+  if (!strictValidator) {
+    const ajv = new (Ajv.default || Ajv)({ strict: true, allErrors: true, allowUnionTypes: true, strictSchema: false });
+    strictValidator = ajv.compile(JSON.parse(readFileSync(STRICT_SCHEMA, 'utf8')));
+  }
+  if (!strictValidator(doc)) return { problems: strictValidator.errors.slice(0, 5).map((e) => `${e.instancePath || '/'} ${e.message}`) };
+  if (!known(doc.ruleset, rulesets)) return { problems: [`ruleset ${doc.ruleset} is not one this Achilles knows (${rulesets.map((r) => r.id).join(', ')}): upgrade Achilles`] };
+  return { record: doc };
+}
+
+/** The file text of a strict record: fixed key order, two-space JSON, a trailing newline. */
+export function serializeStrict(r) {
+  const out = { version: 1, strict: true, ruleset: r.ruleset, engine: r.engine, retiredFrom: r.retiredFrom, idPattern: r.idPattern, ...(r.hook ? { hook: r.hook } : {}) };
+  return `${JSON.stringify(out, null, 2)}\n`;
+}
+
+/** The baseline a strict project is held to: no count anywhere, under the record's ruleset and id pattern. */
+export function zeroBaseline(r) {
+  return { version: 1, ruleset: r.ruleset, engine: r.engine, createdFrom: r.retiredFrom, idPattern: r.idPattern, ...(r.hook ? { hook: r.hook } : {}), totals: {}, files: {} };
+}
+
+/** The number of blocking findings a recount holds, over every rule and file. */
+export const blockingTotal = (counts) => Object.values(counts.totals || {}).reduce((a, n) => a + n, 0);
 
 const counted = (id, rulesets) => new Set((rulesets.find((r) => r.id === id) || { blocking: [] }).blocking.filter((x) => !PER_CHANGE.has(x)));
 const known = (id, rulesets) => rulesets.some((r) => r.id === id);
