@@ -34,7 +34,9 @@ export function runSpec({ root, runner = DEFAULT_RUNNER, target, repeat = 1, tim
       const bad = ran.filter((x) => (sentinel ? x.status === 'passed' : x.status !== 'passed'));
       const status = !ran.length ? 'skipped' : sentinel ? (bad.length ? 'passed' : 'failed') : bad.length ? 'failed' : 'passed';
       const errorLines = [...new Set(results.flatMap((x) => x.errors.map((e) => e.location && e.location.line).filter(Boolean)))];
-      tests.push({ title: sp.title, file: sp.file, line: sp.line, status, sentinel, runs: ran.length, errorLines });
+      // where each failure is: the reported location (a file and a line) and the frames of its stack
+      const errorsAt = results.flatMap((x) => x.errors.map((e) => ({ file: e.location && e.location.file ? String(e.location.file) : null, line: e.location ? e.location.line ?? null : null, frames: framesOf(e.stack) })));
+      tests.push({ title: sp.title, file: sp.file, line: sp.line, status, sentinel, runs: ran.length, errorLines, errorsAt });
     }
     for (const s of suite.suites || []) walk(s);
   };
@@ -42,6 +44,37 @@ export function runSpec({ root, runner = DEFAULT_RUNNER, target, repeat = 1, tim
   const fatal = (report.errors || []).map((e) => e.message).filter(Boolean);
   return { exit: r.status, command: cmd, tests, error: !tests.length && fatal.length ? fatal[0].split('\n')[0].slice(0, 400) : null };
 }
+
+/** The `file:line` frames of a stack, in order. */
+function framesOf(stack) {
+  const out = [];
+  for (const m of String(stack || '').matchAll(/^\s*at (?:.*? \()?(?:file:\/\/)?(.+?):(\d+):\d+\)?\s*$/gm)) out.push({ file: m[1], line: Number(m[2]) });
+  return out;
+}
+
+/** Is `file` (absolute, or relative to the root or to the runner's test directory) the project file `rel`? */
+function isFile(file, root, rel) {
+  if (!file) return false;
+  const f = file.split(path.sep).join('/');
+  return path.resolve(root, file) === path.resolve(root, rel) || f === rel || f.endsWith(`/${rel}`) || rel.endsWith(`/${f}`);
+}
+
+/**
+ * Did a seeded run fail at the seeded check? It did when a failure is located in the spec on the check's lines, or
+ * when the location is elsewhere (a helper or a library the expectation goes through) and the failure's stack runs
+ * through the spec on those lines. A line of another file is never the check's, whatever its number. A failure with
+ * no location at all is taken as the check's (the runner had nothing better to say). Returns null when it did, else
+ * the places it failed at, as `file:line`.
+ */
+export function failedElsewhere(res, { root, rel, from, to }) {
+  const errs = res.errorsAt || (res.errorLines || []).map((line) => ({ file: rel, line, frames: [] }));
+  const located = errs.filter((e) => e.line);
+  if (!located.length) return null;
+  const onCheck = (file, line) => isFile(file, root, rel) && line >= from && line <= to;
+  if (located.some((e) => onCheck(e.file ?? rel, e.line) || e.frames.some((f) => onCheck(f.file, f.line)))) return null;
+  return [...new Set(located.map((e) => `${e.file ? posixRel(root, e.file) : rel}:${e.line}`))];
+}
+const posixRel = (root, file) => { const r = path.relative(root, path.resolve(root, file)); return (r.startsWith('..') ? file : r).split(path.sep).join('/'); };
 
 /** The standing of a test from its run: green, known-red, sentinel (expected to fail and failing) or skipped. */
 export const standing = (t) => (!t ? 'not-run' : t.status === 'skipped' ? 'skipped' : t.sentinel ? (t.status === 'failed' ? 'sentinel' : 'sentinel-passed') : t.status === 'passed' ? 'green' : 'known-red');
@@ -85,15 +118,17 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
           if (!res) return { result: 'no-result', detail: run.error || 'the run reported no test' };
           if (res.status === 'passed') return { result: 'survives', detail: null };
           if (res.status === 'skipped') return { result: 'no-result', detail: 'the test was skipped' };
-          if (!res.errorLines.length || res.errorLines.some((l) => l >= c.line && l <= (c.endLine || c.line))) return { result: 'bites', detail: null };
-          return { result: 'red-elsewhere', detail: `the run failed at line ${res.errorLines.join(', ')}, not at the seeded check on line ${c.line}` };
+          const from = c.bite.line ?? c.line; const to = c.bite.endLine ?? c.endLine ?? from;
+          const where = failedElsewhere(res, { root, rel, from, to });
+          if (!where) return { result: 'bites', detail: null };
+          return { result: 'red-elsewhere', detail: `the run failed at ${where.join(', ')}, not at the seeded check at ${rel}:${from}` };
         };
         let { result, detail } = seedOnce();
         // a run that failed before it reached the seeded check, or reported nothing, says nothing about the
         // check: it is run once more, and the second result stands (a check that survives is never run again)
         let retried = false;
         if (result === 'red-elsewhere' || result === 'no-result') { retried = true; ({ result, detail } = seedOnce()); }
-        row.checks.push({ text: c.text, line: c.line, result, what: c.bite.what, ...(detail ? { detail } : {}), ...(retried ? { retried: true } : {}) });
+        row.checks.push({ text: c.text, line: c.bite.line ?? c.line, result, what: c.bite.what, ...(detail ? { detail } : {}), ...(retried ? { retried: true } : {}) });
       }
       row.shown = row.checks.some((c) => c.result === 'bites');
       if (!row.shown) row.reason = 'no seeded wrong expectation turned the test red';
