@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- **Website: a "For Teams" page.** `docs/for-teams.html` presents what Achilles does for dev teams and QA professionals: web, Android and iOS from one Steps API, the eight workflows, ticket verification with evidence, the test baseline with a before and after from the mini suite, independent review, where it runs and how to start. The home page and the doctrine page link to it from the navigation, the footer and the capabilities section.
+
 ## 0.2.4 — 2026-12-07
 
 ### Added
