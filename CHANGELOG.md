@@ -4,10 +4,7 @@
 
 ### Fixed
 
-- **`compliance-refactor compare` no longer refuses a file compared with itself when a check repeats.** The same check written more than once (the same toast after each save) was paired with its counterparts by how deep in a helper each sat before where it ran, so an unchanged spec could be reported `check-reordered` or `check-now-conditional`. A check is now paired, in order of position, with a counterpart that keeps every rule (after the actions it followed, no more conditional, not moved into a verb), preferring one as conditional as it was; each pair is still held to every rule, and only when no counterpart keeps them is the problem reported, as before.
-- **A planned fixture's methods, and what a planned verb calls, are the planned piece.** `compare --plan` reported a method of a planned fixture (`sessions.candidate()`) and a helper or fixture method reached inside a planned verb as `unplanned-helper`, and no claim cleared it. A fixture's methods are now recorded as `fixture:<name>.<method>` and count as the fixture; whatever runs inside a planned verb or fixture counts as that piece. A piece the plan does not have is still refused.
-- **A seeded run's failure is placed by file as well as by line.** `prove` took any failure line as the seeded check's when the number fell in the check's lines, whatever file it was in, and named a `red-elsewhere` failure by its line alone. A failure now bites only when it is located in the spec at the check, or its stack runs through the spec there (an expectation that goes through a library); otherwise it is `red-elsewhere`, named as `file:line`.
-- **Checks made through a second browser session are read.** A `Steps` built over the page of another browser context (`new Steps(new ElementRepository(page, …))` after `browser.newContext()`), and raw calls on such a page, were not read at all, so the ledger, the comparison and the seeding did not see them. They are now recorded like the test page's, with their targets marked `[other session]`, so a check that moves between sessions is not the same check. One written in a callback in the test's own body can be seeded at its own line. Helpers are followed sixteen calls deep (was eight), since a second session is usually several calls down.
+
 
 ## 0.2.4 — 2026-12-07
 
