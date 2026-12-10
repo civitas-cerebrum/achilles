@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **`achilles-mutate` sets `E2E_MUTATION_RUN=1` on every run that injects a mutation.** A suite can refuse `E2E_MUTATION_CSS` or `E2E_MUTATION_INIT` without that opt-in, so a stray payload cannot change a normal run; the command set the payload but not the flag, and every mutation run of such a suite stopped at set-up. The `noop` control injects nothing and runs without the flag, even when the shell has it set.
+
 
 ## 0.2.4 — 2026-12-07
 
