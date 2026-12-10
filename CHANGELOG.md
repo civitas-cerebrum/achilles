@@ -4,8 +4,7 @@
 
 ### Fixed
 
-- **Mod builder: a generated mod's command answers.** The developer mod's `/<command> setup`, its handover form and its `reported` form, and the QA mod's `test <KEY>`, awaited a prompt that starts only once the session is idle, from inside the command the session was waiting on. The command never returned and Claude Code reported that no `command.run` hook answered it. The typed command now submits with `consent`, which resolves as the prompt is queued; prompts raised while following reported tickets and by the QA mod's `test` are queued without being awaited. `mod-builder/tests/commands.test.mjs` holds the templates to these two forms. Rebuild a mod made with an earlier builder to pick the fix up.
-- **Claude Code installs the plugin's packages again.** Claude Code installs none of a plugin's packages when its `package.json` sets `overrides`, so an installed plugin had no `node_modules` (0.1.8 to 0.2.4) and its own tools failed with `ERR_MODULE_NOT_FOUND`: return-shape and ledger checks reported "could not be checked", the commit gate's lint could not run and compliance-review verdicts were not recorded. The two overrides (`nodemailer`, `html-to-text`) are removed; `mailparser` 3.14.1 already resolves them to the patched releases, and `npm audit` reports none. `tests/install/package.test.mjs` fails if `overrides` comes back, and the weekly audit fixer bumps the dependency that pins a vulnerable package instead of adding one.
+
 
 ## 0.2.4 — 2026-12-07
 
