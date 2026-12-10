@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Achilles for Teams — Web and Native App QA Inside Your Coding Agent</title>
-  <meta name="description" content="What Achilles does for dev teams and QA professionals: web tests and native Android and iOS tests through Appium from one Steps API, seven QA workflows, ticket verification with evidence, and tests held to a readable standard with independent review." />
+  <meta name="description" content="What Achilles does for dev teams and QA professionals: web tests and native Android and iOS tests through Appium from one Steps API, eight QA workflows, ticket verification with evidence, and tests held to a readable standard with independent review." />
   <meta property="og:title" content="Achilles for Teams — A QA Team Inside Your Coding Agent" />
   <meta property="og:description" content="Web, Android and iOS from one test style. Ticket verification with evidence. Tests a person can read, checked by a reviewer that did not write them." />
   <meta property="og:type" content="website" />
@@ -840,7 +840,7 @@
       <p>On the web an inspector drives the running app and records what it sees. On a device each expert opens its own named <code class="inline-code">wdio session</code>, snapshots the screen with the selector that reaches each element, and closes the session before it hands back. <strong>One expert per device, one session per expert.</strong></p>
       <p>Native apps get their own steps (<code class="inline-code">swipe</code>, <code class="inline-code">longPress</code>, <code class="inline-code">setOrientation</code>, <code class="inline-code">setPermission</code>, <code class="inline-code">backgroundApp</code>) and their own discipline: app state, permission prompts and system alerts, gestures, the keyboard, app lifecycle, real versus virtual devices. A web-only step on a device throws. Nothing is skipped and reported green.</p>
     </div>
-    <p class="fine-print reveal"><strong>Where it stands.</strong> Native app testing is the newest modality. It needs <code>@civitas-cerebrum/element-interactions</code> 0.4.0 or later, the release that carries the Android and iOS steps, <code>@wdio/cli</code> 10.2.0 in the tested project and an Appium server you provide; the <a href="https://github.com/civitas-cerebrum/achilles/blob/main/skills/platform-testing/SKILL.md" target="_blank" rel="noopener">platform-testing skill</a> lists the current prerequisites. A native suite has its own config and spec folder and shares the page repository with the web suite. iOS has been verified on a real device. Android is implemented and has not yet been verified on a live device. Desktop apps (macOS, Windows) are declared and not implemented yet.</p>
+    <p class="fine-print reveal"><strong>Where it stands.</strong> Native app testing is the newest modality. It needs <code>@civitas-cerebrum/element-interactions</code> 0.4.0 or later, the release that carries the Android and iOS steps, <code>@wdio/cli</code> 10.2.0 in the tested project and an Appium server you provide; the <a href="https://github.com/civitas-cerebrum/achilles/blob/main/skills/platform-testing/SKILL.md" target="_blank" rel="noopener">platform-testing skill</a> lists the current prerequisites. A native suite has its own config and spec folder and shares the page repository with the web suite. Android has been verified on a real device. On iOS, read-only use has been verified on a real device and the state-changing paths (gestures, switches, keyboard, text entry) on the iOS simulator only. Desktop apps (macOS, Windows) are declared and not implemented yet.</p>
   </div>
 </section>
 
@@ -849,7 +849,7 @@
   <div class="container">
     <div class="section-header centered reveal">
       <div class="section-tag">Workflows</div>
-      <h2 class="section-title">Seven workflows.<br /><span class="grad">One sentence starts each.</span></h2>
+      <h2 class="section-title">Eight workflows.<br /><span class="grad">One sentence starts each.</span></h2>
       <p class="section-desc">Say what you need. The orchestrator routes the request to a workflow, dispatches the experts and puts a fresh reviewer behind every unit of work before the run moves on.</p>
     </div>
 
@@ -896,6 +896,12 @@
         <div class="phase-desc">A ticket, a pull request or a branch: diff review, an evidence bundle, new tests and a negative control proving they can fail.</div>
         <div class="phase-arrow">→</div>
       </div>
+      <div class="phase">
+        <div class="phase-num">08 — refactor-suite</div>
+        <div class="phase-name">Refactor a suite</div>
+        <div class="phase-desc">An existing suite brought to the test baseline one spec at a time. Each spec is pinned first, then proven: the lint, its recorded checks, live runs and seeded failures it must still catch.</div>
+        <div class="phase-arrow">→</div>
+      </div>
       <div class="phase is-result">
         <div class="phase-num">Result</div>
         <div class="phase-name">One hand-back</div>
@@ -911,7 +917,8 @@
 <span class="cmd">/achilles</span> expand coverage on checkout
 <span class="cmd">/achilles</span> try to break the app
 <span class="cmd">/achilles</span> the checkout suite is red since yesterday, repair it
-<span class="cmd">/achilles</span> verify PROJ-123 on this branch</pre>
+<span class="cmd">/achilles</span> verify PROJ-123 on this branch
+<span class="cmd">/achilles</span> bring the tests to the baseline</pre>
     </div>
 
     <div class="prose reveal">
