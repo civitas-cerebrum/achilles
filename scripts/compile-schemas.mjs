@@ -58,6 +58,7 @@ compileStandalone('evidence-video', 'schemas/evidence-video.schema.json');
 compileStandalone('platform-onboarding-status', 'schemas/platform-onboarding-status.schema.json');
 compileStandalone('spec-lint-report', 'schemas/spec-lint-report.schema.json');
 compileStandalone('compliance-baseline', 'schemas/compliance-baseline.schema.json');
+compileStandalone('compliance-strict', 'schemas/compliance-strict.schema.json');
 compileStandalone('refactor-plan', 'schemas/refactor-plan.schema.json');
 compileStandalone('assertion-record', 'schemas/assertion-record.schema.json');
 compileStandalone('refactor-suite-state', 'schemas/refactor-suite-state.schema.json');

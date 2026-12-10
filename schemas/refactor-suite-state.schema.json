@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/refactor-suite-state.schema.json",
   "title": "Refactor-suite state",
-  "description": "The state file of a refactor-suite run (.achilles/runs/<run-id>/refactor/state.json), written by the orchestrator after every landed step and read first on a resume. `compliance-refactor audit` re-derives every file recorded as done from the commits: a status is a claim, the commit and the records are the fact.",
+  "description": "The state file of a refactor-suite run (.achilles/runs/<run-id>/refactor/state.json), written by the orchestrator after every landed step and read first on a resume. `compliance-refactor audit` re-derives every file recorded as done from the commits: a status is a claim, the commit and the records are the fact. The run works in stages (0 the shared layer, then the plan's stages, then the retirement of the baseline at zero), each on its own branch; `compliance-refactor stage` checks a stage's boundary.",
   "type": "object",
   "additionalProperties": false,
   "required": ["refactor-suite-state-version", "run-id", "mode", "status", "pass", "base", "branch", "runner", "baseline", "files", "updatedAt"],
@@ -10,7 +10,9 @@
     "refactor-suite-state-version": { "const": 1 },
     "run-id": { "type": "string", "minLength": 1 },
     "mode": { "enum": ["standard", "stepwise", "autonomous"] },
-    "status": { "enum": ["preflight", "survey", "plan", "plan-checkpoint", "shared-layer", "files", "close", "complete", "blocked"] },
+    "status": { "enum": ["preflight", "survey", "plan", "plan-checkpoint", "shared-layer", "files", "stage-checkpoint", "needs-ruling", "retire", "close", "complete", "blocked"] },
+    "stage": { "type": "integer", "minimum": 0, "description": "the stage in flight (0 is the shared layer)" },
+    "stages": { "type": "array", "items": { "$ref": "#/$defs/stage" } },
     "pass": { "enum": [1, 2] },
     "base": {
       "type": "object",
@@ -21,7 +23,7 @@
         "commit": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" }
       }
     },
-    "branch": { "type": "string", "minLength": 1, "description": "the work branch of the run" },
+    "branch": { "type": "string", "minLength": 1, "description": "the branch of the stage in flight (achilles/refactor-<run-id>-stage-<n>)" },
     "runner": { "type": "string", "minLength": 1, "description": "how the suite is run, from the survey" },
     "scope": { "type": "array", "items": { "type": "string" } },
     "framework": { "type": "string" },
@@ -32,7 +34,16 @@
       "properties": {
         "recorded": { "type": "boolean", "description": "the project has tests/compliance-baseline.json" },
         "before": { "$ref": "#/$defs/counts" },
-        "after": { "anyOf": [{ "$ref": "#/$defs/counts" }, { "type": "null" }] }
+        "after": { "anyOf": [{ "$ref": "#/$defs/counts" }, { "type": "null" }] },
+        "retired": {
+          "anyOf": [{ "type": "null" }, {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["commit"],
+            "description": "the commit that removed tests/compliance-baseline.json and added tests/compliance-strict.json at zero",
+            "properties": { "commit": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" }, "stage": { "type": "integer", "minimum": 0 } }
+          }]
+        }
       }
     },
     "knownRed": { "type": "array", "items": { "type": "string" }, "description": "tests red before any change: recorded as known, excluded from \"the suite is green\" for this run" },
@@ -66,7 +77,8 @@
         "additionalProperties": false,
         "required": ["after", "green"],
         "properties": {
-          "after": { "type": "string", "description": "the step the run followed: baseline, shared-layer, a spec path, close" },
+          "after": { "type": "string", "description": "the step the run followed: baseline, stage-<n>, a spec path, close" },
+          "head": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "the commit the suite ran at; a stage's run is at the stage's head" },
           "green": { "type": "boolean", "description": "every test not recorded as known red passed" },
           "passed": { "type": "integer" },
           "failed": { "type": "array", "items": { "type": "string" } },
@@ -111,6 +123,42 @@
         "cycle": { "type": "integer", "minimum": 1 }
       }
     },
+    "stage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["n", "kind", "status", "branch"],
+      "description": "one stage of the run: the shared layer (0), a group of at most five specs of one app area, or the retirement of the baseline at zero. Each has its own branch, stacked on the stage before, and its own pull request text; `compliance-refactor stage` checks its boundary",
+      "properties": {
+        "n": { "type": "integer", "minimum": 0 },
+        "kind": { "enum": ["shared", "specs", "retire"] },
+        "area": { "type": "string" },
+        "specs": { "type": "array", "items": { "type": "string" } },
+        "status": { "enum": ["pending", "in-progress", "closed"] },
+        "branch": { "type": "string", "minLength": 1, "description": "achilles/refactor-<run-id>-stage-<n>" },
+        "base": { "type": "string", "pattern": "^[0-9a-f]{7,64}$", "description": "the commit the stage branch started from: the tip of the stage before" },
+        "head": { "type": "string", "pattern": "^[0-9a-f]{7,64}$", "description": "the stage branch's tip when the stage closed" },
+        "report": { "type": "string", "description": "<run>/refactor/stages/<n>/report.md" },
+        "pr": { "type": "string", "description": "<run>/refactor/stages/<n>/pr.md: the pull request title and body the person opens" },
+        "prUrl": { "type": "string" },
+        "approved": { "type": "string", "description": "the person's go-ahead at the stage boundary (standard and stepwise), quoted" },
+        "closedAt": { "type": "string" },
+        "homes": {
+          "type": "array",
+          "description": "shared homes changed on a stage of specs (a piece re-planned mid-run, the close's cleanup), each with the fresh reviewer's verdict on the content at the stage tip",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "objectId", "verdict", "report"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "objectId": { "type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
+              "verdict": { "enum": ["pass", "fail"] },
+              "report": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
     "file": {
       "type": "object",
       "additionalProperties": false,
@@ -119,8 +167,19 @@
         "path": { "type": "string", "minLength": 1 },
         "was": { "type": "string", "description": "the path before the refactor, when the file was renamed" },
         "order": { "type": "integer", "minimum": 1 },
-        "status": { "enum": ["pending", "pinned", "refactored", "proved", "reviewed", "done", "restored", "skipped", "left"], "description": "done: committed with its proof and review; restored: three rounds failed and the file is back as it was; skipped: not attempted, with the reason; left: already at the baseline" },
-        "rounds": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "status": { "enum": ["pending", "pinned", "refactored", "proved", "reviewed", "done", "restored", "skipped", "left", "withdrawn"], "description": "done: committed with its proof and review; restored: three rounds failed and the file is back as it was (carried to a later stage, or waiting for the person's ruling); skipped: not attempted, with the reason; left: already at the baseline; withdrawn: the person took it out of the suite and the run deleted it in its own commit" },
+        "stage": { "type": "integer", "minimum": 1, "description": "the stage the file is worked in now (the plan's)" },
+        "rounds": { "type": "integer", "minimum": 0, "maximum": 3, "description": "rounds used in the current stage" },
+        "attempts": {
+          "type": "array",
+          "description": "earlier stages the file was given up in",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stage", "outcome"],
+            "properties": { "stage": { "type": "integer", "minimum": 1 }, "rounds": { "type": "integer", "minimum": 0, "maximum": 3 }, "outcome": { "enum": ["restored", "skipped"] }, "reason": { "type": "string" }, "openFindings": { "type": "array", "items": { "type": "string" } } }
+          }
+        },
         "pin": { "type": "string" },
         "claims": { "type": "string" },
         "proof": { "type": "string" },
@@ -138,7 +197,8 @@
         "strengthened": { "type": "array", "items": { "type": "string" } }
       },
       "allOf": [
-        { "if": { "properties": { "status": { "enum": ["restored", "skipped", "left"] } } }, "then": { "required": ["reason"], "properties": { "reason": { "type": "string", "minLength": 10 } } } },
+        { "if": { "properties": { "status": { "enum": ["restored", "skipped", "left", "withdrawn"] } } }, "then": { "required": ["reason"], "properties": { "reason": { "type": "string", "minLength": 10 } } } },
+        { "if": { "properties": { "status": { "const": "withdrawn" } } }, "then": { "required": ["commit"], "properties": { "commit": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" } } } },
         { "if": { "properties": { "status": { "const": "done" } } }, "then": { "required": ["pin", "proof", "review", "commit"], "properties": { "pin": { "type": "string", "minLength": 1 }, "proof": { "type": "string", "minLength": 1 }, "review": { "type": "object" }, "commit": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" } } } }
       ]
     }

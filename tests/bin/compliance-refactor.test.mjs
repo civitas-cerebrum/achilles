@@ -342,7 +342,7 @@ test('plan: a plan that takes every repeat passes; what a reader would refuse is
   const good = {
     'refactor-plan-version': 1,
     shared: [{ id: 'V1', kind: 'verb', name: 'applyCoupon', home: 'tests/e2e/flows/cart.ts', replaces: ['S1'], usedBy: users, holds: null }],
-    specs: ['a', 'b', 'c'].map((n, i) => ({ path: `tests/e2e/${n}.spec.ts`, order: i + 1, action: 'refactor', uses: ['V1'] })),
+    specs: ['a', 'b', 'c'].map((n, i) => ({ path: `tests/e2e/${n}.spec.ts`, order: i + 1, action: 'refactor', stage: 1, area: 'cart', findings: { 'TB-A1': 1 }, uses: ['V1'] })),
     nearDuplicates: [{ id: 'D1', decision: 'report' }], declined: [],
   };
   const found = (p) => checkPlan(p, l).findings.map((f) => f.kind).sort();
@@ -442,7 +442,7 @@ test('ledger: steps repeated through a page object are still repeats; the plan t
   const l = buildLedger(['tests/e2e/a.spec.ts', 'tests/e2e/b.spec.ts'].map((f) => x.record(f)), { repository: x.repository(null) });
   assert.equal(l.repeats.sequences.length, 1);
   assert.deepEqual(l.repeats.sequences[0].steps, ['navigateTo "/cart"', 'click css=.pay-now']);
-  const plan = { shared: [{ id: 'V1', kind: 'verb', name: 'openAndPay', home: 'tests/e2e/flows/cart.ts', replaces: ['S1'], usedBy: [{ file: 'tests/e2e/a.spec.ts', tests: ['CRT-0001'] }, { file: 'tests/e2e/b.spec.ts', tests: ['CRT-0002'] }] }], specs: [{ path: 'tests/e2e/a.spec.ts', order: 1, action: 'refactor' }, { path: 'tests/e2e/b.spec.ts', order: 2, action: 'refactor' }], nearDuplicates: l.repeats.nearDuplicates.map((d) => ({ id: d.id, decision: 'report' })), declined: [] };
+  const plan = { shared: [{ id: 'V1', kind: 'verb', name: 'openAndPay', home: 'tests/e2e/flows/cart.ts', replaces: ['S1'], usedBy: [{ file: 'tests/e2e/a.spec.ts', tests: ['CRT-0001'] }, { file: 'tests/e2e/b.spec.ts', tests: ['CRT-0002'] }] }], specs: [{ path: 'tests/e2e/a.spec.ts', order: 1, action: 'refactor', stage: 1, area: 'cart', findings: {} }, { path: 'tests/e2e/b.spec.ts', order: 2, action: 'refactor', stage: 1, area: 'cart', findings: {} }], nearDuplicates: l.repeats.nearDuplicates.map((d) => ({ id: d.id, decision: 'report' })), declined: [] };
   assert.deepEqual(checkPlan(plan, l).findings.map((k) => k.kind), ['selector-unaddressed']);
   // the tree: an object that groups verbs, and a flag parameter
   const tree = (kind) => ({ exportsOf: () => new Map([['openAndPay', kind]]), fixtures: new Set(), repository: new Map(), helpers: {}, final: false, existing: new Map() });
@@ -450,4 +450,53 @@ test('ledger: steps repeated through a page object are still repeats; the plan t
   assert.deepEqual(built('object'), ['not-a-function']);
   assert.deepEqual(built('fn-flag'), ['flag-parameter']);
   assert.deepEqual(built('fn'), []);
+});
+
+// ── the route to zero: stages, findings by rule, carried specs, the person's waivers ──
+
+test('plan: every spec with a finding is in a stage of at most five, with the lint\'s findings by rule; waivers and second carries are the person\'s', () => {
+  const paths = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => `tests/e2e/${n}.spec.ts`);
+  const l = { files: paths.map((p) => ({ path: p, tests: [{ key: 'T' }] })), repeats: { sequences: [], selectors: [], nearDuplicates: [] } };
+  const lint = new Map(paths.map((p, i) => [p, i === 0 ? {} : { 'TB-A1': i }]));
+  const spec = (p, i, stage, area = 'cart') => ({ path: p, order: i + 1, action: 'refactor', stage, area, findings: { 'TB-A1': i } });
+  const good = { 'refactor-plan-version': 1, shared: [], nearDuplicates: [], declined: [], specs: [{ path: paths[0], order: 1, action: 'leave' }, ...paths.slice(1, 6).map((p, i) => spec(p, i + 1, 1)), spec(paths[6], 6, 2, 'checkout')] };
+  const run = (p, opts = {}) => checkPlan(p, l, { lint, ...opts });
+  const found = (p, opts) => [...new Set(run(p, opts).findings.map((f) => f.kind))].sort();
+  const set = (i, f) => ({ ...good, specs: good.specs.map((x, j) => (j === i ? f(x) : x)) });
+  assert.deepEqual(found(good), []);
+  assert.equal(run(good).summary.stages, 2);
+  assert.equal(run(good).summary.blocking, 21);
+  // a spec with a finding left as it is, or with no stage, or with findings that are not the lint's
+  assert.deepEqual(found(set(1, (x) => ({ path: x.path, order: x.order, action: 'leave' }))), ['leave-with-findings']);
+  assert.deepEqual(found(set(1, ({ stage, ...x }) => x)), ['stage-missing']);
+  assert.deepEqual(found(set(2, (x) => ({ ...x, findings: { 'TB-A1': 1 } }))), ['findings-mismatch']);
+  assert.deepEqual(found(set(2, (x) => ({ ...x, findings: { 'TB-A1': 2, 'TB-F5': 1 } }))), ['findings-mismatch']);
+  // once the spec changed since the ledger read it, fewer findings than planned is progress; more is not
+  assert.deepEqual(found(set(2, (x) => ({ ...x, findings: { 'TB-A1': 5 } })), { changed: new Set([paths[2]]) }), []);
+  assert.deepEqual(found(set(2, (x) => ({ ...x, findings: { 'TB-A1': 1 } })), { changed: new Set([paths[2]]) }), ['findings-mismatch']);
+  // six in one stage; a gap in the numbers; an order that does not run through the stages
+  assert.deepEqual(found(set(6, (x) => ({ ...x, stage: 1 }))), ['stage-too-large']);
+  assert.deepEqual(found({ ...good, stageSize: 6, specs: good.specs.map((x, j) => (j === 6 ? { ...x, stage: 1 } : x)) }), []);
+  assert.deepEqual(found(set(6, (x) => ({ ...x, stage: 3 }))), ['stage-gap']);
+  assert.deepEqual(found(set(1, (x) => ({ ...x, stage: 2 }))), ['stage-order']);
+  // a stage that mixes areas is the reviewer's to judge
+  assert.deepEqual(run(set(5, (x) => ({ ...x, area: 'checkout' }))).review.map((v) => v.kind), ['stage-mixed-area']);
+  // carried once to a later stage is the command's; a second carry needs the person's words
+  const carried = (c) => set(1, (x) => ({ ...x, stage: 2, carried: c }));
+  assert.deepEqual(found(carried([{ from: 1, findings: ['x'], at: '2026-12-05T00:00:00Z' }])), []);
+  assert.deepEqual(found(carried([{ from: 2, findings: [], at: '2026-12-05T00:00:00Z' }])), ['carried-backwards']);
+  const twice = [{ from: 1, findings: [], at: '2026-12-05T00:00:00Z' }, { from: 2, findings: [], at: '2026-12-05T00:00:00Z' }];
+  assert.deepEqual(found(set(1, (x) => ({ ...x, stage: 3, carried: twice }))), ['carried-twice']);
+  const ruled = (by) => set(1, (x) => ({ ...x, stage: 3, carried: [twice[0], { ...twice[1], ruling: 'yes, once more: the gap FG-3 is filed now', ...(by ? { by } : {}) }] }));
+  assert.deepEqual(found(ruled(null)), ['carried-twice']);
+  assert.deepEqual(found(ruled('Dana Smit')), []);
+  assert.deepEqual(found(ruled('the orchestrator')), ['waiver-not-person']);
+  // a stage a spec was carried out of ran: it is no gap when nothing is left in it
+  const moved = { ...good, specs: good.specs.map((x, j) => (j === 6 ? { ...x, stage: 3, carried: [{ from: 2, findings: [], at: '2026-12-05T00:00:00Z' }] } : x)) };
+  assert.deepEqual(found(moved), []);
+  // a waiver settles a spec with findings, and only a person grants it
+  const waiver = (by) => ({ reason: 'the legacy total is gone from the app', grantedBy: by, ruling: 'waive it, I will delete the test', at: '2026-12-05T00:00:00Z' });
+  assert.deepEqual(found(set(1, (x) => ({ path: x.path, order: x.order, action: 'leave', waiver: waiver('Dana Smit') }))), []);
+  assert.deepEqual(found(set(1, (x) => ({ ...x, waiver: waiver('the orchestrator') }))), ['waiver-not-person']);
+  assert.deepEqual(found(set(1, (x) => ({ ...x, waiver: waiver('reviewer') }))), ['waiver-not-person']);
 });

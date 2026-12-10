@@ -27,6 +27,9 @@
 //                     deleted test ids and waiver changes
 //   --pre-commit      the git hook entry point: the same on the index against HEAD's baseline; when it cannot
 //                     run it warns and exits 0
+//   --retire-baseline at zero blocking findings at HEAD, removes the baseline and writes the strict record
+//                     (tests/compliance-strict.json): from that commit on, every blocking finding fails the
+//                     ratchet, CI and the pre-commit check, touched or not; exit 1 while findings are left
 //   --install-hook    installs the pre-commit check alone (in every other clone). Exit 0 when it is installed or
 //                     already was, also under a hooks path outside the work tree (a global or system setting, a
 //                     shared directory): nothing is written there, the committed `.githooks/achilles-pre-commit`
@@ -51,9 +54,9 @@ import { SurfaceError } from './lib/spec-lint/surface.mjs';
 import { stagedChange, baseChange, ChangeError } from './lib/spec-lint/touched.mjs';
 import { renderIndex, indexIds } from './lib/spec-lint/rules/identity.mjs';
 import { INDEX_FILE } from './lib/spec-lint/ids.mjs';
-import { initBaseline, updateBaselineCmd, ratchetCmd, preCommit, installHookCmd, UsageError, HookError, ANCHOR } from './lib/spec-lint/commands.mjs';
+import { initBaseline, updateBaselineCmd, ratchetCmd, preCommit, installHookCmd, retireBaselineCmd, UsageError, HookError, ANCHOR } from './lib/spec-lint/commands.mjs';
 
-const USAGE = 'achilles-spec-lint [paths…] [--json] [--quiet] [--budget-ms <n>] [--staged | --base <ref>] [--suite] [--stdin] [--id-index [--check]] | --init-baseline | --update-baseline [--ruleset-upgrade] | --ratchet --base <ref> [--ci] | --ci --base <ref> | --pre-commit | --install-hook [--activate-hooks <names>]';
+const USAGE = 'achilles-spec-lint [paths…] [--json] [--quiet] [--budget-ms <n>] [--staged | --base <ref>] [--suite] [--stdin] [--id-index [--check]] | --init-baseline | --update-baseline [--ruleset-upgrade] | --ratchet --base <ref> [--ci] | --ci --base <ref> | --pre-commit | --install-hook [--activate-hooks <names>] | --retire-baseline';
 const DOC = RULEBOOK;
 
 const fail = (code, what, todo) => {
@@ -71,7 +74,7 @@ function format(f) {
 }
 
 function parseArgs(argv) {
-  const args = { paths: [], json: false, quiet: false, budgetMs: DEFAULT_FILE_BUDGET_MS, staged: false, base: null, suite: false, stdin: false, idIndex: false, check: false, init: false, update: false, upgrade: false, ratchet: false, ci: false, preCommit: false, installHook: false, activate: [] };
+  const args = { paths: [], json: false, quiet: false, budgetMs: DEFAULT_FILE_BUDGET_MS, staged: false, base: null, suite: false, stdin: false, idIndex: false, check: false, init: false, update: false, upgrade: false, ratchet: false, ci: false, preCommit: false, installHook: false, retire: false, activate: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const value = () => (a.includes('=') ? a.slice(a.indexOf('=') + 1) : argv[++i]);
@@ -89,6 +92,7 @@ function parseArgs(argv) {
     else if (a === '--ci') { args.ci = true; args.ratchet = true; }
     else if (a === '--pre-commit') args.preCommit = true;
     else if (a === '--install-hook') args.installHook = true;
+    else if (a === '--retire-baseline') args.retire = true;
     else if (a === '--activate-hooks' || a.startsWith('--activate-hooks=')) {
       const v = value();
       if (!v || v.startsWith('-')) return { error: '--activate-hooks needs the hook names, comma-separated (e.g. commit-msg,pre-push)' };
@@ -107,10 +111,10 @@ function parseArgs(argv) {
   if (args.staged && args.base) return { error: '--staged and --base are two ways to name the change: pass one' };
   if (args.stdin && (args.staged || args.base || args.paths.length || args.idIndex)) return { error: '--stdin lints one write; it takes no paths, --staged, --base or --id-index' };
   if (args.check && !args.idIndex) return { error: '--check goes with --id-index' };
-  const modes = ['init', 'update', 'ratchet', 'preCommit', 'installHook'].filter((m) => args[m]);
+  const modes = ['init', 'update', 'ratchet', 'preCommit', 'installHook', 'retire'].filter((m) => args[m]);
   if (args.upgrade && !args.update) return { error: '--ruleset-upgrade goes with --update-baseline' };
   if (args.activate.length && !args.init && !args.installHook) return { error: '--activate-hooks goes with --init-baseline or --install-hook' };
-  if (modes.length > 1) return { error: 'pass one of --init-baseline, --update-baseline, --ratchet (or --ci), --pre-commit and --install-hook' };
+  if (modes.length > 1) return { error: 'pass one of --init-baseline, --update-baseline, --ratchet (or --ci), --pre-commit, --install-hook and --retire-baseline' };
   if (modes.length) {
     if (args.paths.length || args.stdin || args.idIndex || args.suite || args.staged) return { error: 'the baseline commands lint the whole suite: they take no paths, --stdin, --id-index, --suite or --staged' };
     if (args.ratchet && !args.base) return { error: `${args.ci ? '--ci' : '--ratchet'} needs --base <ref> (the branch the change merges into, e.g. origin/main)` };
@@ -187,6 +191,7 @@ function baselineMode(root, args) {
     if (args.mode === 'init') return flush(initBaseline(root, io));
     if (args.mode === 'installHook') return flush(installHookCmd(root, io));
     if (args.mode === 'update') return flush(updateBaselineCmd(root, { ...io, upgrade: args.upgrade }));
+    if (args.mode === 'retire') return flush(retireBaselineCmd(root, io));
     return flush(ratchetCmd(root, { ...io, base: args.base, ci: args.ci }));
   } catch (e) {
     if (lines.err.length) process.stderr.write(`${lines.err.join('\n')}\n`);
