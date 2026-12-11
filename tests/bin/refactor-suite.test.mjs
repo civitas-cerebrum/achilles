@@ -864,7 +864,9 @@ test('refactor suite: a presence check whose seeded absence passes too fails the
   assert.equal(ok.status, 0, JSON.stringify(ok.json && ok.json.failures));
   assert.match(ok.json.notes.join('\n'), /passed its seeded absence too: the empty state/);
   // a seeded run that stumbles before the check is run again, and a swap that then passes is still transient
-  const again = check(root, ['prove', E('delete'), '--pin', r.pin, '--claims', path.join(root, R, 'claims-delete.json'), '--plan', PLAN, '--out', r.proof, '--runner', RUNNER, '--json'], { ...extra, FAKE_RUNNER_STUMBLE: 'once' });
+  const again = check(root, ['prove', E('delete'), '--pin', r.pin, '--claims', path.join(root, R, 'claims-delete.json'), '--plan', PLAN, '--out', r.proof, '--runner', RUNNER, '--json'], { ...extra, FAKE_RUNNER_STUMBLE: 'verifyAbsence' });
+  const row = again.json.seeded.tests.flatMap((t) => t.checks).find((c) => c.transient);
+  assert.equal(row.retried, true, 'the transient swap is the run that stumbled');
   assert.equal(again.status, 0, JSON.stringify(again.json && again.json.failures));
 });
 
