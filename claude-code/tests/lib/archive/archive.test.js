@@ -57,6 +57,16 @@ const f = project();
 put(f, 'cli-out/spec-x/trace.zip', 'cli');
 const rf = archive(f, {}, ['--output', 'cli-out']);
 check('--output on the command line beats the config', fs.existsSync(path.join(f, '.achilles/runs', rf.runId, 'artifacts/cli-out/spec-x/trace.zip')));
+const g = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-'));
+put(g, 'playwright-report/index.html', 'an earlier run');
+put(g, 'out/spec-z/trace.zip', 'this run');
+const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-out-'));
+const rg = archive(g, {}, ['--output', 'out', '--html', path.join(outside, 'html'), '--json', path.join(outside, 'r.json')]);
+check('a run whose html report went elsewhere is not charged with the playwright-report an earlier run left', rg.archived && fs.existsSync(path.join(g, '.achilles/runs', rg.runId, 'artifacts/out/spec-z/trace.zip')) && !fs.existsSync(path.join(g, '.achilles/runs', rg.runId, 'artifacts/playwright-report')));
+const h = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-'));
+put(h, 'playwright-report/index.html', 'an earlier run');
+put(h, 'test-results/results.json', '{}');
+check('a run that redirected every output leaves nothing in the checkout to archive', archive(h, {}, ['--output', path.join(outside, 'art'), '--html', path.join(outside, 'html')]).archived === false && runs(h).length === 0);
 
 console.log(`\n${failed === 0 ? 'all' : failed} ${failed === 0 ? 'passed' : 'failed'}`);
 process.exit(failed === 0 ? 0 : 1);

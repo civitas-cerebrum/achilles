@@ -215,6 +215,8 @@ function runPlaywright(label, jsonOut, extraArgs, opts) {
       cwd: process.cwd(),
       env: {
         ...process.env,
+        // the file before the name: a PLAYWRIGHT_JSON_OUTPUT_FILE the shell exports would win over the name
+        PLAYWRIGHT_JSON_OUTPUT_FILE: jsonOut,
         PLAYWRIGHT_JSON_OUTPUT_NAME: jsonOut,
         // Force the json reporter regardless of the project's config.
         PW_TEST_HTML_REPORT_OPEN: 'never',

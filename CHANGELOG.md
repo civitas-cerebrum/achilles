@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Report locations follow Playwright's redirect variables.** The reporter named a run's reports from the config first (`outputFolder`, `outputFile`) and the variables second, and knew only `PLAYWRIGHT_HTML_REPORT` and `PLAYWRIGHT_JSON_OUTPUT_NAME`; Playwright reads `PLAYWRIGHT_HTML_OUTPUT_DIR` / `PLAYWRIGHT_HTML_REPORT` and `PLAYWRIGHT_<JSON|JUNIT>_OUTPUT_FILE` before the config, and a `_OUTPUT_NAME` only where no file is configured, in `_OUTPUT_DIR`. A run that redirected its reports was charged with the `test-results/results.json` (or html folder) an earlier run had left in the checkout: the run's manifest and its archive claim named it. The reporter now resolves the html, json and junit paths as Playwright does, and the Claude Code archive backstop is handed the run's `PLAYWRIGHT_HTML_OUTPUT_DIR` / `PLAYWRIGHT_HTML_REPORT` (`--html`) and its `PLAYWRIGHT_JSON_OUTPUT_FILE` before its `_NAME`, so it no longer copies a leftover `playwright-report/` as the run's report. Neither writes a report: with every variable set, a run writes nothing into the checkout but `.achilles/` (now covered by a test that runs Playwright).
+- **`achilles-mutate` and `achilles-self-repair` keep their reports when the shell exports the json redirect.** `achilles-mutate` reads the json report from stdout, and an exported `PLAYWRIGHT_JSON_OUTPUT_FILE` or `_NAME` sent it to a file instead, so every run read as `<no-json-report>`; its runs now carry none of the json variables. `achilles-self-repair` named its report with `PLAYWRIGHT_JSON_OUTPUT_NAME` only, which an exported `PLAYWRIGHT_JSON_OUTPUT_FILE` overrides; it now sets both.
+
 ## 0.2.5 — 2026-12-10
 
 ### Added
