@@ -66,6 +66,7 @@ check('a run whose html report went elsewhere is not charged with the playwright
 const h = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-'));
 put(h, 'playwright-report/index.html', 'an earlier run');
 put(h, 'test-results/results.json', '{}');
+check('an html redirect exported in the session reaches the backstop through its environment', archive(h, { PLAYWRIGHT_HTML_REPORT: path.join(outside, 'html') }, ['--output', path.join(outside, 'art')]).archived === false && runs(h).length === 0);
 check('a run that redirected every output leaves nothing in the checkout to archive', archive(h, {}, ['--output', path.join(outside, 'art'), '--html', path.join(outside, 'html')]).archived === false && runs(h).length === 0);
 
 console.log(`\n${failed === 0 ? 'all' : failed} ${failed === 0 ? 'passed' : 'failed'}`);

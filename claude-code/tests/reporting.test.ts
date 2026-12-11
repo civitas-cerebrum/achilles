@@ -31,11 +31,14 @@ test('a playwright run by an achilles loop calls the archive backstop with what 
   expect(archiveRuns(h).at(-1)?.argv.slice(2)).toEqual([ROOT, '--output', '/tmp/o/art', '--html', '/tmp/o/html', '--json', '/tmp/o/r.json', '--trigger', 'author'])
   await bash('PLAYWRIGHT_HTML_OUTPUT_DIR=/tmp/o/h2 npx playwright test')
   expect(archiveRuns(h).at(-1)?.argv).toContain('/tmp/o/h2')
+  // exported earlier on the line; a name goes in its output dir
+  await bash('export PLAYWRIGHT_HTML_REPORT=/tmp/o/h3 PLAYWRIGHT_JSON_OUTPUT_DIR=/tmp/o && PLAYWRIGHT_JSON_OUTPUT_NAME=r.json npx playwright test')
+  expect(archiveRuns(h).at(-1)?.argv.slice(2)).toEqual([ROOT, '--html', '/tmp/o/h3', '--json', '/tmp/o/r.json', '--trigger', 'author'])
   await bash('npm run test:e2e')
-  expect(archiveRuns(h).length).toBe(5)
+  expect(archiveRuns(h).length).toBe(6)
   for (const c of ['ls -la test-results/', 'npx playwright show-report', 'npx playwright show-trace x/trace.zip', 'npx playwright-cli -s=composer-j-x-1-c1 open', 'echo "npx playwright test"', 'npm ci --ignore-scripts', 'npm run lint']) await bash(c)
   await $.tool.call({ tool: 'Bash', command: 'npx playwright test' })
-  expect(archiveRuns(h).length).toBe(5)
+  expect(archiveRuns(h).length).toBe(6)
 })
 
 test('the backstop’s outcome: an archive counts toward the run summary, skips and prunes are named, a failure says copy the evidence out', async ($, on) => {

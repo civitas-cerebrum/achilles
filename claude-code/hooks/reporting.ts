@@ -12,16 +12,22 @@ import { commands } from './shell'
 /** What a Bash line runs that is a Playwright run: the --output, html report folder and JSON report it names, or undefined. */
 export async function playwrightRun($: EngineInterface, command: string, root: string): Promise<{ output?: string; html?: string; json?: string } | undefined> {
   const scripts = (await readJson<{ scripts?: Record<string, string> }>($, `${root}/package.json`))?.scripts ?? {}
+  // variables an earlier `export X=…` on the same line set, for the run that follows it
+  const exported = new Map<string, string>()
   for (const c of commands(command).commands) {
     const a = c.args
+    if (a[0] === 'export') { for (const x of a.slice(1)) { const i = x.indexOf('='); if (i > 0) exported.set(x.slice(0, i), x.slice(i + 1)) } continue }
     const npmScript = (a[0] === 'npm' || a[0] === 'pnpm' || a[0] === 'yarn') && (a[1] === 'run' || a[1] === 'test') ? scripts[a[1] === 'run' ? (a[2] ?? '') : 'test'] : undefined
     const isRun = (a[0] === 'playwright' && a[1] === 'test') || a[0] === 'achilles-self-repair' || (a[0] === 'node' && (a[1] ?? '').endsWith('cli/self-repair.mjs')) || (npmScript !== undefined && /playwright test|achilles-self-repair/.test(npmScript))
     if (!isRun) continue
     const out = a.find(x => x.startsWith('--output='))?.slice(9) ?? (a.includes('--output') ? a[a.indexOf('--output') + 1] : undefined)
     // the variables Playwright reads before the config's options: a redirected report is never the checkout's
-    const env = (k: string) => c.assign.find(x => x.startsWith(`${k}=`))?.slice(k.length + 1) || undefined
+    // (a variable of the session's own environment reaches the backstop through its own environment)
+    const env = (k: string) => (c.assign.find(x => x.startsWith(`${k}=`))?.slice(k.length + 1) ?? exported.get(k)) || undefined
     const html = env('PLAYWRIGHT_HTML_OUTPUT_DIR') ?? env('PLAYWRIGHT_HTML_REPORT')
-    const json = env('PLAYWRIGHT_JSON_OUTPUT_FILE') ?? env('PLAYWRIGHT_JSON_OUTPUT_NAME')
+    const name = env('PLAYWRIGHT_JSON_OUTPUT_NAME')
+    const dir = env('PLAYWRIGHT_JSON_OUTPUT_DIR')
+    const json = env('PLAYWRIGHT_JSON_OUTPUT_FILE') ?? (name && dir && !name.startsWith('/') ? `${dir.replace(/\/+$/, '')}/${name}` : name)
     return { ...(out ? { output: out } : {}), ...(html ? { html } : {}), ...(json ? { json } : {}) }
   }
   return undefined

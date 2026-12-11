@@ -123,7 +123,7 @@ function reportFile(name, opts, anchor, e) {
   const file = fromEnv(e, `PLAYWRIGHT_${N}_OUTPUT_FILE`);
   if (file) return file;
   if (opts.outputFile) return { path: path.resolve(anchor, opts.outputFile), from: `config:reporter.${name}.outputFile` };
-  const fileName = e[`PLAYWRIGHT_${N}_OUTPUT_NAME`] || opts.fileName;
+  const fileName = e[`PLAYWRIGHT_${N}_OUTPUT_NAME`] ?? opts.fileName;
   if (!fileName) return null;
   const dir = fromEnv(e, `PLAYWRIGHT_${N}_OUTPUT_DIR`) || (opts.outputDir ? { path: path.resolve(anchor, opts.outputDir) } : { path: anchor });
   return { path: path.resolve(dir.path, fileName), from: e[`PLAYWRIGHT_${N}_OUTPUT_NAME`] ? `env:PLAYWRIGHT_${N}_OUTPUT_NAME` : `config:reporter.${name}.fileName` };

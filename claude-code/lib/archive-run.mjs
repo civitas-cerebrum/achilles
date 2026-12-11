@@ -35,16 +35,20 @@ const candidates = [];
 const add = (rel, kind, resolvedFrom) => {
   if (!rel) return;
   const r = path.relative(root, path.resolve(root, rel)).split(path.sep).join('/');
-  if (r === '' || r.startsWith('..') || !fs.existsSync(path.join(root, r))) return;
+  if (r === '' || r.startsWith('..') || path.isAbsolute(r) || !fs.existsSync(path.join(root, r))) return;
   if (candidates.some((c) => c.path === r || r.startsWith(`${c.path}/`))) return;
   candidates.push({ path: r, kind, resolvedFrom });
 };
 if (opt('--output')) add(opt('--output'), 'outputDir', 'cli:--output');
 else if (grab('outputDir')) add(grab('outputDir'), 'outputDir', `config:${path.basename(config)}:outputDir`);
 else add('test-results', 'outputDir', 'default');
-if (opt('--html')) add(opt('--html'), 'htmlReport', 'cli:PLAYWRIGHT_HTML_REPORT');
+// the run's own variables come as --html / --json; the session's exported ones are in this process's environment
+const envHtml = process.env.PLAYWRIGHT_HTML_OUTPUT_DIR || process.env.PLAYWRIGHT_HTML_REPORT;
+if (opt('--html')) add(opt('--html'), 'htmlReport', 'cli:--html');
+else if (envHtml) add(envHtml, 'htmlReport', process.env.PLAYWRIGHT_HTML_OUTPUT_DIR ? 'env:PLAYWRIGHT_HTML_OUTPUT_DIR' : 'env:PLAYWRIGHT_HTML_REPORT');
 else add(grab('outputFolder') ?? 'playwright-report', 'htmlReport', grab('outputFolder') ? `config:${path.basename(config)}:outputFolder` : 'default');
-if (opt('--json')) add(opt('--json'), 'jsonReport', 'cli:PLAYWRIGHT_JSON_OUTPUT_FILE');
+if (opt('--json')) add(opt('--json'), 'jsonReport', 'cli:--json');
+else if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) add(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, 'jsonReport', 'env:PLAYWRIGHT_JSON_OUTPUT_FILE');
 if (candidates.length === 0) say({ archived: false, why: 'no artefacts on disk' });
 
 const stats = statCandidates(root, candidates);
