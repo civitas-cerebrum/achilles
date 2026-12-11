@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A staged refactor takes in what lands on the base branch meanwhile.** `compliance-refactor stage` required each stage branch to start exactly at the previous stage's tip, and both the stage check and the audit diffed two-dot from that start. So a stage could not merge the person's branch (`stage-stray` / `unrecorded-change` for every file that landed there), and could not start from it once the stage before was merged (`stage-not-stacked`). A stage may now start from any commit of the base branch that holds the stage before. The stage check and the audit count only what the run changed: a path counts when it differs both from the stage's start and from the merge-base with the base branch (the local branch and its upstream). A change of the run's own outside the plan is still refused, including an edit to a file the base branch brought in.
+
 ## 0.2.5 — 2026-12-10
 
 ### Added

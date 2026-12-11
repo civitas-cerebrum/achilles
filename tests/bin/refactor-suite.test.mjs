@@ -442,9 +442,26 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   saveState();
   assert.equal(check(root, ['stage', `${R}/state.json`, '1']).status, 0);
 
+  // the person merges stage 1 and their branch moves on: stage 2 starts from it, since it holds stage 1
+  const onMain = (file, text, msg) => { git(root, 'switch', '-q', 'main'); writeFileSync(path.join(root, file), text); git(root, 'add', file); git(root, 'commit', '-q', '-m', msg); return git(root, 'rev-parse', 'HEAD'); };
+  const notes = onMain('NOTES.md', 'landed on main meanwhile\n', 'docs: a note of the person');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'Merge stage 1', `${stem}1`);
+
   // stage 2: two specs done; the third is given up after three rounds and carried to a new stage with its findings
   open(2);
   doSpec('duplicate', 7, 2);
+  // the base branch moves again and the stage takes it in: what main changed is not the stage's
+  onMain('CHANGES.md', 'later on main\n', 'docs: a change of the person');
+  git(root, 'switch', '-q', `${stem}2`);
+  git(root, 'merge', '-q', '--no-edit', 'main');
+  assert.ok(!boundary(2).kinds.includes('stage-stray'));
+  // a change of the stage's own outside the plan is still refused, also to a file main brought in
+  writeFileSync(path.join(root, 'NOTES.md'), 'edited on the stage\n');
+  git(root, 'commit', '-q', '-am', 'docs: a stray edit');
+  const strayRun = check(root, ['stage', `${R}/state.json`, '2', '--json']);
+  assert.ok(strayRun.json.findings.some((f) => f.kind === 'stage-stray' && /NOTES\.md/.test(f.text)), JSON.stringify(strayRun.json.findings));
+  writeFileSync(path.join(root, 'NOTES.md'), 'landed on main meanwhile\n');
+  git(root, 'commit', '-q', '-am', 'docs: take the stray edit back');
   doSpec('validation', 8, 2);
   giveUp('empty', 9, 2);
   assert.deepEqual(boundary(2).kinds, ['stage-unfinished']);
@@ -548,6 +565,9 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   // a stage whose branch does not start at the tip of the stage before; a stage left open; a run with no stages
   const base2 = st(2).base;
   st(2).base = st(0).head;
+  assert.ok(audit().kinds.includes('stage-not-stacked'));
+  // a commit of the base branch that does not hold the stage before is no start for a stage either
+  st(2).base = notes;
   assert.ok(audit().kinds.includes('stage-not-stacked'));
   st(2).base = base2;
   st(4).status = 'in-progress';
