@@ -259,6 +259,8 @@ const results = []
 // control injects nothing and runs without the flag.
 const mutationEnv = (m) => {
   const env = { ...process.env, E2E_MUTATION_CSS: m.css ?? '', E2E_MUTATION_INIT: m.init ?? '' }
+  // the json report is read from stdout: a redirect the shell exports would send it to a file instead
+  for (const k of ['PLAYWRIGHT_JSON_OUTPUT_FILE', 'PLAYWRIGHT_JSON_OUTPUT_NAME', 'PLAYWRIGHT_JSON_OUTPUT_DIR']) delete env[k]
   if (m.css || m.init) env.E2E_MUTATION_RUN = '1'
   else delete env.E2E_MUTATION_RUN
   return env

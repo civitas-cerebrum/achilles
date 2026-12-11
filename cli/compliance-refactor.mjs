@@ -154,7 +154,7 @@ function isFlag(p) {
 }
 
 /** Strips what only this process needs (where to seed) from a record that is written out. */
-const publicRecord = (r) => ({ ...r, tests: r.tests.map((t) => ({ ...t, entries: t.entries.map(({ bite, ...e }) => ({ ...e, seedable: !!bite })) })) });
+const publicRecord = (r) => ({ ...r, tests: r.tests.map((t) => ({ ...t, entries: t.entries.map(({ bite, noSeed, ...e }) => ({ ...e, seedable: !!bite })) })) });
 
 // ── ledger ──
 

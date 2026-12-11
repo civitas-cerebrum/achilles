@@ -3,7 +3,7 @@
 // artefacts into .achilles/runs/<runId>/ unless the Achilles reporter (or an earlier backstop)
 // already claimed exactly this candidate set. Copies only; never deletes a consumer's file.
 //
-// Usage: node archive-run.mjs <projectRoot> [--output <dir>] [--json <file>] [--trigger <label>]
+// Usage: node archive-run.mjs <projectRoot> [--output <dir>] [--html <dir>] [--json <file>] [--trigger <label>]
 // Env:   ACHILLES_ARTIFACT_RETAIN (default 5; 0 disables), ACHILLES_ARTIFACT_MAX_MB (default 512:
 //        above it, traces and videos are skipped and named)
 // Prints {"archived":false,"why":"…"} or {"archived":true,"runId","files","skipped":[…],"pruned":[…],"incomplete":bool}.
@@ -25,7 +25,9 @@ const retain = intEnv('ACHILLES_ARTIFACT_RETAIN', 5);
 if (retain === 0) say({ archived: false, why: 'ACHILLES_ARTIFACT_RETAIN=0' });
 const maxBytes = intEnv('ACHILLES_ARTIFACT_MAX_MB', 512) * 1024 * 1024;
 
-// Candidates: --output, else the config's outputDir, else test-results; the html report folder; a json report.
+// Candidates: --output, else the config's outputDir, else test-results; --html (the run's PLAYWRIGHT_HTML_REPORT),
+// else the config's html outputFolder, else playwright-report; a json report. A path outside the project is not
+// a candidate: a run that redirected its reports is never charged with what an earlier run left in the checkout.
 const config = ['playwright.config.ts', 'playwright.config.js', 'playwright.config.mjs'].map((f) => path.join(root, f)).find((f) => fs.existsSync(f));
 const configText = config ? fs.readFileSync(config, 'utf8') : '';
 const grab = (key) => new RegExp(`${key}\\s*:\\s*['"\`]([^'"\`]+)['"\`]`).exec(configText)?.[1];
@@ -33,15 +35,20 @@ const candidates = [];
 const add = (rel, kind, resolvedFrom) => {
   if (!rel) return;
   const r = path.relative(root, path.resolve(root, rel)).split(path.sep).join('/');
-  if (r === '' || r.startsWith('..') || !fs.existsSync(path.join(root, r))) return;
+  if (r === '' || r.startsWith('..') || path.isAbsolute(r) || !fs.existsSync(path.join(root, r))) return;
   if (candidates.some((c) => c.path === r || r.startsWith(`${c.path}/`))) return;
   candidates.push({ path: r, kind, resolvedFrom });
 };
 if (opt('--output')) add(opt('--output'), 'outputDir', 'cli:--output');
 else if (grab('outputDir')) add(grab('outputDir'), 'outputDir', `config:${path.basename(config)}:outputDir`);
 else add('test-results', 'outputDir', 'default');
-add(grab('outputFolder') ?? 'playwright-report', 'htmlReport', grab('outputFolder') ? `config:${path.basename(config)}:outputFolder` : 'default');
-if (opt('--json')) add(opt('--json'), 'jsonReport', 'cli:PLAYWRIGHT_JSON_OUTPUT_NAME');
+// the run's own variables come as --html / --json; the session's exported ones are in this process's environment
+const envHtml = process.env.PLAYWRIGHT_HTML_OUTPUT_DIR || process.env.PLAYWRIGHT_HTML_REPORT;
+if (opt('--html')) add(opt('--html'), 'htmlReport', 'cli:--html');
+else if (envHtml) add(envHtml, 'htmlReport', process.env.PLAYWRIGHT_HTML_OUTPUT_DIR ? 'env:PLAYWRIGHT_HTML_OUTPUT_DIR' : 'env:PLAYWRIGHT_HTML_REPORT');
+else add(grab('outputFolder') ?? 'playwright-report', 'htmlReport', grab('outputFolder') ? `config:${path.basename(config)}:outputFolder` : 'default');
+if (opt('--json')) add(opt('--json'), 'jsonReport', 'cli:--json');
+else if (process.env.PLAYWRIGHT_JSON_OUTPUT_FILE) add(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, 'jsonReport', 'env:PLAYWRIGHT_JSON_OUTPUT_FILE');
 if (candidates.length === 0) say({ archived: false, why: 'no artefacts on disk' });
 
 const stats = statCandidates(root, candidates);
