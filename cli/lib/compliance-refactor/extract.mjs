@@ -34,6 +34,8 @@ const LOCATOR_READS = {
   isChecked: 'state:checked', isEnabled: 'state:enabled', isDisabled: 'state:disabled', isEditable: 'state:editable',
   allTextContents: 'texts', allInnerTexts: 'texts', innerHTML: 'html', getAttribute: 'attribute',
 };
+// a retrying negated check is not seeded: dropping its negation passes at once while the state it waits out lasts
+const WAITS = 'a negated check that retries (a locator, the page, a poll, a Step) can be a wait for a state to end: no seed tells "never went away" from "had not gone yet"';
 const STEPS_READS = {
   getText: 'text', getCount: 'count', getInputValue: 'value', getAttribute: 'attribute', isVisible: 'visible', isPresent: 'visible',
   getAll: 'texts', getAllTexts: 'texts', getUrl: 'url', getPageText: 'pagetext', getHtml: 'html',
@@ -744,28 +746,32 @@ export class Extractor {
    * what it forbids and fails wherever the written check passes. Null with a reason when the `.not` is not
    * written in the call (an expectation kept in a variable) or is written more than once.
    */
-  unNegate(node) {
+  unNegate(cx, node) {
+    const text = cx.mod.text;
     const callee = unwrap(node.callee);
     const nots = [];
     for (let cur = isMember(callee) ? unwrap(callee.object) : null; cur && isMember(cur); cur = unwrap(cur.object)) if (propName(cur) === 'not') nots.push(cur);
     if (nots.length !== 1) return { bite: null, reason: nots.length ? 'the check is negated more than once' : 'the `.not` is not written in the check call, so no seed can drop it' };
     const n = nots[0];
-    return { bite: { start: n.object.end, end: n.end, text: '', what: '`.not` dropped: the check asserts what it forbids' } };
+    // from the `.` before `not` (a parenthesised subject ends after the node Babel reports)
+    let start = n.property.start;
+    while (start > n.object.end && text[start - 1] !== '.') start--;
+    return { bite: { start: start - 1, end: n.end, text: '', what: '`.not` dropped: the check asserts what it forbids' } };
   }
 
-  /** A Step written with `{ negated: true }`: its seed turns the option off, as dropping a `.not` does. */
+  /**
+   * A Step written with `negated` set (or set to a value the reader cannot resolve): Steps retry, so it is not seeded
+   * (see WAITS). The options are read as the reader resolves them: a literal object, a constant, a spread.
+   */
   negatedOption(cx, args) {
     for (const arg of args) {
-      const o = unwrap(arg);
-      if (!o || o.type !== 'ObjectExpression') continue;
-      for (const pr of o.properties) {
-        if (pr.type !== 'ObjectProperty' || propKeyOf(pr) !== 'negated') continue;
-        // a literal, or a constant the reader resolves: the use is replaced by `false`
-        const v = unwrap(pr.value);
-        const val = v.type === 'BooleanLiteral' ? { t: 'lit', v: v.value } : this.ev(v, { ...cx, record: false });
-        if (val.t === 'lit' && typeof val.v === 'boolean') return val.v ? { bite: { start: v.start, end: v.end, text: 'false', what: '`negated: true` turned off: the check asserts what it forbids' } } : null;
-        return { bite: null, reason: 'the Step\'s `negated` option is not a value the reader resolves, so no seed can turn it off' };
-      }
+      const n = unwrap(arg);
+      if (!n || ['StringLiteral', 'NumericLiteral', 'TemplateLiteral', 'RegExpLiteral'].includes(n.type)) continue;
+      const o = this.ev(n, { ...cx, record: false });
+      if (o.t !== 'obj') { if (n.type === 'ObjectExpression') return { bite: null, reason: WAITS }; continue; }
+      if (!o.props.has('negated')) continue;
+      const v = o.props.get('negated');
+      return v && v.t === 'lit' && v.v === false ? null : { bite: null, reason: WAITS };
     }
     return null;
   }
@@ -809,7 +815,8 @@ export class Extractor {
     // an expectation on a value already read is synchronous; one on a locator, the page, a function or a poll is awaited
     const was = cx.pos.syncExpect;
     cx.pos.syncExpect = !e.poll && !['loc', 'page', 'fn'].includes(e.subject.t);
-    try { return this.withNegation(cx, e.not && matcher !== 'toPass' ? this.unNegate(node) : null, () => this.expectOne(e, matcher, node, cx, a)); } finally { cx.pos.syncExpect = was; }
+    const neg = !e.not || matcher === 'toPass' ? null : cx.pos.syncExpect ? this.unNegate(cx, node) : { bite: null, reason: WAITS };
+    try { return this.withNegation(cx, neg, () => this.expectOne(e, matcher, node, cx, a)); } finally { cx.pos.syncExpect = was; }
   }
 
   expectOne(e, matcher, node, cx, a) {
@@ -949,7 +956,7 @@ export class Extractor {
         case 'verifyUrlContains': c('url', { target: `${on}page` }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
         case 'verifyPageTitle': c('title', { target: `${on}page` }, exp(0), 3, this.mutation(cx, N[0])); return L(undefined);
         case 'verifyPageContainsText': c('pagetext', { target: `${on}page` }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
-        case 'verifyPageNotContainsText': c('pagetext', { target: `${on}page` }, exp(0), 2, this.swap(nameNode, 'verifyPageContainsText', 'verifyPageNotContainsText swapped for verifyPageContainsText'), true); return L(undefined);
+        case 'verifyPageNotContainsText': this.withNegation(cx, { bite: null, reason: WAITS }, () => this.check(cx, node, { family: 'pagetext', target: `${on}page`, expected: exp(0), strength: 2, negated: true, guards: optional }, null)); return L(undefined);
         case 'verifyOrder': case 'verifyListOrder': c('order', tgt(), exp(2), 3, null); return L(undefined);
         default: {
           const two = a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' && typeof a[0].v === 'string' && typeof a[1].v === 'string' && this.repository(rcx.repoPath)?.has(`${a[1].v}.${a[0].v}`);
@@ -1016,7 +1023,7 @@ export class Extractor {
     let strength = exact ? 3 : N.length ? 2 : 1;
     if (fam === 'count' && !exact && a[0] && a[0].t === 'lit') { const op = { toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' }[p]; if (op) expected = `${op}${a[0].v}`; }
     if (!exact && !['toContain', 'toMatch', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual'].includes(p)) { expected = `${p}(${N.map((n, i) => expectedText(a[i], n, src)).join(', ')})`; strength = 3; }
-    this.withNegation(cx, o.not ? this.unNegate(node) : null, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, this.mutation(cx, N[0])));
+    this.withNegation(cx, o.not ? { bite: null, reason: WAITS } : null, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, this.mutation(cx, N[0])));
     return L(undefined);
   }
 

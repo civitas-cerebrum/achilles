@@ -1,7 +1,8 @@
 // compliance-refactor: a check written with `.not` passes because its subject lacks what the matcher looks for, so
 // a wrong expected value (a pattern that matches nothing, a text no page shows) leaves it passing and the seeded run
-// stays green. Its seed is the check with the `.not` dropped; a negated Step is swapped for its positive Step, and a
-// Step's `{ negated: true }` is turned off.
+// stays green. A negated check on a value (read once, not retried) is seeded with the `.not` dropped. A negated check
+// that retries (a locator, the page, a poll, a Step) is not seeded, with that reason: it may be a wait for a state to
+// end, and dropping the negation passes at once while the state still lasts.
 // The live tests run each seed with the real runner and require the test to go red at the check.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -66,7 +67,15 @@ test('NEG-0012 · a .not on its own line', async () => {
     .not
     .toMatch(/\\{\\w+\\}/);
 });
+test('NEG-0013 · a parenthesised expectation', async () => {
+  (expect(contract().text)).not.toContain('{');
+});
 `;
+// the page checks a seed may un-negate: values read once from the page
+const SEEDED_PAGE = /a read with|a visibility read|a Steps visibility read/;
+const WAITS = /can be a wait for a state to end/;
+/** A negated check that retries is not seeded: every page check but the reads, and a poll. */
+const retries = (spec, title) => (spec === PAGES ? !SEEDED_PAGE.test(title) : /polled/.test(title));
 
 // locator, page and Steps checks: a page set from HTML
 const HTML = "<title></title><h1 data-testid=\"heading\">Tasks</h1><input id=\"name\" value=\"Ann\"><a id=\"link\" class=\"btn primary\" href=\"/x\" style=\"color: rgb(255, 0, 0)\">go</a><div id=\"gone\" style=\"display:none\">x</div><input type=\"checkbox\" id=\"box\"><button id=\"off\" disabled>off</button><input id=\"ro\" readonly value=\"fixed\"><ul><li>a</li><li>b</li></ul><p id=\"far\" style=\"position:absolute;top:9000px\">far</p>";
@@ -121,7 +130,7 @@ const hasChromium = (() => {
   try { return spawnSync(process.execPath, ['-e', "process.exit(require('fs').existsSync(require('@playwright/test').chromium.executablePath())?0:1)"], { cwd: REPO, encoding: 'utf8' }).status === 0; } catch { return false; }
 })();
 
-test('every negated check is seeded by dropping its .not (or swapping a negated Step), on the check\'s own lines', () => {
+test('a negated value check is seeded by dropping its .not, on its own lines; a negated check that retries is not seeded, as it may be a wait', () => {
   for (const spec of [VALUES, PAGES]) {
     const root = project(spec);
     try {
@@ -131,11 +140,14 @@ test('every negated check is seeded by dropping its .not (or swapping a negated 
         const cs = checksOf(t);
         assert.equal(cs.length, 1, `${t.title}: one check`);
         const c = cs[0];
+        if (retries(spec, t.title)) {
+          assert.equal(c.bite, undefined, `${t.title}: a retrying negated check is not seeded`);
+          assert.match(c.noSeed, WAITS, t.title);
+          continue;
+        }
         assert.ok(c.bite, `${t.title}: the check is seeded`);
         const after = seeded(spec, c.bite).split('\n').slice(c.bite.line - 1, c.bite.endLine).join('\n');
-        if (t.title.includes('verifyPageNotContainsText')) assert.match(after, /steps\.verifyPageContainsText\('Done'\)/);
-        else if (t.title.includes('toBeFalsy')) assert.match(after, /\)\.toBeTruthy\(\)/);
-        else if (t.title.includes('negated: true')) assert.match(after, /negated: false/);
+        if (t.title.includes('toBeFalsy')) assert.match(after, /\)\.toBeTruthy\(\)/);
         else {
           assert.equal(c.bite.text, '', `${t.title}: the seed drops text`);
           assert.equal(spec.slice(c.bite.start, c.bite.end).replace(/\s+/g, ''), '.not', `${t.title}: the seed drops the .not`);
@@ -147,25 +159,46 @@ test('every negated check is seeded by dropping its .not (or swapping a negated 
 });
 
 test('a negated check no seed can un-negate is not seeded, and says why', () => {
-  const spec = "import { test, expect } from './fixtures/base';\ntest('NEG-0201 · kept in a variable', async () => {\n  const forbidden = expect('abc').not;\n  forbidden.toContain('z');\n});\ntest('NEG-0202 · negated by a variable', async ({ steps }) => {\n  await steps.verifyPageHtmlContains('<b>', { negated: process.env.ESCAPED !== '0' });\n});\n";
+  const spec = "import { test, expect } from './fixtures/base';\ntest('NEG-0201 · kept in a variable', async () => {\n  const forbidden = expect('abc').not;\n  forbidden.toContain('z');\n});\ntest('NEG-0202 · negated by a variable', async ({ steps }) => {\n  await steps.verifyPageHtmlContains('<b>', { negated: process.env.ESCAPED !== '0' });\n});\ntest('NEG-0203 · options held in a constant', async ({ steps }) => {\n  const NOT = { negated: true };\n  await steps.verifyTextContains('heading', 'TasksPage', 'Done', NOT);\n});\n";
   const root = project(spec);
   try {
     const r = recordOf(root);
-    const [kept, flag] = r.tests.map((t) => checksOf(t)[0]);
+    const [kept, flag, constant] = r.tests.map((t) => checksOf(t)[0]);
     assert.equal(kept.bite, undefined);
     assert.match(kept.noSeed, /`\.not` is not written in the check call/);
-    assert.equal(flag.bite, undefined);
-    assert.match(flag.noSeed, /`negated` option is not a value the reader resolves/);
+    for (const c of [flag, constant]) { assert.equal(c.bite, undefined); assert.match(c.noSeed, WAITS); }
     // the seeded run carries the reason into the proof, and a test with nothing seeded is not shown
     const res = biteCheck({ root, rel: SPEC, record: r, green: new Set(r.tests.map((t) => t.key)), runner: 'false', backupDir: path.join(root, '.seed-backup') });
-    assert.deepEqual(res.tests.map((t) => t.checks.map((c) => [c.result, c.what])), [[['not-seeded', kept.noSeed]], [['not-seeded', flag.noSeed]]]);
+    assert.deepEqual(res.tests.map((t) => t.checks.map((c) => [c.result, c.what])), [[['not-seeded', kept.noSeed]], [['not-seeded', flag.noSeed]], [['not-seeded', constant.noSeed]]]);
     assert.equal(res.ok, true);
     assert.deepEqual(res.summary.notShown, r.tests.map((t) => t.key));
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('live: a negated check that waits out a state is not seeded, so a proof of it is not failed by a seed that passes at once', { skip: !hasChromium && 'no Playwright Chromium installed', timeout: 600000 }, () => {
+  const spec = `import { test, expect } from './fixtures/base';
+const HTML = '<div id="spin">loading</div><button id="b" disabled>go</button><p id="t">-</p><script>setTimeout(() => { document.getElementById("spin").style.display = "none"; document.getElementById("b").disabled = false; document.getElementById("t").textContent = "Ready"; }, 1500)</script>';
+test('NEG-0301 · the spinner goes away, then the text is read', async ({ page }) => {
+  await page.setContent(HTML);
+  await expect(page.locator('#spin')).not.toBeVisible({ timeout: 5000 });
+  await expect(page.locator('#b')).not.toBeDisabled();
+  expect(await page.locator('#t').textContent()).toBe('Ready');
+});
+`;
+  const root = project(spec);
+  try {
+    const r = recordOf(root);
+    const st = standings(r, runSpec({ root, target: SPEC }));
+    assert.deepEqual(st.map((s) => s.standing), ['green']);
+    const res = biteCheck({ root, rel: SPEC, record: r, green: new Set(st.map((s) => s.key)), backupDir: path.join(root, '.seed-backup') });
+    assert.deepEqual(res.tests[0].checks.map((c) => c.result), ['not-seeded', 'not-seeded', 'bites']);
+    assert.match(res.tests[0].checks[0].what, WAITS);
+    assert.equal(res.ok, true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 for (const [name, spec, skip] of [['value', VALUES, false], ['locator, page and Steps', PAGES, !hasChromium && 'no Playwright Chromium installed']]) {
-  test(`live: each negated ${name} check turns its test red at the check when seeded`, { skip, timeout: 600000 }, () => {
+  test(`live: each seeded negated ${name} check turns its test red at the check; the retrying ones are not seeded`, { skip, timeout: 600000 }, () => {
     const root = project(spec);
     try {
       const r = recordOf(root);
@@ -173,7 +206,8 @@ for (const [name, spec, skip] of [['value', VALUES, false], ['locator, page and 
       const st = standings(r, run);
       assert.deepEqual(st.filter((s) => s.standing !== 'green'), [], `every test passes as written: ${run.error || ''}`);
       const res = biteCheck({ root, rel: SPEC, record: r, green: new Set(st.map((s) => s.key)), backupDir: path.join(root, '.seed-backup') });
-      const bad = res.tests.filter((t) => !t.shown || t.checks.some((c) => c.result !== 'bites')).map((t) => `${t.title}: ${JSON.stringify(t.checks)}`);
+      const want = (t) => (retries(spec, t.title) ? 'not-seeded' : 'bites');
+      const bad = res.tests.filter((t) => t.checks.some((c) => c.result !== want(t)) || t.shown !== (want(t) === 'bites')).map((t) => `${t.title}: ${JSON.stringify(t.checks)}`);
       assert.deepEqual(bad, []);
       assert.equal(res.ok, true);
       assert.equal(readFileSync(path.join(root, SPEC), 'utf8'), spec, 'the spec is put back');
