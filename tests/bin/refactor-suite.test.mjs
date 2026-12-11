@@ -638,6 +638,23 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   git(root, 'switch', '-q', `${stem}4`);
   assert.match(stageFiles(), /playwright\.config\.ts/);
   assert.ok(audit().kinds.includes('unrecorded-change'));
+  // a stage fast-forwarded onto the base branch that merged it can no longer tell its changes from the person's
+  const stage4 = git(root, 'rev-parse', 'HEAD');
+  git(root, 'merge', '-q', '--ff-only', 'main');
+  const onBase = check(root, ['stage', `${R}/state.json`, '4', '--json']).json.findings.map((f) => f.kind);
+  assert.ok(onBase.includes('stage-on-base'), onBase.join());
+  assert.match(stageFiles(), /playwright\.config\.ts/);
+  git(root, 'reset', '-q', '--hard', stage4);
+  // a stage the person squash-merged, then merged back in, still owns its stray
+  git(root, 'switch', '-q', 'main');
+  git(root, 'reset', '-q', '--hard', 'HEAD^');
+  git(root, 'merge', '-q', '--squash', `${stem}4`);
+  git(root, 'commit', '-q', '-m', 'Squash stage 4');
+  git(root, 'push', '-q', '--force', 'origin', 'main');
+  git(root, 'switch', '-q', `${stem}4`);
+  git(root, 'merge', '-q', '--no-edit', 'main');
+  assert.match(stageFiles(), /playwright\.config\.ts/);
+  assert.doesNotMatch(stageFiles(), /PUBLISHED\.md/);
   rmSync(origin, { recursive: true, force: true });
 });
 

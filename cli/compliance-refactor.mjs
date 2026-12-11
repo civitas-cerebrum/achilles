@@ -451,6 +451,7 @@ function auditCmd(root, a) {
     for (const p of ownChanges(root, state, last, 'HEAD')) all.add(p);
     return (ownRun = [...all]);
   };
+  const prefix = tryGit(root, 'rev-parse', '--show-prefix') || '';
   if (!shape.length) {
     const base = state.base.commit;
     // the committed content of the done files that is still what the tree holds, linted in one run
@@ -534,7 +535,7 @@ function auditCmd(root, a) {
       }
       if (['restored', 'skipped', 'left'].includes(f.status)) {
         if (!f.reason) no('reason-missing', f.status, 'a file that was not refactored is named with the reason');
-        if (blobAt(root, base, f.path) !== blobAt(root, headSha, f.path) && runChanges().includes(`${tryGit(root, 'rev-parse', '--show-prefix') || ''}${f.path}`)) no('not-restored', f.path, `the file is recorded as ${f.status} and differs from the commit the run started from`);
+        if (blobAt(root, base, f.path) !== blobAt(root, headSha, f.path) && runChanges().includes(`${prefix}${f.path}`)) no('not-restored', f.path, `the file is recorded as ${f.status} and differs from the commit the run started from`);
         continue;
       }
       if (f.status !== 'done') continue; // pending and in-flight files are not claimed
@@ -770,7 +771,7 @@ function changedBetween(root, from, to) {
 
 /**
  * The base branch a stage may take in: its upstream when it has one (what the person published), else the local
- * branch. A commit only on a local branch the run could have written is not taken as the person's.
+ * branch. With an upstream, a commit only on the local copy is the run's; with none, the local branch is the person's.
  */
 function baseRefs(root, state) {
   const b = state.base && state.base.branch;
@@ -780,40 +781,34 @@ function baseRefs(root, state) {
   return gitOk(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${b}`) ? [`refs/heads/${b}`] : [];
 }
 
-/**
- * The newest commit of the base branch the branch took in between `from` and `to`, read from the branch's own
- * history (the second parents of its merges), never from where the base branch is now: the person merging the
- * stage later changes nothing. A merge of anything else, or of a base branch that already held the stage's own
- * work, is not a taking-in.
- */
-function takenIn(root, state, from, to) {
-  const refs = baseRefs(root, state);
-  if (!refs.length) return null;
-  const chain = (tryGit(root, 'rev-list', '--first-parent', '--reverse', `${from}..${to}`) || '').split('\n').filter(Boolean);
-  let took = null;
-  for (const c of chain) {
-    for (const p of (tryGit(root, 'rev-list', '--parents', '-n', '1', c) || '').split(' ').slice(2)) {
-      if (!refs.some((r) => gitOk(root, 'merge-base', '--is-ancestor', p, r))) continue;
-      if (chain[0] !== c && gitOk(root, 'merge-base', '--is-ancestor', chain[0], p)) continue;
-      took = p;
-    }
-  }
-  return took;
-}
+const lines = (t) => (t || '').split('\n').filter(Boolean);
 
 /**
- * The paths (from the repository root) a branch changed itself between `from` and `to`: those that differ from
- * `from` and from the newest base-branch commit it merged in. What the merge brought is the base branch's; a change
- * of the branch's own, before or after the merge, also to a file the base branch brought in, still differs from both.
+ * What a branch changed itself between `from` and `to` (paths from the repository root), read from its own history:
+ * the paths its own commits touched, and what its merges of the base branch hold that neither side had (a change made
+ * in the merge). A merge of anything else is the branch's own change. Only paths that still differ from `from` count.
+ * `onBase` is set when the branch's first-parent line runs along the base branch (a fast-forward onto it): its own
+ * commits then cannot be told from the base branch's, and every change since `from` is counted.
  */
-function ownChanges(root, state, from, to) {
-  const diff = (a, b) => (tryGit(root, 'diff', '--name-only', '--no-renames', a, b) || '').split('\n').filter(Boolean);
-  const changed = diff(from, to);
-  const took = takenIn(root, state, from, to);
-  if (!took) return changed;
-  const since = new Set(diff(took, to));
-  return changed.filter((p) => since.has(p));
+function ownHistory(root, state, from, to) {
+  const changed = lines(tryGit(root, 'diff', '--name-only', '--no-renames', from, to));
+  const refs = baseRefs(root, state);
+  const merges = lines(tryGit(root, 'rev-list', '--first-parent', '--merges', '--parents', `${from}..${to}`)).map((l) => l.split(' '));
+  const intake = (p) => refs.some((r) => gitOk(root, 'merge-base', '--is-ancestor', p, r));
+  if (!refs.length || !merges.some(([, , ...ps]) => ps.some(intake))) return { changed, onBase: false };
+  const chain = lines(tryGit(root, 'rev-list', '--first-parent', `${from}..${to}`));
+  const along = new Set(refs.flatMap((r) => lines(tryGit(root, 'rev-list', '--first-parent', `${from}..${r}`))));
+  if (chain.some((c) => along.has(c))) return { changed, onBase: true };
+  const own = new Set(lines(tryGit(root, 'log', '--first-parent', '--no-merges', '--name-only', '--no-renames', '--format=', `${from}..${to}`)));
+  for (const [c, first, ...ps] of merges) {
+    const diff = (a) => lines(tryGit(root, 'diff', '--name-only', '--no-renames', a, c));
+    // what the merge holds that its first parent and every base-branch commit it took in lack
+    const sides = ps.filter(intake).map((p) => new Set(diff(p)));
+    for (const f of diff(first)) if (sides.every((x) => x.has(f))) own.add(f);
+  }
+  return { changed: changed.filter((f) => own.has(f)), onBase: false };
 }
+const ownChanges = (root, state, from, to) => ownHistory(root, state, from, to).changed;
 
 /** A repository path relative to the project root (`../…` when it is outside the project). */
 const fromTop = (root, p) => { const top = tryGit(root, 'rev-parse', '--show-prefix') || ''; return path.posix.relative(top.replace(/\/$/, '') || '.', p); };
@@ -845,7 +840,9 @@ function stageFindings(root, state, plan, st, { runDir }) {
   const fromBase = expected && gitOk(root, 'merge-base', '--is-ancestor', expected, st.base) && baseRefs(root, state).some((r) => gitOk(root, 'merge-base', '--is-ancestor', st.base, r));
   if (expected && full(st.base) !== expected && !fromBase) bad('stage-not-stacked', `stage ${n} starts at ${st.base.slice(0, 10)}, ${prev ? `stage ${prev.n} ends at` : 'the run started from'} ${expected.slice(0, 10)}`, `a stage branch starts at the tip of the stage before (stage 0 at the commit the run started from), or at a commit of ${state.base.branch} that holds it, so it carries only its own work`);
   if (prev && prev.head && !gitOk(root, 'merge-base', '--is-ancestor', prev.head, tip)) bad('stage-not-stacked', `stage ${prev.n} ends at ${prev.head.slice(0, 10)}, which stage ${n} does not hold`, 'a stage starts from the tip of the stage before, so its pull request carries only its own commits on top');
-  const changed = ownChanges(root, state, st.base, tip).map((p) => fromTop(root, p));
+  const own = ownHistory(root, state, st.base, tip);
+  if (own.onBase) bad('stage-on-base', st.branch, `the branch's own line runs along ${state.base.branch} (a fast-forward onto it): what the stage changed cannot be told from what ${state.base.branch} brought, so every change since the stage's start is counted`, `take ${state.base.branch} in with \`git merge --no-ff\`: reset the stage branch to its last own commit and merge again`);
+  const changed = own.changed.map((p) => fromTop(root, p));
   const files = new Map(state.files.map((f) => [f.path, f]));
   const allowed = new Set(st.kind === 'retire' ? [BASELINE_FILE] : [BASELINE_FILE, INDEX_FILE, '.gitignore']);
   if (st.kind === 'shared') {
