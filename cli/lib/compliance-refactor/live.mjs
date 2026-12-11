@@ -126,7 +126,7 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
         };
         let { result, detail } = seedOnce();
         // a presence check swapped for its opposite that passes too: the element came and went, which proves nothing
-        if (result === 'survives' && c.bite.transient) { row.checks.push({ text: c.text, line: c.bite.line ?? c.line, result: 'not-seeded', what: TRANSIENT }); continue; }
+        if (result === 'survives' && c.bite.transient) { row.checks.push({ text: c.text, line: c.bite.line ?? c.line, result: 'not-seeded', what: TRANSIENT, transient: true }); continue; }
         // a run that failed before it reached the seeded check, or reported nothing, says nothing about the
         // check: it is run once more, and the second result stands (a check that survives is never run again)
         let retried = false;
@@ -148,3 +148,23 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
     ok: !all.some((c) => c.result === 'survives' || c.result === 'red-elsewhere' || c.result === 'no-result'),
   };
 }
+
+/**
+ * The presence checks whose seeded absence passed too (transient): the element showed and then went away, as a toast
+ * that closes itself does, or the check read the page before the action took the element away. Only the test's
+ * author can tell, so each one needs its own claim (`unseeded` with the test and the check's line, and a reason),
+ * whatever else turned the test red; without one the proof fails.
+ */
+export function transientClaims(seeded, green, claims) {
+  const out = { failures: [], notes: [], waived: [] };
+  for (const t of seeded.tests) for (const c of t.checks.filter((x) => x.transient)) {
+    if (!green.has(t.key)) continue;
+    const waived = ((claims && claims.unseeded) || []).find((u) => u.test === t.key && Number(u.line) === c.line && String(u.reason || '').length >= 15);
+    if (waived) {
+      out.waived.push({ test: t.key, line: c.line, reason: waived.reason });
+      out.notes.push(`the presence check at line ${c.line} of ${t.key} passed its seeded absence too: ${waived.reason} (the reviewer decides whether that holds)`);
+    } else out.failures.push(`the presence check at line ${c.line} of ${t.key} passed its seeded absence too: the element showed and then went away, as a toast that closes itself does, or the check read the page before the action took it away. Find the element by its text ({ strategy: 'text', text }) so the seed changes the text, or state in the claims (unseeded, with "test" and "line") why it goes away by itself`);
+  }
+  return out;
+}
+

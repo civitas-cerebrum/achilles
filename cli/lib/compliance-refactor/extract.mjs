@@ -806,7 +806,7 @@ export class Extractor {
     }
     if (n.type === 'ObjectExpression') for (const pr of n.properties) {
       const k = propKeyOf(pr);
-      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type !== 'NumericLiteral') { const pv = this.ev(pr.value, { ...cx, record: false }); if (pv.t === 'lit' && typeof pv.v === 'number') return { start: pr.value.start, end: pr.value.end, text: String(pv.v + (k === 'exactly' ? 1 : 100000)), what: `${k} ${pv.v} raised` }; }
+      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type !== 'NumericLiteral') { const pv = this.ev(pr.value, { ...cx, record: false }); if (pv.t === 'lit' && typeof pv.v === 'number') { const t = String(pv.v + (k === 'exactly' ? 1 : 100000)); return pr.shorthand ? { start: pr.start, end: pr.end, text: `${k}: ${t}`, what: `${k} ${pv.v} raised` } : { start: pr.value.start, end: pr.value.end, text: t, what: `${k} ${pv.v} raised` }; } }
       if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: String(v.value + (k === 'exactly' ? 1 : 100000)), what: `${k} ${v.value} raised` }; }
       if (pr.type === 'ObjectProperty' && ['lessThan', 'atMost', 'max'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: '0', what: `${k} ${v.value} lowered to 0` }; }
     }
@@ -851,12 +851,15 @@ export class Extractor {
       if (!v || v.t !== 'obj') continue;
       const strategy = v.props.get('strategy');
       if (!strategy || strategy.t !== 'lit') continue;
-      const key = strategy.v === 'text' ? (v.props.has('text') ? 'text' : 'value') : strategy.v === 'attribute' ? 'value' : null;
-      if (!key || !v.props.has(key)) continue;
+      const set = (k) => v.props.has(k) && !(v.props.get(k).t === 'lit' && v.props.get(k).v == null);
+      const key = strategy.v === 'text' ? (set('text') ? 'text' : 'value') : strategy.v === 'attribute' ? 'value' : null;
+      if (!key || !set(key)) continue;
       const o = unwrap(n);
       if (o.type === 'ObjectExpression') {
         const pr = o.properties.find((x) => x.type === 'ObjectProperty' && propKeyOf(x) === key);
-        return pr ? this.textFinder(cx, pr.value) : null;
+        const m = pr ? this.textFinder(cx, pr.value) : null;
+        // `{ text }` shorthand: the key is the value, so the whole property is written out
+        return m && pr.shorthand ? { ...m, start: pr.start, end: pr.end, text: `${key}: ${m.text}` } : m;
       }
       if (!isStatic(v) || typeof toJs(v)[key] !== 'string') return null;
       const js = toJs(v);
@@ -1034,10 +1037,10 @@ export class Extractor {
     const N = node.arguments;
     const src = (n) => this.src(cx, n);
     if (p === 'ifVisible') return { ...o, optional: true };
-    if (p === 'last' || p === 'random') return { ...o, target: `${o.target}[${p}]` };
-    if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? o : { ...o, target: `${o.target}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
-    if (p === 'byAttribute') return { ...o, target: `${o.target}[filter=${N.map((n, i) => expectedText(a[i], n, src)).join(',')}]` };
-    if (p === 'first') return { ...o, first: true };
+    if (p === 'last' || p === 'random') return { ...o, target: `${o.target}[${p}]`, textNode: null };
+    if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? { ...o, textNode: null } : { ...o, textNode: null, target: `${o.target}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
+    if (p === 'byAttribute') return { ...o, textNode: null, target: `${o.target}[filter=${N.map((n, i) => expectedText(a[i], n, src)).join(',')}]` };
+    if (p === 'first') return { ...o, first: true, textNode: null };
     if (['byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]`, textNode: N[0] } : o;
     const guards = o.optional ? ['optional'] : undefined;
     const t = { target: o.target, ref: o.ref };

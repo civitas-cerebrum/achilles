@@ -55,7 +55,7 @@ import { Extractor, RECORD_VERSION } from './lib/compliance-refactor/extract.mjs
 import { compareRecords, renderComparison } from './lib/compliance-refactor/compare.mjs';
 import { buildLedger } from './lib/compliance-refactor/ledger.mjs';
 import { checkPlan, renderPlan, NOT_A_PERSON, STAGE_SIZE, byRule } from './lib/compliance-refactor/plan.mjs';
-import { runSpec, standings, biteCheck, DEFAULT_RUNNER } from './lib/compliance-refactor/live.mjs';
+import { runSpec, standings, biteCheck, transientClaims, DEFAULT_RUNNER } from './lib/compliance-refactor/live.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOC = 'skills/achilles-orchestrator/workflows/refactor-suite.md';
@@ -392,6 +392,9 @@ function proveCmd(root, a) {
       const waived = (claims.unseeded || []).find((u) => u.test === k && String(u.reason || '').length >= 15);
       if (waived) { seeded.waived = [...(seeded.waived || []), { test: k, reason: waived.reason }]; notes.push(`no failure was induced for ${k}: ${waived.reason} (the reviewer decides whether that holds)`); } else failures.push(`no seeded wrong expectation turned ${k} red: ${seeded.tests.find((t) => t.key === k)?.reason || 'none of its checks could be seeded'}; write the expectation as a literal or a constant in the test, or state in the claims (unseeded) why no failure can be induced`);
     }
+    const tr = transientClaims(seeded, green, claims);
+    if (tr.waived.length) seeded.waived = [...(seeded.waived || []), ...tr.waived];
+    notes.push(...tr.notes); failures.push(...tr.failures);
     const unseeded = seeded.tests.flatMap((t) => (green.has(t.key) ? t.checks.filter((c) => c.result === 'not-seeded').map((c) => `${t.key}: ${c.text} (${c.what})`) : []));
     if (unseeded.length) notes.push(`${unseeded.length} check(s) were not seeded and are the reviewer's to judge: ${unseeded.slice(0, 8).join('; ')}`);
     if (!seeded.ok) failures.push(`a seeded wrong expectation did not turn its test red at the check: ${seeded.tests.flatMap((t) => t.checks.filter((c) => ['survives', 'red-elsewhere', 'no-result'].includes(c.result)).map((c) => `${t.key} ${c.result} (${c.text})`)).slice(0, 6).join('; ')}`);

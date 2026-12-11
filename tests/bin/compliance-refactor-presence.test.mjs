@@ -10,7 +10,7 @@ import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'nod
 import path from 'node:path';
 import { test } from 'node:test';
 import { Extractor, TRANSIENT } from '../../cli/lib/compliance-refactor/extract.mjs';
-import { biteCheck, runSpec, standings } from '../../cli/lib/compliance-refactor/live.mjs';
+import { biteCheck, runSpec, standings, transientClaims } from '../../cli/lib/compliance-refactor/live.mjs';
 import { REPO, tempRoot } from './spec-lint-helpers.mjs';
 
 const SPEC = 'tests/e2e/toast.spec.ts';
@@ -44,9 +44,13 @@ const TESTS = [
   ['a heading under the attribute strategy with a text it ignores', "await steps.verifyPresence('heading', 'TasksPage', { strategy: 'attribute', attribute: 'data-testid', value: 'heading', text: 'zzz' });", 'bites'],
   // an absence that passed before the element showed is a weak check: its swap that passes still survives
   ['an absence checked before the element shows', "await steps.verifyAbsence('late', 'TasksPage');", 'survives'],
+  ['a toast found by a text written as a shorthand', "const text = 'Template uploaded';\n  await steps.verifyPresence('toast', 'TasksPage', { strategy: 'text', text });", 'bites'],
+  // first() and nth() reset the library's resolution options: the text no longer finds the element
+  ['a fluent toast whose text first() sets aside', "await steps.on('toast', 'TasksPage').byText('Template uploaded').first().verifyPresence();", 'not-seeded'],
+  ['a toast found by its value, the text left undefined', "await steps.verifyPresence('toast', 'TasksPage', { strategy: 'text', text: undefined, value: 'Template uploaded' });", 'bites'],
 ];
 /** What the seed of each check is: the finder changed, or a swap for the opposite (transient for presence). */
-const SEED = ['finder', 'finder', 'finder', 'transient', 'transient', 'transient', 'finder', 'finder', 'finder', 'transient', 'transient', 'finder', 'swap'];
+const SEED = ['finder', 'finder', 'finder', 'transient', 'transient', 'transient', 'finder', 'finder', 'finder', 'transient', 'transient', 'finder', 'swap', 'finder', 'transient', 'finder'];
 const SPEC_TEXT = `import { test, expect } from './fixtures/base';
 const HTML = ${JSON.stringify(HTML)};
 ${TESTS.map(([title, body], i) => `test('TOAST-${String(1 + i).padStart(4, '0')} · ${title}', async ({ page, steps }) => {\n  await page.setContent(HTML);\n  await page.click('#save');\n  ${body}\n});\n`).join('')}`;
@@ -112,5 +116,16 @@ test('live: a toast check found by its text seeds red at the check; a swap that 
     assert.equal(res.ok, false);
     assert.deepEqual(res.summary.notShown.map((k) => r.tests.find((t) => t.key === k).title), TESTS.filter(([, , w]) => w !== 'bites').map(([title], i) => title).map((title) => `TOAST-${String(TESTS.findIndex(([x]) => x === title) + 1).padStart(4, '0')} · ${title}`));
     assert.equal(readFileSync(path.join(root, SPEC), 'utf8'), SPEC_TEXT, 'the spec is put back');
+    // each transient survivor needs its own claim, also in a test another check turned red
+    const transients = res.tests.flatMap((t) => t.checks.filter((c) => c.transient).map((c) => ({ test: t.key, line: c.line })));
+    assert.equal(transients.length, TESTS.filter(([, , w], i) => w === 'not-seeded').length);
+    const green = new Set(r.tests.map((t) => t.key));
+    assert.equal(transientClaims(res, green, {}).failures.length, transients.length);
+    const claims = { unseeded: transients.map((x) => ({ ...x, reason: 'the success toast closes itself after a few seconds' })) };
+    const ok = transientClaims(res, green, claims);
+    assert.deepEqual([ok.failures, ok.waived.length], [[], transients.length]);
+    // a claim for the test but not the line, or with no reason, does not cover it
+    assert.equal(transientClaims(res, green, { unseeded: transients.map((x) => ({ test: x.test, reason: 'the success toast closes itself' })) }).failures.length, transients.length);
+    assert.equal(transientClaims(res, green, { unseeded: transients.map((x) => ({ ...x, reason: 'toast' })) }).failures.length, transients.length);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
