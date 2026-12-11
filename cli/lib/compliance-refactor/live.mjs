@@ -107,7 +107,7 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
       const checks = t.entries.filter((e) => e.type === 'check');
       if (!green.has(t.key)) { row.reason = 'the test does not pass, so a seeded failure would show nothing'; continue; }
       const seedable = checks.filter((c) => c.bite);
-      for (const c of checks.filter((x) => !x.bite)) row.checks.push({ text: c.text, line: c.line, result: 'not-seeded', what: c.via.length ? `the check is in ${c.via.join(' → ')}` : c.guards.length ? `the check runs under ${c.guards.join(', ')}` : 'the expectation is not a literal in the test body' });
+      for (const c of checks.filter((x) => !x.bite)) row.checks.push({ text: c.text, line: c.line, result: 'not-seeded', what: c.via.length ? `the check is in ${c.via.join(' → ')}` : c.guards.length ? `the check runs under ${c.guards.join(', ')}` : c.noSeed || 'the expectation is not a literal in the test body' });
       if (!seedable.length) { row.reason = checks.length ? 'no check of the test compares with a literal written in the test body' : 'the test has no check'; continue; }
       for (const c of max > 0 ? seedable.slice(-max) : seedable) {
         const seedOnce = () => {
