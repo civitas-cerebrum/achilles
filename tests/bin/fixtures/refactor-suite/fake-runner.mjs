@@ -7,7 +7,8 @@
 // FAKE_RUNNER_RED      comma-separated title fragments of tests that fail in every run
 // FAKE_RUNNER_VACUOUS  a fragment: a changed line containing it does not fail (a check that cannot fail)
 // FAKE_RUNNER_STUMBLE  once | always: the first (or every) single-test run fails on the line after the title,
-//                      before any check (an application that was slow to answer)
+//                      before any check (an application that was slow to answer); any other value is a fragment:
+//                      the first single-test run with a changed line containing it stumbles
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
@@ -30,7 +31,9 @@ lines.forEach((l, i) => {
 tests.forEach((t, i) => { t.end = i + 1 < tests.length ? tests[i + 1].line - 1 : lines.length; });
 
 const stumbled = path.join(dir, 'stumbled');
-const stumble = lineArg && (process.env.FAKE_RUNNER_STUMBLE === 'always' || (process.env.FAKE_RUNNER_STUMBLE === 'once' && !existsSync(stumbled)));
+const how = process.env.FAKE_RUNNER_STUMBLE || '';
+const aimed = how && !['once', 'always'].includes(how) ? lines.some((l, i) => l !== reference[i] && l.includes(how)) : how === 'once';
+const stumble = lineArg && (how === 'always' || (aimed && !existsSync(stumbled)));
 if (stumble) writeFileSync(stumbled, '');
 
 const specs = [];

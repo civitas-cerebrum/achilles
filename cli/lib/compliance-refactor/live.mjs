@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { TRANSIENT } from './extract.mjs';
 
 export const DEFAULT_RUNNER = 'npx playwright test';
 export const DEFAULT_RUN_TIMEOUT_MS = 540000;
@@ -128,6 +129,8 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
         // check: it is run once more, and the second result stands (a check that survives is never run again)
         let retried = false;
         if (result === 'red-elsewhere' || result === 'no-result') { retried = true; ({ result, detail } = seedOnce()); }
+        // (after the retry) a presence check swapped for its opposite that passes too: the element came and went, which proves nothing
+        if (result === 'survives' && c.bite.transient) { row.checks.push({ text: c.text, line: c.bite.line ?? c.line, result: 'not-seeded', what: TRANSIENT, transient: true, ...(retried ? { retried: true } : {}) }); continue; }
         row.checks.push({ text: c.text, line: c.bite.line ?? c.line, result, what: c.bite.what, ...(detail ? { detail } : {}), ...(retried ? { retried: true } : {}) });
       }
       row.shown = row.checks.some((c) => c.result === 'bites');
@@ -145,3 +148,23 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
     ok: !all.some((c) => c.result === 'survives' || c.result === 'red-elsewhere' || c.result === 'no-result'),
   };
 }
+
+/**
+ * The presence checks whose seeded absence passed too (transient): the element showed and then went away, as a toast
+ * that closes itself does, or the check read the page before the action took the element away. Only the test's
+ * author can tell, so each one needs its own claim (`unseeded` with the test and the check's line, and a reason),
+ * whatever else turned the test red; without one the proof fails.
+ */
+export function transientClaims(seeded, green, claims) {
+  const out = { failures: [], notes: [], waived: [] };
+  for (const t of seeded.tests) for (const c of t.checks.filter((x) => x.transient)) {
+    if (!green.has(t.key)) continue;
+    const waived = ((claims && claims.unseeded) || []).find((u) => u.test === t.key && Number(u.line) === c.line && String(u.reason || '').length >= 15);
+    if (waived) {
+      out.waived.push({ test: t.key, line: c.line, reason: waived.reason });
+      out.notes.push(`the presence check at line ${c.line} of ${t.key} passed its seeded absence too: ${waived.reason} (the reviewer decides whether that holds)`);
+    } else out.failures.push(`the presence check at line ${c.line} of ${t.key} passed its seeded absence too: the element showed and then went away, as a toast that closes itself does, or the check read the page before the action took it away. If it is a message the action brings up and that closes itself, find it by its text in the check itself ({ strategy: 'text', text }, or .byText(…) in the check's own chain with no later first/nth/random/byAttribute), so the seed waits for a text that never shows, or state in the claims (unseeded, with "test" and the "line" this proof names) why it goes away by itself; if the action takes it away, the check reads the page before the action and is to be rewritten`);
+  }
+  return out;
+}
+

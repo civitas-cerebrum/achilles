@@ -35,6 +35,10 @@ const LOCATOR_READS = {
   allTextContents: 'texts', allInnerTexts: 'texts', innerHTML: 'html', getAttribute: 'attribute',
 };
 // a retrying negated check is not seeded: dropping its negation passes at once while the state it waits out lasts
+// a presence check seeded with absence: the check saw the element, and an element that shows only for a while (a
+// toast that closes itself) passes the absence too, by waiting, so a seed that survives says only that it went away
+export const TRANSIENT = 'the check was seeded with absence, which passed too: the element showed (the check saw it) and then went away by itself, as a toast that closes itself does, so absence passes by waiting and no seed tells a weak check from an element that shows only for a while';
+const FOUND_BY = 'the text or attribute value the element is found by changed: the check waits for an element that never shows';
 const WAITS = 'a negated check that retries (a locator, the page, a poll, a Step) can be a wait for a state to end: no seed tells "never went away" from "had not gone yet"';
 const STEPS_READS = {
   getText: 'text', getCount: 'count', getInputValue: 'value', getAttribute: 'attribute', isVisible: 'visible', isPresent: 'visible',
@@ -802,7 +806,7 @@ export class Extractor {
     }
     if (n.type === 'ObjectExpression') for (const pr of n.properties) {
       const k = propKeyOf(pr);
-      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type !== 'NumericLiteral') { const pv = this.ev(pr.value, { ...cx, record: false }); if (pv.t === 'lit' && typeof pv.v === 'number') return { start: pr.value.start, end: pr.value.end, text: String(pv.v + (k === 'exactly' ? 1 : 100000)), what: `${k} ${pv.v} raised` }; }
+      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type !== 'NumericLiteral') { const pv = this.ev(pr.value, { ...cx, record: false }); if (pv.t === 'lit' && typeof pv.v === 'number') { const t = String(pv.v + (k === 'exactly' ? 1 : 100000)); return pr.shorthand ? { start: pr.start, end: pr.end, text: `${k}: ${t}`, what: `${k} ${pv.v} raised` } : { start: pr.value.start, end: pr.value.end, text: t, what: `${k} ${pv.v} raised` }; } }
       if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: String(v.value + (k === 'exactly' ? 1 : 100000)), what: `${k} ${v.value} raised` }; }
       if (pr.type === 'ObjectProperty' && ['lessThan', 'atMost', 'max'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: '0', what: `${k} ${v.value} lowered to 0` }; }
     }
@@ -810,6 +814,65 @@ export class Extractor {
   }
 
   swap(nameNode, to, what) { return nameNode ? { start: nameNode.start, end: nameNode.end, text: to, what } : null; }
+
+  /** A swap for the opposite check; a presence check's (shown → gone) is transient: see TRANSIENT. */
+  oppositeSwap(nameNode, to, what, present) {
+    const m = this.swap(nameNode, to, what);
+    return m && present ? { ...m, transient: true } : m;
+  }
+
+  /**
+   * The seed of a Steps presence check. One that finds its element by a text or an attribute value gets that changed:
+   * it then waits for an element that never shows and fails at the check, also for an element that shows only for a
+   * while (a toast). Otherwise it is swapped for its opposite; a presence check's swap is transient (TRANSIENT). An
+   * absence check's is not: the absence passing before the element showed is a weak check, which survives as before.
+   */
+  presenceSeed(cx, nameNode, present, finderSeed) {
+    if (present && finderSeed) return finderSeed;
+    const to = present ? 'verifyAbsence' : 'verifyPresence';
+    return this.oppositeSwap(nameNode, to, `${present ? 'verifyPresence' : 'verifyAbsence'} swapped for ${to}`, present);
+  }
+
+  /** The finder's node when it is written in the check's own expression; a chain kept in a variable is shared with the
+   *  steps before the check, which a changed text would turn red first. */
+  inCall(node, textNode) { return textNode && textNode.start >= node.start && textNode.end <= node.end ? textNode : null; }
+
+  /** A seed that changes the text or pattern a fluent `.byText(…)` finds the element by. */
+  textFinder(cx, textNode) {
+    const m = textNode ? this.mutation(cx, textNode) : null;
+    return m && /^expected (text|pattern) changed$/.test(m.what) ? { ...m, what: FOUND_BY } : null;
+  }
+
+  /**
+   * A seed that changes what a Steps call's options find the element by, as element-interactions reads them:
+   * `strategy: 'text'` finds by `text` (else `value`), `strategy: 'attribute'` by `value`; any other strategy, or
+   * none, finds by neither. Options written in the call get the value changed in place; options held in a constant
+   * are written out at the call with the value changed.
+   */
+  optionFinder(cx, args) {
+    for (const n of args) {
+      const v = this.ev(n, { ...cx, record: false });
+      if (!v || v.t !== 'obj') continue;
+      const strategy = v.props.get('strategy');
+      if (!strategy || strategy.t !== 'lit') continue;
+      const set = (k) => v.props.has(k) && !(v.props.get(k).t === 'lit' && v.props.get(k).v == null);
+      const key = strategy.v === 'text' ? (set('text') ? 'text' : 'value') : strategy.v === 'attribute' ? 'value' : null;
+      if (!key || !set(key)) continue;
+      const o = unwrap(n);
+      if (o.type === 'ObjectExpression') {
+        const pr = o.properties.findLast((x) => x.type === 'ObjectProperty' && propKeyOf(x) === key); // the last one wins
+        // a spread after the key may set it again: the written value is then not the one the library reads
+        if (pr && o.properties.slice(o.properties.indexOf(pr) + 1).some((x) => x.type === 'SpreadElement')) return null;
+        const m = pr ? this.textFinder(cx, pr.value) : null;
+        // `{ text }` shorthand: the key is the value, so the whole property is written out
+        return m && pr.shorthand ? { ...m, start: pr.start, end: pr.end, text: `${key}: ${m.text}` } : m;
+      }
+      if (!isStatic(v) || typeof toJs(v)[key] !== 'string') return null;
+      const js = toJs(v);
+      return { start: o.start, end: o.end, text: JSON.stringify({ ...js, [key]: `${js[key]} (seeded wrong)` }), what: FOUND_BY };
+    }
+    return null;
+  }
 
   expectCall(e, matcher, node, cx, a) {
     // an expectation on a value already read is synchronous; one on a locator, the page, a function or a poll is awaited
@@ -828,7 +891,7 @@ export class Extractor {
     const arg0 = a[0];
     const litv = arg0 && arg0.t === 'lit' ? arg0.v : undefined;
     const m0 = () => this.mutation(cx, node.arguments[0]);
-    const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, this.swap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`));
+    const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, this.oppositeSwap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`, matcher === 'toBeVisible'));
     const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, m0());
     if (matcher === 'toPass') { if (s.t === 'fn') { const fl = cx.pos.floating; const sy = cx.pos.syncExpect; cx.pos.syncExpect = false; try { this.invoke(s, [], cx, null, node); } finally { cx.pos.floating = fl; cx.pos.syncExpect = sy; } } return L(undefined); }
     if (s.t === 'loc') {
@@ -929,8 +992,8 @@ export class Extractor {
           a.length > 2 && !(a[2].t === 'obj') && !loose ? c('text', tgt(), exp(2), isRegex(a[2].v) ? 2 : 3, this.mutation(cx, N[2])) : c('text', tgt(), '*', 1, null); return L(undefined);
         }
         case 'verifyTextContains': c('text', tgt(), exp(2), 2, this.mutation(cx, N[2])); return L(undefined);
-        case 'verifyPresence': c('presence', tgt(), '"visible"', 1, this.swap(nameNode, 'verifyAbsence', 'verifyPresence swapped for verifyAbsence')); return L(undefined);
-        case 'verifyAbsence': c('presence', tgt(), '"hidden"', 1, this.swap(nameNode, 'verifyPresence', 'verifyAbsence swapped for verifyPresence')); return L(undefined);
+        case 'verifyPresence': c('presence', tgt(), '"visible"', 1, this.presenceSeed(cx, nameNode, true, this.optionFinder(cx, N.slice(2)))); return L(undefined);
+        case 'verifyAbsence': c('presence', tgt(), '"hidden"', 1, this.presenceSeed(cx, nameNode, false)); return L(undefined);
         case 'verifyCount': {
           const o = a[2];
           const t = tgt();
@@ -948,7 +1011,7 @@ export class Extractor {
         case 'verifyCssProperty': c(`css:${a[2] && a[2].t === 'lit' ? a[2].v : '?'}`, tgt(), exp(3), 3, this.mutation(cx, N[3])); return L(undefined);
         case 'verifyState': {
           const st = a[2] && a[2].t === 'lit' ? a[2].v : null;
-          if (st === 'visible' || st === 'hidden') { const m = this.mutation(cx, N[2]); c('presence', tgt(), JSON.stringify(st), 1, m ? { ...m, text: JSON.stringify(st === 'visible' ? 'hidden' : 'visible'), what: `state ${st} flipped` } : null); }
+          if (st === 'visible' || st === 'hidden') { const m = this.mutation(cx, N[2]); c('presence', tgt(), JSON.stringify(st), 1, m ? { ...m, text: JSON.stringify(st === 'visible' ? 'hidden' : 'visible'), what: `state ${st} flipped`, ...(st === 'visible' ? { transient: true } : {}) } : null); }
           else c('state', tgt(), exp(2), 3, null);
           return L(undefined);
         }
@@ -980,11 +1043,15 @@ export class Extractor {
     const N = node.arguments;
     const src = (n) => this.src(cx, n);
     if (p === 'ifVisible') return { ...o, optional: true };
-    if (p === 'last' || p === 'random') return { ...o, target: `${o.target}[${p}]` };
-    if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? o : { ...o, target: `${o.target}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
-    if (p === 'byAttribute') return { ...o, target: `${o.target}[filter=${N.map((n, i) => expectedText(a[i], n, src)).join(',')}]` };
-    if (p === 'first') return { ...o, first: true };
-    if (['byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]` } : o;
+    // first, nth, last, random, byAttribute and selectVisible reset the resolution options: a byText is set aside, a
+    // findByText (a scoped child found by its text) stays
+    const kept = o.textScoped ? o.textNode : null;
+    if (p === 'selectVisible') return { ...o, textNode: kept };
+    if (p === 'last' || p === 'random') return { ...o, target: `${o.target}[${p}]`, textNode: kept };
+    if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? { ...o, textNode: kept } : { ...o, textNode: kept, target: `${o.target}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
+    if (p === 'byAttribute') return { ...o, textNode: kept, target: `${o.target}[filter=${N.map((n, i) => expectedText(a[i], n, src)).join(',')}]` };
+    if (p === 'first') return { ...o, first: true, textNode: kept };
+    if (['byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]`, textNode: N[0], textScoped: p === 'findByText' } : o;
     const guards = o.optional ? ['optional'] : undefined;
     const t = { target: o.target, ref: o.ref };
     const neg = this.negatedOption(cx, N);
@@ -993,8 +1060,8 @@ export class Extractor {
     switch (p) {
       case 'verifyText': a.length ? c('text', expectedText(a[0], N[0], src), 3, this.mutation(cx, N[0])) : c('text', '*', 1, null); return L(undefined);
       case 'verifyTextContains': c('text', expectedText(a[0], N[0], src), 2, this.mutation(cx, N[0])); return L(undefined);
-      case 'verifyPresence': c('presence', '"visible"', 1, this.swap(nameNode, 'verifyAbsence', 'verifyPresence swapped for verifyAbsence')); return L(undefined);
-      case 'verifyAbsence': c('presence', '"hidden"', 1, this.swap(nameNode, 'verifyPresence', 'verifyAbsence swapped for verifyPresence')); return L(undefined);
+      case 'verifyPresence': c('presence', '"visible"', 1, this.presenceSeed(cx, nameNode, true, this.textFinder(cx, this.inCall(node, o.textNode)))); return L(undefined);
+      case 'verifyAbsence': c('presence', '"hidden"', 1, this.presenceSeed(cx, nameNode, false)); return L(undefined);
       case 'verifyCount': {
         const js = a[0] && isStatic(a[0]) ? toJs(a[0]) : null;
         const key = js && typeof js === 'object' ? Object.keys(js).find((k) => typeof js[k] === 'number') : null;
@@ -1004,7 +1071,7 @@ export class Extractor {
         op ? c('count', op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[0])) : c('count', expectedText(a[0], N[0], src), 3, null);
         return L(undefined);
       }
-      case 'verifyState': { const st = a[0] && a[0].t === 'lit' ? a[0].v : null; (st === 'visible' || st === 'hidden') ? c('presence', JSON.stringify(st), 1, null) : c('state', expectedText(a[0], N[0], src), 3, null); return L(undefined); }
+      case 'verifyState': { const st = a[0] && a[0].t === 'lit' ? a[0].v : null; (st === 'visible' || st === 'hidden') ? c('presence', JSON.stringify(st), 1, st === 'visible' ? this.textFinder(cx, this.inCall(node, o.textNode)) : null) : c('state', expectedText(a[0], N[0], src), 3, null); return L(undefined); }
       default:
     }
     if (/^verify/.test(p)) { c(p, N.length ? N.map((n, i) => expectedText(a[i], n, src)).join(', ') : '*', 3, N.length ? this.mutation(cx, N[N.length - 1]) : null); return L(undefined); }
