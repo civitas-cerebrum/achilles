@@ -104,10 +104,14 @@ ${[
     "await steps.on('toast', 'TasksPage').findByText('Template uploaded').verifyPresence();",
     "const OVR = {};\n  await steps.verifyPresence('toast', 'TasksPage', { strategy: 'text', text: 'Template uploaded', ...OVR });",
     "await steps.verifyState('toast', 'TasksPage', 'hidden');",
+    "await steps.on('toast', 'TasksPage').byText('Template uploaded').selectVisible().verifyPresence();",
+    "await steps.on('toast', 'TasksPage').findByText('Template uploaded').first().verifyPresence();",
+    // a chain kept in a variable is shared with the steps before the check: its text is not changed
+    "const toast = steps.on('toast', 'TasksPage').byText('Template uploaded');\n  await toast.verifyPresence();",
   ].map((body, i) => `test('TOAST-${String(201 + i).padStart(4, '0')} · more ${i}', async ({ steps }) => {\n  ${body}\n});\n`).join('')}`);
     try {
       const bites = recordOf(more).tests.map((t) => checksOf(t)[0].bite);
-      assert.deepEqual(bites.map((b) => (b.transient ? 'transient' : /found by changed/.test(b.what) ? 'finder' : 'swap')), ['transient', 'transient', 'transient', 'transient', 'finder', 'transient', 'swap']);
+      assert.deepEqual(bites.map((b) => (b.transient ? 'transient' : /found by changed/.test(b.what) ? 'finder' : 'swap')), ['transient', 'transient', 'transient', 'transient', 'finder', 'transient', 'swap', 'transient', 'finder', 'transient']);
     } finally { rmSync(more, { recursive: true, force: true }); }
     // a negated Step is not seeded (it may be a wait for a state to end), text or no text
     const neg = project("import { test } from './fixtures/base';\ntest('TOAST-0102 · negated', async ({ steps }) => {\n  await steps.verifyPresence('toast', 'TasksPage', { strategy: 'text', text: 'Template uploaded', negated: true });\n});\n");

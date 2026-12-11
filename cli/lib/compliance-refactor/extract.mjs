@@ -833,6 +833,10 @@ export class Extractor {
     return this.oppositeSwap(nameNode, to, `${present ? 'verifyPresence' : 'verifyAbsence'} swapped for ${to}`, present);
   }
 
+  /** The finder's node when it is written in the check's own expression; a chain kept in a variable is shared with the
+   *  steps before the check, which a changed text would turn red first. */
+  inCall(node, textNode) { return textNode && textNode.start >= node.start && textNode.end <= node.end ? textNode : null; }
+
   /** A seed that changes the text or pattern a fluent `.byText(…)` finds the element by. */
   textFinder(cx, textNode) {
     const m = textNode ? this.mutation(cx, textNode) : null;
@@ -1039,11 +1043,15 @@ export class Extractor {
     const N = node.arguments;
     const src = (n) => this.src(cx, n);
     if (p === 'ifVisible') return { ...o, optional: true };
-    if (p === 'last' || p === 'random') return { ...o, target: `${o.target}[${p}]`, textNode: null };
-    if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? { ...o, textNode: null } : { ...o, textNode: null, target: `${o.target}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
-    if (p === 'byAttribute') return { ...o, textNode: null, target: `${o.target}[filter=${N.map((n, i) => expectedText(a[i], n, src)).join(',')}]` };
-    if (p === 'first') return { ...o, first: true, textNode: null };
-    if (['byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]`, textNode: N[0] } : o;
+    // first, nth, last, random, byAttribute and selectVisible reset the resolution options: a byText is set aside, a
+    // findByText (a scoped child found by its text) stays
+    const kept = o.textScoped ? o.textNode : null;
+    if (p === 'selectVisible') return { ...o, textNode: kept };
+    if (p === 'last' || p === 'random') return { ...o, target: `${o.target}[${p}]`, textNode: kept };
+    if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? { ...o, textNode: kept } : { ...o, textNode: kept, target: `${o.target}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
+    if (p === 'byAttribute') return { ...o, textNode: kept, target: `${o.target}[filter=${N.map((n, i) => expectedText(a[i], n, src)).join(',')}]` };
+    if (p === 'first') return { ...o, first: true, textNode: kept };
+    if (['byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]`, textNode: N[0], textScoped: p === 'findByText' } : o;
     const guards = o.optional ? ['optional'] : undefined;
     const t = { target: o.target, ref: o.ref };
     const neg = this.negatedOption(cx, N);
@@ -1052,7 +1060,7 @@ export class Extractor {
     switch (p) {
       case 'verifyText': a.length ? c('text', expectedText(a[0], N[0], src), 3, this.mutation(cx, N[0])) : c('text', '*', 1, null); return L(undefined);
       case 'verifyTextContains': c('text', expectedText(a[0], N[0], src), 2, this.mutation(cx, N[0])); return L(undefined);
-      case 'verifyPresence': c('presence', '"visible"', 1, this.presenceSeed(cx, nameNode, true, this.textFinder(cx, o.textNode) || this.optionFinder(cx, N))); return L(undefined);
+      case 'verifyPresence': c('presence', '"visible"', 1, this.presenceSeed(cx, nameNode, true, this.textFinder(cx, this.inCall(node, o.textNode)) || this.optionFinder(cx, N))); return L(undefined);
       case 'verifyAbsence': c('presence', '"hidden"', 1, this.presenceSeed(cx, nameNode, false)); return L(undefined);
       case 'verifyCount': {
         const js = a[0] && isStatic(a[0]) ? toJs(a[0]) : null;
@@ -1063,7 +1071,7 @@ export class Extractor {
         op ? c('count', op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[0])) : c('count', expectedText(a[0], N[0], src), 3, null);
         return L(undefined);
       }
-      case 'verifyState': { const st = a[0] && a[0].t === 'lit' ? a[0].v : null; (st === 'visible' || st === 'hidden') ? c('presence', JSON.stringify(st), 1, st === 'visible' ? this.textFinder(cx, o.textNode) : null) : c('state', expectedText(a[0], N[0], src), 3, null); return L(undefined); }
+      case 'verifyState': { const st = a[0] && a[0].t === 'lit' ? a[0].v : null; (st === 'visible' || st === 'hidden') ? c('presence', JSON.stringify(st), 1, st === 'visible' ? this.textFinder(cx, this.inCall(node, o.textNode)) : null) : c('state', expectedText(a[0], N[0], src), 3, null); return L(undefined); }
       default:
     }
     if (/^verify/.test(p)) { c(p, N.length ? N.map((n, i) => expectedText(a[i], n, src)).join(', ') : '*', 3, N.length ? this.mutation(cx, N[N.length - 1]) : null); return L(undefined); }

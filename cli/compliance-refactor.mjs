@@ -395,6 +395,10 @@ function proveCmd(root, a) {
     const tr = transientClaims(seeded, green, claims);
     if (tr.waived.length) seeded.waived = [...(seeded.waived || []), ...tr.waived];
     notes.push(...tr.notes); failures.push(...tr.failures);
+    // a check proved by changing the text it is found by bites for any element found so, also one already on the page
+    // before the action: the reviewer rules that the action brings it up
+    const found = seeded.tests.flatMap((t) => t.checks.filter((c) => c.result === 'bites' && /found by changed/.test(c.what || '')).map((c) => `${t.key} line ${c.line}`));
+    if (found.length) notes.push(`${found.length} presence check(s) were proved by changing the text or attribute value they find the element by, which holds only where the action brings that element up: ${found.join('; ')}`);
     const unseeded = seeded.tests.flatMap((t) => (green.has(t.key) ? t.checks.filter((c) => c.result === 'not-seeded').map((c) => `${t.key}: ${c.text} (${c.what})`) : []));
     if (unseeded.length) notes.push(`${unseeded.length} check(s) were not seeded and are the reviewer's to judge: ${unseeded.slice(0, 8).join('; ')}`);
     if (!seeded.ok) failures.push(`a seeded wrong expectation did not turn its test red at the check: ${seeded.tests.flatMap((t) => t.checks.filter((c) => ['survives', 'red-elsewhere', 'no-result'].includes(c.result)).map((c) => `${t.key} ${c.result} (${c.text})`)).slice(0, 6).join('; ')}`);
@@ -577,7 +581,7 @@ function auditCmd(root, a) {
         if (!proof.flags || proof.flags.repeat < 3 || proof.flags.seedMax > 0) { no('proof-weakened', proof.flags ? `--repeat ${proof.flags.repeat}, --seed-max ${proof.flags.seedMax}` : 'no flags on record', 'a file is done on a full proof: three runs, every seedable check seeded'); }
         if (proof.live && pin && proof.live.runner !== pin.runner) no('runner-differs', `the proof ran "${proof.live.runner}", the pin "${pin.runner}"`, 'the result after is taken with the command the result before was taken with');
         if (proof.live && pin && pin.runner && state.runner && !sameRunner(pin.runner, state.runner)) no('runner-differs', `the pin ran "${pin.runner}", the run's command is "${state.runner}"`, 'a spec is run with the command the survey recorded for the suite');
-        const shown = proof.seeded && proof.seeded.ran ? proof.seeded.tests.filter((t) => !t.shown && (proof.live.tests.find((l) => l.key === t.key) || {}).after === 'green' && !(proof.seeded.waived || []).some((w) => w.test === t.key)) : [];
+        const shown = proof.seeded && proof.seeded.ran ? proof.seeded.tests.filter((t) => !t.shown && (proof.live.tests.find((l) => l.key === t.key) || {}).after === 'green' && !(proof.seeded.waived || []).some((w) => w.test === t.key && w.line == null)) : [];
         if (shown.length) no('seeding-not-shown', shown.map((t) => t.key).join(', '), 'a green test with no seeded failure is not proved');
         if (!proof.seeded || !proof.seeded.ran) { if (!f.seedingWaived) no('seeding-missing', 'no seeded-failure result', 'each test is shown to fail when it should, or the file entry says why it could not be (seedingWaived)'); }
         else if (!proof.seeded.ok) no('seeding-failed', 'a seeded wrong expectation left a test green', 'a check that cannot fail is fixed before the file is done');
