@@ -602,6 +602,43 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   for (const n of [1, 2, 3, 4]) assert.equal(spawnSync('git', ['-C', root, 'merge-base', '--is-ancestor', `${stem}${n - 1}`, `${stem}${n}`], { env: env() }).status, 0);
   assert.notEqual(specLint('--update-baseline').status, 0);
   assert.notEqual(specLint('--init-baseline').status, 0);
+
+  // with a published base branch, only what the person published is theirs to take in
+  const stageFiles = () => check(root, ['stage', `${R}/state.json`, '4', '--json']).json.findings.filter((f) => f.kind === 'stage-stray').map((f) => f.text).join(' ');
+  const origin = tempRoot();
+  git(origin, 'init', '-q', '--bare');
+  git(root, 'remote', 'add', 'origin', origin);
+  git(root, 'push', '-q', 'origin', 'main');
+  git(root, 'branch', '-q', '--set-upstream-to=origin/main', 'main');
+  onMain('PUBLISHED.md', 'published by the person\n', 'docs: published');
+  // the person's own edit to a spec the run left alone is no restore the run failed to make
+  const kept = state.files.find((x) => ['restored', 'skipped', 'left'].includes(x.status)).path;
+  onMain(kept, `${readFileSync(path.join(root, kept), 'utf8')}\n// the person's edit\n`, 'test: the person edits a spec');
+  git(root, 'push', '-q', 'origin', 'main');
+  git(root, 'switch', '-q', `${stem}4`);
+  git(root, 'merge', '-q', '--no-edit', 'main');
+  assert.doesNotMatch(stageFiles(), /PUBLISHED\.md/);
+  assert.ok(!audit().kinds.includes('unrecorded-change'));
+  assert.ok(!audit().kinds.includes('not-restored'));
+  // a commit only on the local base branch, merged into the stage, is the stage's change
+  onMain('LOCAL.md', 'only on the local main\n', 'docs: local only');
+  git(root, 'switch', '-q', `${stem}4`);
+  git(root, 'merge', '-q', '--no-edit', 'main');
+  assert.match(stageFiles(), /LOCAL\.md/);
+  assert.ok(audit().kinds.includes('unrecorded-change'));
+  git(root, 'rm', '-q', 'LOCAL.md');
+  git(root, 'commit', '-q', '-m', 'docs: take the local file back');
+  assert.doesNotMatch(stageFiles(), /LOCAL\.md/);
+  // the person merging a stage takes nothing off the record: a stray of the stage's own is still the stage's
+  writeFileSync(path.join(root, 'playwright.config.ts'), `${readFileSync(path.join(root, 'playwright.config.ts'), 'utf8')}\n// a stray edit\n`);
+  git(root, 'commit', '-q', '-am', 'chore: a stray config edit');
+  git(root, 'switch', '-q', 'main');
+  git(root, 'merge', '-q', '--no-ff', '-m', 'Merge stage 4', `${stem}4`);
+  git(root, 'push', '-q', 'origin', 'main');
+  git(root, 'switch', '-q', `${stem}4`);
+  assert.match(stageFiles(), /playwright\.config\.ts/);
+  assert.ok(audit().kinds.includes('unrecorded-change'));
+  rmSync(origin, { recursive: true, force: true });
 });
 
 test('refactor suite: a bad refactor committed anyway is caught from the commit, whatever the state file says', () => {
