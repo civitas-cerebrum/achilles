@@ -164,6 +164,39 @@ test('the reporter claims the run it archived, naming what it saw', () => {
   assert.ok(claim.candidates.files > 0);
 });
 
+test('a run that redirects every output writes nothing into the checkout, and is not charged with what an earlier run left', () => {
+  const dir = project();
+  // the config a suite ships: the html report and a json file in the checkout, beside this reporter
+  fs.writeFileSync(path.join(dir, 'package.json'), '{ "name": "fixture", "private": true }');
+  fs.writeFileSync(path.join(dir, 'playwright.config.js'), [
+    "const path = require('node:path');",
+    "module.exports = { testDir: './tests', retries: 1, workers: 1, reporter: [['list'], ['html', { open: 'never' }], ['json', { outputFile: 'test-results/results.json' }], [process.env.ACHILLES_REPORTER_ENTRY]] };",
+  ].join('\n'));
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'ach-redirect-'));
+  made.push(out);
+  const redirect = { PLAYWRIGHT_HTML_REPORT: path.join(out, 'html'), PLAYWRIGHT_HTML_OPEN: 'never', PLAYWRIGHT_JSON_OUTPUT_FILE: path.join(out, 'results.json'), PLAYWRIGHT_JSON_OUTPUT_NAME: path.join(out, 'results.json') };
+  const runRedirected = () => spawnSync(process.execPath, [playwright, 'test', `--output=${path.join(out, 'artifacts')}`], { cwd: dir, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1', CI: '', ACHILLES_REPORTER_ENTRY: path.join(repo, 'reporter', 'index.js'), ...redirect } });
+  const checkout = () => fs.readdirSync(dir).filter((n) => !['node_modules', '.git', '.achilles'].includes(n)).sort();
+  const before = checkout();
+
+  runRedirected();
+  assert.deepEqual(checkout(), before, 'no playwright-report/ and no test-results/ in the checkout');
+  assert.ok(fs.existsSync(path.join(out, 'html', 'index.html')), 'the html report is where the run sent it');
+  assert.ok(fs.existsSync(path.join(out, 'results.json')), 'the json report is where the run sent it');
+  assert.deepEqual(manifest(dir).sources, [], 'every output of the run is outside the checkout');
+
+  // an earlier run without the variables left its reports in the checkout: they stay as they are and are not this run's
+  for (const rel of ['playwright-report/index.html', 'test-results/results.json']) {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), 'an earlier run');
+  }
+  runRedirected();
+  for (const rel of ['playwright-report/index.html', 'test-results/results.json']) assert.equal(fs.readFileSync(path.join(dir, rel), 'utf8'), 'an earlier run', `${rel} is untouched`);
+  assert.deepEqual(manifest(dir).sources, [], 'the leftovers are not named as this run\'s reports');
+  // nothing of the run is in the checkout, so it leaves no claim an archive backstop could match the leftovers against
+  assert.equal(fs.existsSync(path.join(dir, '.achilles', 'runs', '.last-archive.json')), false);
+});
+
 // ---------------------------------------------------------------------------
 // Containment: a reporter that cannot do its job must not change the run's
 // verdict. Playwright turns an exception thrown from a reporter callback into a

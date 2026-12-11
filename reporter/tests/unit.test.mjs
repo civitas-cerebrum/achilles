@@ -311,6 +311,7 @@ test('candidate resolution reads the resolved config, including a computed outpu
   fs.writeFileSync(path.join(computed, 'f.txt'), 'x');
   fs.mkdirSync(path.join(root, 'playwright-report'), { recursive: true });
   fs.writeFileSync(path.join(root, 'playwright-report', 'index.html'), 'x');
+  fs.writeFileSync(path.join(root, 'package.json'), '{}'); // the default html folder sits beside it
   const config = {
     configFile: path.join(root, 'playwright.config.ts'),
     projects: [{ name: 'chromium', outputDir: computed }],
@@ -322,6 +323,32 @@ test('candidate resolution reads the resolved config, including a computed outpu
   assert.equal(stats.files, 2);
   assert.ok(stats.newestMtime > 0);
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('report paths resolve as Playwright resolves them: the redirect variables before the config', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ach-cand-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ach-out-'));
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  // what an earlier run without the variables left in the checkout
+  for (const rel of ['playwright-report/index.html', 'html-config/index.html', 'test-results/results.json', 'reports/junit.xml', 'named/r.json']) {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), 'x');
+  }
+  const config = (html, json, junit) => ({ configFile: path.join(root, 'playwright.config.ts'), projects: [], reporter: [['html', html], ['json', json], ['junit', junit]] });
+  const paths = (cfg, env) => resolveCandidates(cfg, root, env).map((c) => `${c.kind}=${c.path} (${c.resolvedFrom})`);
+  const suite = config({ open: 'never' }, { outputFile: 'test-results/results.json' }, { outputFile: 'reports/junit.xml' });
+  // no variables: the config's paths and the default html folder are this run's
+  assert.deepEqual(paths(suite, {}), ['htmlReport=playwright-report (default)', 'jsonReport=test-results/results.json (config:reporter.json.outputFile)', 'junitReport=reports/junit.xml (config:reporter.junit.outputFile)']);
+  // every report redirected: nothing in the checkout is this run's, whatever the config says
+  const redirected = { PLAYWRIGHT_HTML_REPORT: path.join(outside, 'html'), PLAYWRIGHT_JSON_OUTPUT_FILE: path.join(outside, 'r.json'), PLAYWRIGHT_JSON_OUTPUT_NAME: path.join(outside, 'r.json'), PLAYWRIGHT_JUNIT_OUTPUT_FILE: path.join(outside, 'j.xml') };
+  assert.deepEqual(paths(suite, redirected), []);
+  assert.deepEqual(paths(config({ outputFolder: 'html-config' }, {}, {}), redirected), []);
+  assert.deepEqual(paths(config({ outputFolder: 'html-config' }, {}, {}), { PLAYWRIGHT_HTML_OUTPUT_DIR: path.join(outside, 'html') }), []);
+  // a name alone does not move a configured file (Playwright's rule); with no file configured it lands in the output dir
+  assert.deepEqual(paths(config({ outputFolder: 'html-config' }, { outputFile: 'test-results/results.json' }, {}), { PLAYWRIGHT_JSON_OUTPUT_NAME: 'other.json' }), ['htmlReport=html-config (config:reporter.html.outputFolder)', 'jsonReport=test-results/results.json (config:reporter.json.outputFile)']);
+  assert.deepEqual(paths(config({ outputFolder: path.join(outside, 'h') }, {}, {}), { PLAYWRIGHT_JSON_OUTPUT_NAME: 'r.json', PLAYWRIGHT_JSON_OUTPUT_DIR: path.join(root, 'named') }), ['jsonReport=named/r.json (env:PLAYWRIGHT_JSON_OUTPUT_NAME)']);
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
 });
 
 test('a second attempt never overwrites the first attempt evidence', () => {

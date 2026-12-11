@@ -73,25 +73,60 @@ function resolveCandidates(config, root, env) {
     }
   }
 
+  // Report locations as Playwright resolves them: an environment variable before the config's option, so a run
+  // that redirects its reports is never charged with a report an earlier run left in the checkout.
   const html = reporterOptions(config, 'html');
   if (html) {
-    const folder = html.outputFolder || e.PLAYWRIGHT_HTML_REPORT || 'playwright-report';
-    add(path.resolve(anchor, folder), 'htmlReport', html.outputFolder ? 'config:reporter.html.outputFolder' : 'default');
+    const where = htmlReportFolder(html, anchor, e);
+    add(where.path, 'htmlReport', where.from);
   }
 
-  const json = reporterOptions(config, 'json');
-  if (json) {
-    const file = json.outputFile || e.PLAYWRIGHT_JSON_OUTPUT_NAME;
-    if (file) add(path.resolve(anchor, file), 'jsonReport', json.outputFile ? 'config:reporter.json.outputFile' : 'env:PLAYWRIGHT_JSON_OUTPUT_NAME');
-  }
-
-  const junit = reporterOptions(config, 'junit');
-  if (junit) {
-    const file = junit.outputFile || e.PLAYWRIGHT_JUNIT_OUTPUT_NAME;
-    if (file) add(path.resolve(anchor, file), 'junitReport', junit.outputFile ? 'config:reporter.junit.outputFile' : 'env:PLAYWRIGHT_JUNIT_OUTPUT_NAME');
+  for (const name of ['json', 'junit']) {
+    const opts = reporterOptions(config, name);
+    const where = opts && reportFile(name, opts, anchor, e);
+    if (where) add(where.path, `${name}Report`, where.from);
   }
 
   return out;
+}
+
+/** An environment variable naming a path, resolved against the working directory as Playwright does. */
+function fromEnv(e, name) {
+  return e[name] ? { path: path.resolve(process.cwd(), e[name]), from: `env:${name}` } : null;
+}
+
+/**
+ * The html report's folder: PLAYWRIGHT_HTML_OUTPUT_DIR or PLAYWRIGHT_HTML_REPORT, else the reporter's
+ * `outputFolder` (from the config's directory), else `playwright-report` beside the nearest package.json.
+ */
+function htmlReportFolder(opts, anchor, e) {
+  const env = fromEnv(e, 'PLAYWRIGHT_HTML_OUTPUT_DIR') || fromEnv(e, 'PLAYWRIGHT_HTML_REPORT');
+  if (env) return env;
+  if (opts.outputFolder) return { path: path.resolve(anchor, opts.outputFolder), from: 'config:reporter.html.outputFolder' };
+  let dir = path.resolve(anchor);
+  for (;;) {
+    if (fs.existsSync(path.join(dir, 'package.json'))) break;
+    const up = path.dirname(dir);
+    if (up === dir) { dir = process.cwd(); break; }
+    dir = up;
+  }
+  return { path: path.join(dir, 'playwright-report'), from: 'default' };
+}
+
+/**
+ * The file a json or junit reporter writes: PLAYWRIGHT_<NAME>_OUTPUT_FILE, else the reporter's `outputFile`, else
+ * PLAYWRIGHT_<NAME>_OUTPUT_NAME in PLAYWRIGHT_<NAME>_OUTPUT_DIR (or the reporter's `outputDir`, or the config's
+ * directory). Null when the reporter writes to the console.
+ */
+function reportFile(name, opts, anchor, e) {
+  const N = name.toUpperCase();
+  const file = fromEnv(e, `PLAYWRIGHT_${N}_OUTPUT_FILE`);
+  if (file) return file;
+  if (opts.outputFile) return { path: path.resolve(anchor, opts.outputFile), from: `config:reporter.${name}.outputFile` };
+  const fileName = e[`PLAYWRIGHT_${N}_OUTPUT_NAME`] ?? opts.fileName;
+  if (!fileName) return null;
+  const dir = fromEnv(e, `PLAYWRIGHT_${N}_OUTPUT_DIR`) || (opts.outputDir ? { path: path.resolve(anchor, opts.outputDir) } : { path: anchor });
+  return { path: path.resolve(dir.path, fileName), from: e[`PLAYWRIGHT_${N}_OUTPUT_NAME`] ? `env:PLAYWRIGHT_${N}_OUTPUT_NAME` : `config:reporter.${name}.fileName` };
 }
 
 /** Size/count/newest-mtime for one path (mtime in whole seconds, like stat(1)). */
@@ -141,4 +176,4 @@ function statCandidates(root, candidates) {
   return { files, bytes, newestMtime: newest, byPath };
 }
 
-module.exports = { projectRoot, relToRoot, resolveCandidates, statPath, statCandidates, reporterOptions };
+module.exports = { projectRoot, relToRoot, resolveCandidates, statPath, statCandidates, reporterOptions, htmlReportFolder, reportFile };
