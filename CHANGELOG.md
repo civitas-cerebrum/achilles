@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.6 — 2026-12-11
+
 ### Fixed
 
 - **`compliance-refactor prove` seeds negated checks so they can fail.** A check written with `.not` passes because its subject lacks what the matcher looks for, so the old seed (a pattern that matches nothing, a text with " (seeded wrong)" added, a count plus one) left it passing: the seeded run stayed green, the check "survived" and the proof failed with no way through but a waiver. A negated check on a value read once (`expect(text).not.toMatch(…)`, `.not.toContain`, `.not.toBe`, `resolves.not…`, a `.not` on a read such as `expect(await loc.isVisible()).not.toBe(true)`) is now seeded with the `.not` dropped, so it asserts what it forbids and fails wherever the written check passes; `toBeTruthy` / `toBeFalsy` on a visibility or state read swap for each other. A negated check that retries (on a locator, the page or a poll, the Steps matcher chain, `verifyPageNotContainsText`, a Step with `negated` set) is not seeded: it may be a wait for a state to end, and with the negation dropped it would pass at once while the state lasts. The proof lists it as `not-seeded` with that reason, as it lists a `.not` kept in a variable; a test left with no seeded check still needs the claims file's `unseeded` entry, as before.
