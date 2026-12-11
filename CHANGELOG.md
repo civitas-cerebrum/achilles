@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor prove` seeds negated checks so they can fail.** A check written with `.not` passes because its subject lacks what the matcher looks for, so the old seed (a pattern that matches nothing, a text with " (seeded wrong)" added, a count plus one) left it passing: the seeded run stayed green, the check "survived" and the proof failed with no way through but a waiver. A negated check is now seeded by asserting what it forbids: the `.not` dropped from the chain (every Playwright matcher, on a value, a locator, the page, a poll or `resolves`, and the Steps matcher chain), `verifyPageNotContainsText` swapped for `verifyPageContainsText`, a Step's `{ negated: true }` turned to `false`. Negated checks with no seed before (`not.toBeVisible`, `not.toBeChecked` and the other state matchers, `not.toHaveCount` on a list) are now seeded the same way, and `toBeTruthy` / `toBeFalsy` on a visibility or state read swap for each other. Where no seed can un-negate a check (the `.not` kept in a variable, a `negated` option the reader cannot resolve), the proof lists it as `not-seeded` with that reason; a test left with no seeded check still needs the claims file's `unseeded` entry, as before.
+
 ## 0.2.5 — 2026-12-10
 
 ### Added
