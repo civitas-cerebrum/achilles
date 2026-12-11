@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor prove` proves a check on a toast that closes itself.** A presence check was seeded by swapping it for its opposite (`verifyPresence` for `verifyAbsence`, `toBeVisible` for `toBeHidden`). For an element that shows only for a while, such as a success toast, the opposite waits until the element is gone and passes, so the check "survived" and the proof failed with no way through but a waiver. A presence check that finds its element by a text (`{ strategy: 'text', text }` or a `value` in its options, `.byText(…)` before it) is now seeded with that text changed: it waits for an element that never shows and fails at the check. A presence check with no text keeps the swap; when the opposite passes too, the element came and went, which says nothing of the check, so the proof lists it as `not-seeded` with that reason instead of `survives`. A test left with no seeded check still needs the claims file's `unseeded` entry, as before.
+
 ## 0.2.6 — 2026-12-11
 
 ### Fixed

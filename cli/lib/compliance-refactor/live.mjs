@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { TRANSIENT } from './extract.mjs';
 
 export const DEFAULT_RUNNER = 'npx playwright test';
 export const DEFAULT_RUN_TIMEOUT_MS = 540000;
@@ -124,6 +125,8 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
           return { result: 'red-elsewhere', detail: `the run failed at ${where.join(', ')}, not at the seeded check at ${rel}:${from}` };
         };
         let { result, detail } = seedOnce();
+        // a presence check swapped for its opposite that passes too: the element came and went, which proves nothing
+        if (result === 'survives' && c.bite.transient) { row.checks.push({ text: c.text, line: c.bite.line ?? c.line, result: 'not-seeded', what: TRANSIENT }); continue; }
         // a run that failed before it reached the seeded check, or reported nothing, says nothing about the
         // check: it is run once more, and the second result stands (a check that survives is never run again)
         let retried = false;
