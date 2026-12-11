@@ -860,7 +860,7 @@ export class Extractor {
       if (!key || !set(key)) continue;
       const o = unwrap(n);
       if (o.type === 'ObjectExpression') {
-        const pr = o.properties.find((x) => x.type === 'ObjectProperty' && propKeyOf(x) === key);
+        const pr = o.properties.findLast((x) => x.type === 'ObjectProperty' && propKeyOf(x) === key); // the last one wins
         // a spread after the key may set it again: the written value is then not the one the library reads
         if (pr && o.properties.slice(o.properties.indexOf(pr) + 1).some((x) => x.type === 'SpreadElement')) return null;
         const m = pr ? this.textFinder(cx, pr.value) : null;
@@ -1060,7 +1060,7 @@ export class Extractor {
     switch (p) {
       case 'verifyText': a.length ? c('text', expectedText(a[0], N[0], src), 3, this.mutation(cx, N[0])) : c('text', '*', 1, null); return L(undefined);
       case 'verifyTextContains': c('text', expectedText(a[0], N[0], src), 2, this.mutation(cx, N[0])); return L(undefined);
-      case 'verifyPresence': c('presence', '"visible"', 1, this.presenceSeed(cx, nameNode, true, this.textFinder(cx, this.inCall(node, o.textNode)) || this.optionFinder(cx, N))); return L(undefined);
+      case 'verifyPresence': c('presence', '"visible"', 1, this.presenceSeed(cx, nameNode, true, this.textFinder(cx, this.inCall(node, o.textNode)))); return L(undefined);
       case 'verifyAbsence': c('presence', '"hidden"', 1, this.presenceSeed(cx, nameNode, false)); return L(undefined);
       case 'verifyCount': {
         const js = a[0] && isStatic(a[0]) ? toJs(a[0]) : null;
