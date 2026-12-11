@@ -655,6 +655,17 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   git(root, 'merge', '-q', '--no-edit', 'main');
   assert.match(stageFiles(), /playwright\.config\.ts/);
   assert.doesNotMatch(stageFiles(), /PUBLISHED\.md/);
+  // the person fast-forwarding their branch onto the stage is no fast-forward of the stage onto theirs
+  git(root, 'switch', '-q', 'main');
+  git(root, 'merge', '-q', '--ff-only', `${stem}4`);
+  onMain('LATER.md', 'the person, later\n', 'docs: later');
+  git(root, 'push', '-q', 'origin', 'main');
+  git(root, 'switch', '-q', `${stem}4`);
+  git(root, 'merge', '-q', '--no-ff', '--no-edit', 'main');
+  const later = check(root, ['stage', `${R}/state.json`, '4', '--json']).json.findings;
+  assert.ok(!later.some((f) => f.kind === 'stage-on-base'), JSON.stringify(later));
+  assert.doesNotMatch(stageFiles(), /LATER\.md/);
+  assert.match(stageFiles(), /playwright\.config\.ts/);
   rmSync(origin, { recursive: true, force: true });
 });
 
