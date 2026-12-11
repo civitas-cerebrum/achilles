@@ -435,6 +435,23 @@ function auditCmd(root, a) {
   const at = (p) => (p ? path.resolve(root, p) : null);
   const plan = state.plan && existsSync(at(state.plan)) ? readJson(at(state.plan), 'the plan') : null;
   const rows = [];
+  // the paths the run changed itself (from the repository root): each stage's own changes, or the run's diff
+  let ownRun = null;
+  const runChanges = () => {
+    if (ownRun) return ownRun;
+    const all = new Set();
+    // the commit after which HEAD's own commits are read: the newest stage tip HEAD holds, else the run's start
+    let last = state.base.commit;
+    for (const x of (state.stages || []).filter((y) => y.base).sort((y, z) => y.n - z.n)) {
+      const tip = tryGit(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${x.branch}`) || x.head;
+      if (!tip || !gitOk(root, 'merge-base', '--is-ancestor', x.base, tip)) continue;
+      for (const p of ownChanges(root, state, x.base, tip, x.branch)) all.add(p);
+      if (gitOk(root, 'merge-base', '--is-ancestor', tip, 'HEAD')) last = tip;
+    }
+    for (const p of ownChanges(root, state, last, 'HEAD', state.branch)) all.add(p);
+    return (ownRun = [...all]);
+  };
+  const prefix = tryGit(root, 'rev-parse', '--show-prefix') || '';
   if (!shape.length) {
     const base = state.base.commit;
     // the committed content of the done files that is still what the tree holds, linted in one run
@@ -518,7 +535,7 @@ function auditCmd(root, a) {
       }
       if (['restored', 'skipped', 'left'].includes(f.status)) {
         if (!f.reason) no('reason-missing', f.status, 'a file that was not refactored is named with the reason');
-        if (blobAt(root, base, f.path) !== blobAt(root, headSha, f.path)) no('not-restored', f.path, `the file is recorded as ${f.status} and differs from the commit the run started from`);
+        if (blobAt(root, base, f.path) !== blobAt(root, headSha, f.path) && runChanges().includes(`${prefix}${f.path}`)) no('not-restored', f.path, `the file is recorded as ${f.status} and differs from the commit the run started from`);
         continue;
       }
       if (f.status !== 'done') continue; // pending and in-flight files are not claimed
@@ -572,9 +589,10 @@ function auditCmd(root, a) {
   }
   if (!shape.length) {
     // nothing else changed on the branch: the done specs, the planned homes, the baseline, the id index, selector evidence
-    const top = tryGit(root, 'rev-parse', '--show-prefix') || '';
+    const top = prefix;
     const allowed = new Set([BASELINE_FILE, INDEX_FILE, STRICT_FILE, KNOWN_ISSUES, '.gitignore', ...(state.removed || []), ...state.files.filter((f) => f.status === 'done' || f.status === 'withdrawn').flatMap((f) => [f.path, f.was].filter(Boolean)), ...((plan && plan.shared) || []).map((s) => s.home)].map((p) => `${top}${p}`));
-    const changed = (tryGit(root, 'diff', '--name-only', '--no-renames', state.base.commit, 'HEAD') || '').split('\n').filter(Boolean);
+    // what the run itself changed: what the base branch brought in (a stage that merged it) is not the run's
+    const changed = runChanges();
     const stray = changed.filter((p) => !allowed.has(p) && !p.startsWith(`${top}docs/evidence/`));
     if (stray.length) bad('unrecorded-change', null, stray.slice(0, 8).join(', '), 'the branch changes a file that is neither a done spec, a planned home, the baseline, the id index nor a removed file on record: every change of a run is recorded, and a config, a fixture or a repository change outside the plan is not a refactor of a spec');
     const backups = path.join(path.dirname(stateFile), 'proofs', 'seeding-backup');
@@ -751,6 +769,57 @@ function changedBetween(root, from, to) {
   return (tryGit(root, 'diff', '--name-only', '--no-renames', from, to) || '').split('\n').filter(Boolean).map((p) => (p.startsWith(top) ? p.slice(top.length) : p));
 }
 
+/**
+ * The base branch a stage may take in: its upstream when it has one (what the person published), else the local
+ * branch. With an upstream, a commit only on the local copy is the run's; with none, the local branch is the person's.
+ */
+function baseRefs(root, state) {
+  const b = state.base && state.base.branch;
+  if (!b) return [];
+  const up = tryGit(root, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', `${b}@{upstream}`);
+  if (up && gitOk(root, 'rev-parse', '--verify', '--quiet', up)) return [up];
+  return gitOk(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${b}`) ? [`refs/heads/${b}`] : [];
+}
+
+const lines = (t) => (t || '').split('\n').filter(Boolean);
+
+/**
+ * What a branch changed itself between `from` and `to` (paths from the repository root), read from its own history:
+ * the paths its own commits touched, and what its merges of the base branch hold that neither side had (a change made
+ * in the merge). A merge of anything else is the branch's own change. Only paths that still differ from `from` count.
+ * `onBase` is set when the branch's first-parent line runs along the base branch from its first merge of it on (a
+ * fast-forward onto a base-branch merge): its own commits then cannot be told from the base branch's, and every change
+ * since `from` is counted. The base branch fast-forwarded onto the stage looks the same in the graph: the branch's
+ * reflog tells them apart (a fast-forward of the branch itself onto that line); with no reflog the stage is flagged.
+ */
+function ownHistory(root, state, from, to, branch) {
+  const changed = lines(tryGit(root, 'diff', '--name-only', '--no-renames', from, to));
+  const refs = baseRefs(root, state);
+  const merges = lines(tryGit(root, 'rev-list', '--first-parent', '--merges', '--parents', `${from}..${to}`)).map((l) => l.split(' '));
+  const intake = (p) => refs.some((r) => gitOk(root, 'merge-base', '--is-ancestor', p, r));
+  if (!refs.length || !merges.some(([, , ...ps]) => ps.some(intake))) return { changed, onBase: false };
+  const chain = lines(tryGit(root, 'rev-list', '--first-parent', `${from}..${to}`)); // newest first
+  const along = new Set(refs.flatMap((r) => lines(tryGit(root, 'rev-list', '--first-parent', `${from}..${r}`))));
+  const firstIntake = Math.max(...merges.filter(([, , ...ps]) => ps.some(intake)).map(([c]) => chain.indexOf(c)));
+  const alongOwn = new Set(chain.slice(0, firstIntake + 1).filter((c) => along.has(c)));
+  if (alongOwn.size) {
+    const log = branch ? lines(tryGit(root, 'reflog', 'show', '--format=%H %gs', `refs/heads/${branch}`)) : [];
+    if (!log.length || log.some((l) => /: Fast-forward$/.test(l) && alongOwn.has(l.slice(0, l.indexOf(' '))))) return { changed, onBase: true };
+  }
+  const own = new Set(lines(tryGit(root, 'log', '--first-parent', '--no-merges', '--name-only', '--no-renames', '--format=', `${from}..${to}`)));
+  for (const [c, first, ...ps] of merges) {
+    const diff = (a) => lines(tryGit(root, 'diff', '--name-only', '--no-renames', a, c));
+    // what the merge holds that its first parent and every base-branch commit it took in lack
+    const sides = ps.filter(intake).map((p) => new Set(diff(p)));
+    for (const f of diff(first)) if (sides.every((x) => x.has(f))) own.add(f);
+  }
+  return { changed: changed.filter((f) => own.has(f)), onBase: false };
+}
+const ownChanges = (root, state, from, to, branch) => ownHistory(root, state, from, to, branch).changed;
+
+/** A repository path relative to the project root whose prefix is `top` (`../…` when it is outside the project). */
+const fromTop = (top, p) => path.posix.relative(top.replace(/\/$/, '') || '.', p);
+
 /** The specs a stage answers for: those the plan puts in it, and those it gave up and carried on. */
 const stageSpecs = (plan, n) => (plan ? (plan.specs || []).filter((x) => x.action !== 'leave' && (x.stage === n || (x.carried || []).some((c) => c.from === n))) : []);
 
@@ -774,9 +843,14 @@ function stageFindings(root, state, plan, st, { runDir }) {
   const prev = (state.stages || []).filter((x) => x.n < n).sort((x, y) => y.n - x.n)[0];
   const full = (sha) => (sha ? tryGit(root, 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`) || sha : sha);
   const expected = full(prev ? prev.head : state.base.commit);
-  if (expected && full(st.base) !== expected) bad('stage-not-stacked', `stage ${n} starts at ${st.base.slice(0, 10)}, ${prev ? `stage ${prev.n} ends at` : 'the run started from'} ${expected.slice(0, 10)}`, 'a stage branch starts at the tip of the stage before (stage 0 at the commit the run started from), so it carries only its own work');
+  // or at a commit of the base branch that holds it: the person merged the stage before, and the base moved on
+  const fromBase = expected && gitOk(root, 'merge-base', '--is-ancestor', expected, st.base) && baseRefs(root, state).some((r) => gitOk(root, 'merge-base', '--is-ancestor', st.base, r));
+  if (expected && full(st.base) !== expected && !fromBase) bad('stage-not-stacked', `stage ${n} starts at ${st.base.slice(0, 10)}, ${prev ? `stage ${prev.n} ends at` : 'the run started from'} ${expected.slice(0, 10)}`, `a stage branch starts at the tip of the stage before (stage 0 at the commit the run started from), or at a commit of ${state.base.branch} that holds it, so it carries only its own work`);
   if (prev && prev.head && !gitOk(root, 'merge-base', '--is-ancestor', prev.head, tip)) bad('stage-not-stacked', `stage ${prev.n} ends at ${prev.head.slice(0, 10)}, which stage ${n} does not hold`, 'a stage starts from the tip of the stage before, so its pull request carries only its own commits on top');
-  const changed = changedBetween(root, st.base, tip);
+  const own = ownHistory(root, state, st.base, tip, st.branch);
+  if (own.onBase) bad('stage-on-base', `${st.branch}: the branch's own line runs along ${state.base.branch} (a fast-forward onto it): what the stage changed cannot be told from what ${state.base.branch} brought, so every change since the stage's start is counted`, `take ${state.base.branch} in with \`git merge --no-ff\`: reset the stage branch to its last own commit and merge again`);
+  const top = tryGit(root, 'rev-parse', '--show-prefix') || '';
+  const changed = own.changed.map((p) => fromTop(top, p));
   const files = new Map(state.files.map((f) => [f.path, f]));
   const allowed = new Set(st.kind === 'retire' ? [BASELINE_FILE] : [BASELINE_FILE, INDEX_FILE, '.gitignore']);
   if (st.kind === 'shared') {
@@ -819,7 +893,7 @@ function stageFindings(root, state, plan, st, { runDir }) {
     }
     // the baseline is lowered for every spec the stage finished
     const text = gitReader(root, tip)(BASELINE_FILE);
-    if (!text && blobAt(root, st.base, BASELINE_FILE)) bad('baseline-removed', BASELINE_FILE, 'a stage of specs lowers the baseline, it never removes it: the baseline is retired at zero in a stage of its own');
+    if (!text && blobAt(root, st.base, BASELINE_FILE) && changed.includes(BASELINE_FILE)) bad('baseline-removed', BASELINE_FILE, 'a stage of specs lowers the baseline, it never removes it: the baseline is retired at zero in a stage of its own');
     if (text) {
       let b = null;
       try { b = JSON.parse(text); } catch { bad('baseline-unreadable', BASELINE_FILE, 'the baseline at the stage tip is valid JSON'); }
