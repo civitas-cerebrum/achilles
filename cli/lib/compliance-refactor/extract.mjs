@@ -34,6 +34,8 @@ const LOCATOR_READS = {
   isChecked: 'state:checked', isEnabled: 'state:enabled', isDisabled: 'state:disabled', isEditable: 'state:editable',
   allTextContents: 'texts', allInnerTexts: 'texts', innerHTML: 'html', getAttribute: 'attribute',
 };
+// a retrying negated check is not seeded: dropping its negation passes at once while the state it waits out lasts
+const WAITS = 'a negated check that retries (a locator, the page, a poll, a Step) can be a wait for a state to end: no seed tells "never went away" from "had not gone yet"';
 const STEPS_READS = {
   getText: 'text', getCount: 'count', getInputValue: 'value', getAttribute: 'attribute', isVisible: 'visible', isPresent: 'visible',
   getAll: 'texts', getAllTexts: 'texts', getUrl: 'url', getPageText: 'pagetext', getHtml: 'html',
@@ -730,8 +732,55 @@ export class Extractor {
 
   // A check record. `m` describes the literal the bite check may change.
   check(cx, node, c, m) {
+    // a check written with `.not` passes because its subject lacks what the matcher looks for: a wrong expected
+    // value leaves it passing, so its seed is the check without the `.not` (the subject has what was forbidden)
+    const neg = cx.pos.negation;
+    let noSeed;
+    if (neg) { if (neg.bite) m = neg.bite; else { m = null; noSeed = neg.reason; } }
     const text = `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.target} ${c.expected}`.trim();
-    this.push(cx, { type: 'check', ...(cx.pos.syncExpect ? { sync: true } : {}), family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : {}) }, node);
+    this.push(cx, { type: 'check', ...(cx.pos.syncExpect ? { sync: true } : {}), family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : noSeed ? { noSeed } : {}) }, node);
+  }
+
+  /**
+   * The seed of a check written with `.not`: the `.not` dropped from the matcher's chain, so the check asserts
+   * what it forbids and fails wherever the written check passes. Null with a reason when the `.not` is not
+   * written in the call (an expectation kept in a variable) or is written more than once.
+   */
+  unNegate(cx, node) {
+    const text = cx.mod.text;
+    const callee = unwrap(node.callee);
+    const nots = [];
+    for (let cur = isMember(callee) ? unwrap(callee.object) : null; cur && isMember(cur); cur = unwrap(cur.object)) if (propName(cur) === 'not') nots.push(cur);
+    if (nots.length !== 1) return { bite: null, reason: nots.length ? 'the check is negated more than once' : 'the `.not` is not written in the check call, so no seed can drop it' };
+    const n = nots[0];
+    // from the `.` before `not` (a parenthesised subject ends after the node Babel reports)
+    let start = n.property.start;
+    while (start > n.object.end && text[start - 1] !== '.') start--;
+    return { bite: { start: start - 1, end: n.end, text: '', what: '`.not` dropped: the check asserts what it forbids' } };
+  }
+
+  /**
+   * A Step written with `negated` set (or set to a value the reader cannot resolve): Steps retry, so it is not seeded
+   * (see WAITS). The options are read as the reader resolves them: a literal object, a constant, a spread.
+   */
+  negatedOption(cx, args) {
+    for (const arg of args) {
+      const n = unwrap(arg);
+      if (!n || ['StringLiteral', 'NumericLiteral', 'TemplateLiteral', 'RegExpLiteral'].includes(n.type)) continue;
+      const o = this.ev(n, { ...cx, record: false });
+      if (o.t !== 'obj') { if (n.type === 'ObjectExpression') return { bite: null, reason: WAITS }; continue; }
+      if (!o.props.has('negated')) continue;
+      const v = o.props.get('negated');
+      return v && v.t === 'lit' && v.v === false ? null : { bite: null, reason: WAITS };
+    }
+    return null;
+  }
+
+  /** Runs `fn` with the seed of a negated check in force (or none), and restores the one before. */
+  withNegation(cx, neg, fn) {
+    const was = cx.pos.negation;
+    cx.pos.negation = neg || undefined;
+    try { return fn(); } finally { cx.pos.negation = was; }
   }
 
   mutation(cx, argNode, methodNode) {
@@ -766,7 +815,8 @@ export class Extractor {
     // an expectation on a value already read is synchronous; one on a locator, the page, a function or a poll is awaited
     const was = cx.pos.syncExpect;
     cx.pos.syncExpect = !e.poll && !['loc', 'page', 'fn'].includes(e.subject.t);
-    try { return this.expectOne(e, matcher, node, cx, a); } finally { cx.pos.syncExpect = was; }
+    const neg = !e.not || matcher === 'toPass' ? null : cx.pos.syncExpect ? this.unNegate(cx, node) : { bite: null, reason: WAITS };
+    try { return this.withNegation(cx, neg, () => this.expectOne(e, matcher, node, cx, a)); } finally { cx.pos.syncExpect = was; }
   }
 
   expectOne(e, matcher, node, cx, a) {
@@ -778,7 +828,7 @@ export class Extractor {
     const arg0 = a[0];
     const litv = arg0 && arg0.t === 'lit' ? arg0.v : undefined;
     const m0 = () => this.mutation(cx, node.arguments[0]);
-    const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, e.not ? null : this.swap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`));
+    const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, this.swap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`));
     const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, m0());
     if (matcher === 'toPass') { if (s.t === 'fn') { const fl = cx.pos.floating; const sy = cx.pos.syncExpect; cx.pos.syncExpect = false; try { this.invoke(s, [], cx, null, node); } finally { cx.pos.floating = fl; cx.pos.syncExpect = sy; } } return L(undefined); }
     if (s.t === 'loc') {
@@ -817,7 +867,7 @@ export class Extractor {
       if (fam === 'visible' || fam === 'hidden') {
         const truthy = matcher === 'toBeTruthy' || (exact && litv === true);
         const falsy = matcher === 'toBeFalsy' || (exact && litv === false);
-        if (truthy || falsy) { this.check(cx, node, { family: 'presence', target: t, expected: ((fam === 'visible') === truthy) !== e.not ? '"visible"' : '"hidden"', strength: 1, guards, ref: s.ref }, exact ? m0() : null); return L(undefined); }
+        if (truthy || falsy) { this.check(cx, node, { family: 'presence', target: t, expected: ((fam === 'visible') === truthy) !== e.not ? '"visible"' : '"hidden"', strength: 1, guards, ref: s.ref }, exact ? m0() : this.swap(nameNode, truthy ? 'toBeFalsy' : 'toBeTruthy', `${matcher} swapped for ${truthy ? 'toBeFalsy' : 'toBeTruthy'}`)); return L(undefined); }
       }
       if (fam === 'count' || (fam === 'texts' && matcher === 'toHaveLength')) {
         const ops = { toBe: '==', toEqual: '==', toStrictEqual: '==', toHaveLength: '==', toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' };
@@ -825,7 +875,7 @@ export class Extractor {
       }
       if (fam.startsWith('state:') && (exact || matcher === 'toBeTruthy' || matcher === 'toBeFalsy')) {
         const yes = matcher === 'toBeTruthy' || litv === true;
-        this.check(cx, node, { family: 'state', target: t, expected: JSON.stringify(fam.slice(6)), strength: 3, negated: yes === e.not, guards, ref: s.ref }, exact ? m0() : null); return L(undefined);
+        this.check(cx, node, { family: 'state', target: t, expected: JSON.stringify(fam.slice(6)), strength: 3, negated: yes === e.not, guards, ref: s.ref }, exact ? m0() : this.swap(nameNode, yes ? 'toBeFalsy' : 'toBeTruthy', `${matcher} swapped for ${yes ? 'toBeFalsy' : 'toBeTruthy'}`)); return L(undefined);
       }
       if (['text', 'value', 'url', 'title', 'pagetext', 'html'].includes(fam) || fam.startsWith('attribute:')) {
         if (exact) { this.check(cx, node, { family: fam, target: t, expected: exp(), strength: 3, negated: e.not, guards, ref: s.ref }, m0()); return L(undefined); }
@@ -869,7 +919,8 @@ export class Extractor {
     }
     if (/^(get|is)[A-Z]/.test(p)) { const t = a[0] && a[1] ? tgt() : { target: `${on}page` }; return { t: 'read', family: p, target: t.target, ref: t.ref }; }
     if (/^verify/.test(p)) {
-      const c = (family, t, expected, strength, m, negated = false) => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, negated, guards: optional }, m);
+      const neg = this.negatedOption(cx, N);
+      const c = (family, t, expected, strength, m, negated = false) => this.withNegation(cx, neg, () => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, negated, guards: optional }, m));
       switch (p) {
         case 'verifyText': {
           // an option that sets the expected text aside ({ notEmpty: true }) leaves a check of "some text"
@@ -905,7 +956,7 @@ export class Extractor {
         case 'verifyUrlContains': c('url', { target: `${on}page` }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
         case 'verifyPageTitle': c('title', { target: `${on}page` }, exp(0), 3, this.mutation(cx, N[0])); return L(undefined);
         case 'verifyPageContainsText': c('pagetext', { target: `${on}page` }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
-        case 'verifyPageNotContainsText': c('pagetext', { target: `${on}page` }, exp(0), 2, null, true); return L(undefined);
+        case 'verifyPageNotContainsText': this.withNegation(cx, { bite: null, reason: WAITS }, () => this.check(cx, node, { family: 'pagetext', target: `${on}page`, expected: exp(0), strength: 2, negated: true, guards: optional }, null)); return L(undefined);
         case 'verifyOrder': case 'verifyListOrder': c('order', tgt(), exp(2), 3, null); return L(undefined);
         default: {
           const two = a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' && typeof a[0].v === 'string' && typeof a[1].v === 'string' && this.repository(rcx.repoPath)?.has(`${a[1].v}.${a[0].v}`);
@@ -936,7 +987,8 @@ export class Extractor {
     if (['byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]` } : o;
     const guards = o.optional ? ['optional'] : undefined;
     const t = { target: o.target, ref: o.ref };
-    const c = (family, expected, strength, m) => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, guards }, m);
+    const neg = this.negatedOption(cx, N);
+    const c = (family, expected, strength, m) => this.withNegation(cx, neg, () => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, guards }, m));
     const nameNode = unwrap(node.callee).property;
     switch (p) {
       case 'verifyText': a.length ? c('text', expectedText(a[0], N[0], src), 3, this.mutation(cx, N[0])) : c('text', '*', 1, null); return L(undefined);
@@ -971,7 +1023,7 @@ export class Extractor {
     let strength = exact ? 3 : N.length ? 2 : 1;
     if (fam === 'count' && !exact && a[0] && a[0].t === 'lit') { const op = { toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' }[p]; if (op) expected = `${op}${a[0].v}`; }
     if (!exact && !['toContain', 'toMatch', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual'].includes(p)) { expected = `${p}(${N.map((n, i) => expectedText(a[i], n, src)).join(', ')})`; strength = 3; }
-    this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, this.mutation(cx, N[0]));
+    this.withNegation(cx, o.not ? { bite: null, reason: WAITS } : null, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, this.mutation(cx, N[0])));
     return L(undefined);
   }
 
