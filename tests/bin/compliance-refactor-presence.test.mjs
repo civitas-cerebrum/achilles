@@ -18,6 +18,7 @@ const REPOSITORY = JSON.stringify({ pages: [{ name: 'TasksPage', elements: [
   { elementName: 'heading', selector: { css: "[data-testid='heading']" } },
   { elementName: 'toast', selector: { css: '#toast' } },
   { elementName: 'save', selector: { css: '#save' } },
+  { elementName: 'late', selector: { css: '#late' } },
 ] }] });
 const FIXTURES = `import { test as base, expect } from '@playwright/test';
 import { baseFixture } from '@civitas-cerebrum/element-interactions';
@@ -26,7 +27,7 @@ export { expect };
 `;
 const CONFIG = "import { defineConfig } from '@playwright/test';\nexport default defineConfig({ testDir: 'tests/e2e', workers: 1, retries: 0, timeout: 20000, expect: { timeout: 1000 }, reporter: 'list' });\n";
 // a toast that shows on save and closes itself after 600 ms, well inside the 1000 ms the checks wait
-const HTML = '<h1 data-testid="heading">Tasks</h1><button id="save">save</button><div id="toast" style="display:none">Template uploaded</div><script>document.getElementById("save").onclick = () => { const t = document.getElementById("toast"); t.style.display = "block"; setTimeout(() => { t.style.display = "none"; }, 600); };</script>';
+const HTML = '<h1 data-testid="heading">Tasks</h1><button id="save">save</button><div id="toast" style="display:none">Template uploaded</div><div id="late" style="display:none">error</div><script>document.getElementById("save").onclick = () => { const t = document.getElementById("toast"); t.style.display = "block"; setTimeout(() => { t.style.display = "none"; }, 600); setTimeout(() => { document.getElementById("late").style.display = "block"; }, 300); };</script>';
 const TESTS = [
   ['a toast found by its text', "await steps.verifyPresence('toast', 'TasksPage', { strategy: 'text', text: 'Template uploaded' });", 'bites'],
   ['a toast found by a text held in a constant', "const MSG = 'Template uploaded';\n  await steps.verifyPresence('toast', 'TasksPage', { strategy: 'text', text: MSG });", 'bites'],
@@ -34,7 +35,18 @@ const TESTS = [
   ['a toast with no text', "await steps.verifyPresence('toast', 'TasksPage');", 'not-seeded'],
   ['a raw toast toBeVisible', "await expect(page.locator('#toast')).toBeVisible();", 'not-seeded'],
   ['a heading that stays', "await steps.verifyPresence('heading', 'TasksPage');", 'bites'],
+  ['a toast found by options held in a constant', "const FOUND = { strategy: 'text' as const, text: 'Template uploaded' };\n  await steps.verifyPresence('toast', 'TasksPage', FOUND);", 'bites'],
+  ['a fluent toast found by its text, checked visible', "await steps.on('toast', 'TasksPage').byText('Template uploaded').verifyState('visible');", 'bites'],
+  ['a heading found by an attribute value', "await steps.verifyPresence('heading', 'TasksPage', { strategy: 'attribute', attribute: 'data-testid', value: 'heading' });", 'bites'],
+  // a text no strategy reads is no finder: the check is swapped, and a heading that stays turns it red
+  ['a heading with a text but no text strategy', "await steps.verifyPresence('heading', 'TasksPage', { text: 'Tasks' });", 'bites'],
+  ['a heading with a value under the index strategy', "await steps.verifyPresence('heading', 'TasksPage', { strategy: 'index', index: 0, value: 'x' });", 'bites'],
+  ['a heading under the attribute strategy with a text it ignores', "await steps.verifyPresence('heading', 'TasksPage', { strategy: 'attribute', attribute: 'data-testid', value: 'heading', text: 'zzz' });", 'bites'],
+  // an absence that passed before the element showed is a weak check: its swap that passes still survives
+  ['an absence checked before the element shows', "await steps.verifyAbsence('late', 'TasksPage');", 'survives'],
 ];
+/** What the seed of each check is: the finder changed, or a swap for the opposite (transient for presence). */
+const SEED = ['finder', 'finder', 'finder', 'transient', 'transient', 'transient', 'finder', 'finder', 'finder', 'transient', 'transient', 'finder', 'swap'];
 const SPEC_TEXT = `import { test, expect } from './fixtures/base';
 const HTML = ${JSON.stringify(HTML)};
 ${TESTS.map(([title, body], i) => `test('TOAST-${String(1 + i).padStart(4, '0')} · ${title}', async ({ page, steps }) => {\n  await page.setContent(HTML);\n  await page.click('#save');\n  ${body}\n});\n`).join('')}`;
@@ -60,14 +72,13 @@ test('a presence check found by a text is seeded by changing the text; one with 
     for (const [i, t] of r.tests.entries()) {
       const [c] = checksOf(t);
       assert.ok(c && c.bite, `${t.title}: the check is seeded`);
-      const [, , want] = TESTS[i];
-      if (want === 'bites' && /text/.test(t.title)) {
-        assert.equal(c.bite.text, '"Template uploaded (seeded wrong)"', t.title);
+      if (SEED[i] === 'finder') {
+        assert.match(c.bite.text, /(Template uploaded|heading) \(seeded wrong\)/, t.title);
         assert.equal(c.bite.transient, undefined, t.title);
-        assert.match(c.bite.what, /the text the element is found by changed/, t.title);
+        assert.match(c.bite.what, /the text or attribute value the element is found by changed/, t.title);
       } else {
-        assert.equal(c.bite.transient, true, t.title);
-        assert.match(c.bite.text, /^(verifyAbsence|toBeHidden)$/, t.title);
+        assert.equal(c.bite.transient, SEED[i] === 'transient' ? true : undefined, t.title);
+        assert.match(c.bite.text, /^(verifyAbsence|verifyPresence|toBeHidden|"hidden")$/, t.title);
       }
     }
     // an absence check is swapped for presence, transient too; changing a text would pass it at once
@@ -75,8 +86,15 @@ test('a presence check found by a text is seeded by changing the text; one with 
     try {
       const [c] = checksOf(recordOf(abs).tests[0]);
       assert.equal(c.bite.text, 'verifyPresence');
-      assert.equal(c.bite.transient, true);
+      assert.equal(c.bite.transient, undefined);
     } finally { rmSync(abs, { recursive: true, force: true }); }
+    // a negated Step is not seeded (it may be a wait for a state to end), text or no text
+    const neg = project("import { test } from './fixtures/base';\ntest('TOAST-0102 · negated', async ({ steps }) => {\n  await steps.verifyPresence('toast', 'TasksPage', { strategy: 'text', text: 'Template uploaded', negated: true });\n});\n");
+    try {
+      const [c] = checksOf(recordOf(neg).tests[0]);
+      assert.equal(c.bite, undefined);
+      assert.match(c.noSeed, /can be a wait for a state to end/);
+    } finally { rmSync(neg, { recursive: true, force: true }); }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -90,7 +108,9 @@ test('live: a toast check found by its text seeds red at the check; a swap that 
     const res = biteCheck({ root, rel: SPEC, record: r, green: new Set(st.map((s) => s.key)), backupDir: path.join(root, '.seed-backup') });
     assert.deepEqual(res.tests.map((t) => [t.title, t.checks.map((c) => c.result)]), TESTS.map(([title, , want], i) => [`TOAST-${String(1 + i).padStart(4, '0')} · ${title}`, [want]]));
     for (const t of res.tests) for (const c of t.checks) if (c.result === 'not-seeded') assert.equal(c.what, TRANSIENT);
-    assert.equal(res.ok, true);
+    // the racy absence fails the proof; the toasts with no text are not shown, so prove asks for an unseeded claim
+    assert.equal(res.ok, false);
+    assert.deepEqual(res.summary.notShown.map((k) => r.tests.find((t) => t.key === k).title), TESTS.filter(([, , w]) => w !== 'bites').map(([title], i) => title).map((title) => `TOAST-${String(TESTS.findIndex(([x]) => x === title) + 1).padStart(4, '0')} · ${title}`));
     assert.equal(readFileSync(path.join(root, SPEC), 'utf8'), SPEC_TEXT, 'the spec is put back');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
