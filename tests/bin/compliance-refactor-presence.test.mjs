@@ -85,13 +85,30 @@ test('a presence check found by a text is seeded by changing the text; one with 
         assert.match(c.bite.text, /^(verifyAbsence|verifyPresence|toBeHidden|"hidden")$/, t.title);
       }
     }
-    // an absence check is swapped for presence, transient too; changing a text would pass it at once
+    // an absence check is swapped for presence, not transient (an absence that passed before the element showed is
+    // weak); changing a text would pass it at once
     const abs = project("import { test } from './fixtures/base';\ntest('TOAST-0101 · gone', async ({ steps }) => {\n  await steps.verifyAbsence('toast', 'TasksPage', { strategy: 'text', text: 'Template uploaded' });\n});\n");
     try {
       const [c] = checksOf(recordOf(abs).tests[0]);
       assert.equal(c.bite.text, 'verifyPresence');
       assert.equal(c.bite.transient, undefined);
     } finally { rmSync(abs, { recursive: true, force: true }); }
+    // nth, last, random and byAttribute set a byText aside too; findByText finds; a spread after the text may reset it;
+    // verifyState('hidden') is an absence, not transient
+    const more = project(`import { test } from './fixtures/base';
+${[
+    "await steps.on('toast', 'TasksPage').byText('Template uploaded').nth(1).verifyPresence();",
+    "await steps.on('toast', 'TasksPage').byText('Template uploaded').last().verifyPresence();",
+    "await steps.on('toast', 'TasksPage').byText('Template uploaded').random().verifyPresence();",
+    "await steps.on('toast', 'TasksPage').byText('Template uploaded').byAttribute('role', 'status').verifyPresence();",
+    "await steps.on('toast', 'TasksPage').findByText('Template uploaded').verifyPresence();",
+    "const OVR = {};\n  await steps.verifyPresence('toast', 'TasksPage', { strategy: 'text', text: 'Template uploaded', ...OVR });",
+    "await steps.verifyState('toast', 'TasksPage', 'hidden');",
+  ].map((body, i) => `test('TOAST-${String(201 + i).padStart(4, '0')} · more ${i}', async ({ steps }) => {\n  ${body}\n});\n`).join('')}`);
+    try {
+      const bites = recordOf(more).tests.map((t) => checksOf(t)[0].bite);
+      assert.deepEqual(bites.map((b) => (b.transient ? 'transient' : /found by changed/.test(b.what) ? 'finder' : 'swap')), ['transient', 'transient', 'transient', 'transient', 'finder', 'transient', 'swap']);
+    } finally { rmSync(more, { recursive: true, force: true }); }
     // a negated Step is not seeded (it may be a wait for a state to end), text or no text
     const neg = project("import { test } from './fixtures/base';\ntest('TOAST-0102 · negated', async ({ steps }) => {\n  await steps.verifyPresence('toast', 'TasksPage', { strategy: 'text', text: 'Template uploaded', negated: true });\n});\n");
     try {

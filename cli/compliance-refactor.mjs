@@ -389,7 +389,7 @@ function proveCmd(root, a) {
     // a green test none of whose checks was shown to fail is not proved, unless the claims say why no failure can be induced
     for (const k of seeded.summary.notShown) {
       if (!green.has(k)) continue;
-      const waived = (claims.unseeded || []).find((u) => u.test === k && String(u.reason || '').length >= 15);
+      const waived = (claims.unseeded || []).find((u) => u.test === k && u.line == null && String(u.reason || '').length >= 15);
       if (waived) { seeded.waived = [...(seeded.waived || []), { test: k, reason: waived.reason }]; notes.push(`no failure was induced for ${k}: ${waived.reason} (the reviewer decides whether that holds)`); } else failures.push(`no seeded wrong expectation turned ${k} red: ${seeded.tests.find((t) => t.key === k)?.reason || 'none of its checks could be seeded'}; write the expectation as a literal or a constant in the test, or state in the claims (unseeded) why no failure can be induced`);
     }
     const tr = transientClaims(seeded, green, claims);

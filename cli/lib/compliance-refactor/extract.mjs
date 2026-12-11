@@ -857,6 +857,8 @@ export class Extractor {
       const o = unwrap(n);
       if (o.type === 'ObjectExpression') {
         const pr = o.properties.find((x) => x.type === 'ObjectProperty' && propKeyOf(x) === key);
+        // a spread after the key may set it again: the written value is then not the one the library reads
+        if (pr && o.properties.slice(o.properties.indexOf(pr) + 1).some((x) => x.type === 'SpreadElement')) return null;
         const m = pr ? this.textFinder(cx, pr.value) : null;
         // `{ text }` shorthand: the key is the value, so the whole property is written out
         return m && pr.shorthand ? { ...m, start: pr.start, end: pr.end, text: `${key}: ${m.text}` } : m;

@@ -163,7 +163,7 @@ export function transientClaims(seeded, green, claims) {
     if (waived) {
       out.waived.push({ test: t.key, line: c.line, reason: waived.reason });
       out.notes.push(`the presence check at line ${c.line} of ${t.key} passed its seeded absence too: ${waived.reason} (the reviewer decides whether that holds)`);
-    } else out.failures.push(`the presence check at line ${c.line} of ${t.key} passed its seeded absence too: the element showed and then went away, as a toast that closes itself does, or the check read the page before the action took it away. Find the element by its text ({ strategy: 'text', text }) so the seed changes the text, or state in the claims (unseeded, with "test" and "line") why it goes away by itself`);
+    } else out.failures.push(`the presence check at line ${c.line} of ${t.key} passed its seeded absence too: the element showed and then went away, as a toast that closes itself does, or the check read the page before the action took it away. If it is a message the action brings up and that closes itself, find it by its text ({ strategy: 'text', text }), so the seed waits for a text that never shows, or state in the claims (unseeded, with "test" and the "line" this proof names) why it goes away by itself; if the action takes it away, the check reads the page before the action and is to be rewritten`);
   }
   return out;
 }

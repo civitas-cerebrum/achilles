@@ -838,6 +838,33 @@ test('refactor suite: a check that cannot fail is found by the seeded run', () =
   assert.equal(existsSync(path.join(root, R, 'proofs', 'seeding-backup', 'tests__e2e__tasks-validation.spec.ts.before-seeding')), false);
 });
 
+test('refactor suite: a presence check whose seeded absence passes too fails the proof until a claim names that check', { timeout: 600000 }, () => {
+  const root = project();
+  addEntries(root);
+  mkdirSync(path.join(root, 'tests/e2e/flows'), { recursive: true });
+  writeFileSync(path.join(root, 'tests/e2e/flows/tasks.ts'), readFileSync(path.join(FIXTURE, 'refactored/tests/e2e/flows/tasks.ts.txt')));
+  git(root, 'add', '-A', 'tests');
+  git(root, 'commit', '-q', '-m', 'layer');
+  // the runner lets the seeded absence pass, as a toast that closes itself would
+  const extra = { FAKE_RUNNER_VACUOUS: 'verifyAbsence' };
+  const r = refactorOne(root, 'delete', 1, { extra });
+  assert.equal(r.prove.status, 1);
+  const transient = r.prove.json.seeded.tests.flatMap((t) => t.checks.filter((c) => c.transient).map((c) => ({ test: t.key, line: c.line })));
+  assert.equal(transient.length, 1, JSON.stringify(r.prove.json.seeded.tests));
+  assert.match(r.prove.json.failures.join('\n'), /passed its seeded absence too/);
+  const prove = (claims) => {
+    const file = path.join(root, R, 'claims-delete.json');
+    writeFileSync(file, JSON.stringify(claims));
+    return check(root, ['prove', E('delete'), '--pin', r.pin, '--claims', file, '--plan', PLAN, '--out', r.proof, '--runner', RUNNER, '--json'], extra);
+  };
+  // a test-level claim does not excuse the check; a claim naming the check's line does
+  const reason = 'the empty state is replaced by the list once a task is added';
+  assert.equal(prove({ unseeded: [{ test: transient[0].test, reason }] }).status, 1);
+  const ok = prove({ unseeded: [{ ...transient[0], reason }] });
+  assert.equal(ok.status, 0, JSON.stringify(ok.json && ok.json.failures));
+  assert.match(ok.json.notes.join('\n'), /passed its seeded absence too: the empty state/);
+});
+
 test('refactor suite: the commit gate lets the shared layer and a refactored spec through', () => {
   const root = project();
   applyRefactor(root);
