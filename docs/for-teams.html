@@ -616,6 +616,16 @@
     .phases > .phase:nth-child(4n) .phase-arrow,
     .phases > .phase:last-child    .phase-arrow { display: none; }
     .phase.is-result .phase-num { color: var(--purple); }
+    /* The hand-back closes all eight workflows: one full-width strip, not a ninth card left alone in its row. */
+    .phases > .phase.is-result {
+      grid-column: 1 / -1;
+      display: grid; grid-template-columns: minmax(180px, 220px) 1fr; column-gap: 40px; align-items: center;
+      padding: 26px 32px;
+      background: linear-gradient(90deg, rgba(168, 85, 247, 0.10), rgba(16, 185, 129, 0.05) 70%), var(--bg-card);
+    }
+    .phase.is-result .phase-num, .phase.is-result .phase-name { grid-column: 1; }
+    .phase.is-result .phase-name { margin-bottom: 0; font-size: 17px; }
+    .phase.is-result .phase-desc { grid-column: 2; grid-row: 1 / span 2; font-size: 14px; max-width: 72ch; }
 
     /* Pills and badges */
     .tech-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; justify-content: center; margin-top: 32px; }
@@ -691,6 +701,8 @@
 
     @media (max-width: 640px) {
       .phases { grid-template-columns: 1fr; }
+      .phases > .phase.is-result { grid-template-columns: 1fr; padding: 28px 24px; }
+      .phase.is-result .phase-desc { grid-column: 1; grid-row: auto; margin-top: 8px; }
       .install-bar { padding: 12px 16px; font-size: 13px; gap: 10px; }
       .code-block { padding: 18px 16px; }
       pre.code-block { font-size: 12px; }
@@ -727,7 +739,7 @@
       <li><a href="#quality">Quality</a></li>
     </ul>
     <div class="nav-actions">
-      <span class="nav-doctrine is-current" aria-current="page">For Teams</span>
+      <span class="nav-doctrine is-current" aria-current="page">Orchestration</span>
       <a class="nav-doctrine" href="agentic-qa.html">Agentic QA</a>
       <a class="nav-cta" href="#get-started">Get Started</a>
     </div>
