@@ -177,6 +177,20 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       else if (repeat) problem('action-added', txt, 'the test performs this action once more than before the edit; take it out, or state in the claims (actions, added) why');
       else review.push({ kind: 'action-added', test: key, text: txt, reason: 'the test performs an action it did not before: it must not stand between an action and the check of its outcome' });
     }
+    // identical actions are interchangeable: within each part of the test after the edit, their partners are handed out
+    // in the order of the actions before it, so pairs never cross (a split part keeps the order it had)
+    const groups = new Map();
+    for (const x of bActs) {
+      const a = actPair.get(x.seq);
+      if (!a) continue;
+      const k = `${x.type}\0${entryText(x)}\0${x.guards.length > 0}\0${a.guards.length > 0}\0${a.part}`;
+      (groups.get(k) || groups.set(k, []).get(k)).push(x);
+    }
+    for (const xs of groups.values()) {
+      if (xs.length < 2) continue;
+      const as = xs.map((x) => actPair.get(x.seq)).sort((p, q) => p.seq - q.seq);
+      xs.sort((p, q) => p.seq - q.seq).forEach((x, i) => actPair.set(x.seq, as[i]));
+    }
     // the actions the test always performed keep their order
     const lastAt = new Map();
     for (const x of bActs) {

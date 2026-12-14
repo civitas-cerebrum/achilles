@@ -252,6 +252,12 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   assert.deepEqual(gDrop.review.map((v) => v.kind), ['conditional-action-dropped']);
   // two different actions swapped among identical ones is still a reorder
   assert.ok(kinds(cmp(seq(N, R, X, R, P, R, V), seq(N, R, P, R, X, R, V))).includes('action-reordered'));
+  // a split whose parts keep the order: identical actions spread over the parts are not reordered
+  const A = "  await steps.click('add', 'CartPage');"; const B = "  await steps.click('pay', 'CartPage');"; const W = "  await steps.verifyText('total', 'CartPage', '12.00');";
+  const whole = T([A, B, A, W, W.replace('total', 'count')].join('\n'));
+  const parts = T([B, W].join('\n'), 'CRT-0001 · the total is shown') + T([A, A, W.replace('total', 'count')].join('\n'), 'CRT-0002 · the count is shown');
+  const sp = cmp(whole, parts, { claims: { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'the total and the count apart' }] } });
+  assert.ok(!kinds(sp).includes('action-reordered'), JSON.stringify(sp.problems));
   const hover = T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.hover('pay', 'CartPage');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
   const h = cmp(before, hover);
   assert.deepEqual(kinds(h), []);
