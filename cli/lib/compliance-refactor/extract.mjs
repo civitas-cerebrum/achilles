@@ -813,6 +813,18 @@ export class Extractor {
     return null;
   }
 
+  /**
+   * The seed of a bound check (`toBeGreaterThan(n)` and its kin): the bound moves out of reach, `Infinity` for a lower
+   * bound and `-Infinity` for an upper one, so no real value meets it. Raising the bound by one leaves a check on a
+   * value well above it (a file's size above 0) passing.
+   */
+  boundSeed(matcher, argNode) {
+    const lower = { toBeGreaterThan: true, toBeGreaterThanOrEqual: true, toBeLessThan: false, toBeLessThanOrEqual: false }[matcher];
+    const n = unwrap(argNode);
+    if (lower === undefined || !n) return null;
+    return { start: n.start, end: n.end, text: lower ? 'Infinity' : '-Infinity', what: `the ${lower ? 'lower' : 'upper'} bound moved out of reach (${lower ? 'Infinity' : '-Infinity'})` };
+  }
+
   swap(nameNode, to, what) { return nameNode ? { start: nameNode.start, end: nameNode.end, text: to, what } : null; }
 
   /** A swap for the opposite check; a presence check's (shown → gone) is transient: see TRANSIENT. */
@@ -892,7 +904,7 @@ export class Extractor {
     const litv = arg0 && arg0.t === 'lit' ? arg0.v : undefined;
     const m0 = () => this.mutation(cx, node.arguments[0]);
     const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, this.oppositeSwap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`, matcher === 'toBeVisible'));
-    const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, m0());
+    const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, this.boundSeed(matcher, node.arguments[0]) || m0());
     if (matcher === 'toPass') { if (s.t === 'fn') { const fl = cx.pos.floating; const sy = cx.pos.syncExpect; cx.pos.syncExpect = false; try { this.invoke(s, [], cx, null, node); } finally { cx.pos.floating = fl; cx.pos.syncExpect = sy; } } return L(undefined); }
     if (s.t === 'loc') {
       const t = s.sel;
@@ -949,7 +961,7 @@ export class Extractor {
     }
     // any other expectation is kept as text: the same subject and the same matcher call must be there after the edit
     const subject = s.t === 'read' ? `${s.family}${s.derived || ''}(${s.target})` : s.t === 'loc' ? s.sel : isStatic(s) ? JSON.stringify(toJs(s)) : `expr:${e.node ? src(e.node) : '?'}`;
-    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.mutation(cx, node.arguments[0]));
+    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.boundSeed(matcher, node.arguments[0]) || this.mutation(cx, node.arguments[0]));
     return L(undefined);
   }
 
@@ -1090,7 +1102,7 @@ export class Extractor {
     let strength = exact ? 3 : N.length ? 2 : 1;
     if (fam === 'count' && !exact && a[0] && a[0].t === 'lit') { const op = { toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' }[p]; if (op) expected = `${op}${a[0].v}`; }
     if (!exact && !['toContain', 'toMatch', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual'].includes(p)) { expected = `${p}(${N.map((n, i) => expectedText(a[i], n, src)).join(', ')})`; strength = 3; }
-    this.withNegation(cx, o.not ? { bite: null, reason: WAITS } : null, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, this.mutation(cx, N[0])));
+    this.withNegation(cx, o.not ? { bite: null, reason: WAITS } : null, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, this.boundSeed(p, N[0]) || this.mutation(cx, N[0])));
     return L(undefined);
   }
 
