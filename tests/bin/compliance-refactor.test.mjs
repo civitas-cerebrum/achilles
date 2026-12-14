@@ -299,6 +299,12 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   const Y = "  await steps.fill('coupon', 'CartPage', 'OTHER');"; const Z = "  if (process.env.SLOW) await steps.fill('coupon', 'CartPage', process.env.W);";
   const hidden = cmp(seq(CODE, ...pairs, E, F, V), seq(CODE, ...pairsAfter, F, Y, Z, V));
   assert.ok(kinds(hidden).some((k) => k === 'action-reordered' || k === 'action-now-conditional'), JSON.stringify(hidden.problems.slice(0, 3)));
+  // an action that became unconditional behind the same run keeps the fallback (its partner's guard, not its own)
+  const madeUnconditional = cmp(seq(CODE, ...pairs, GB, GB, V), seq(CODE, ...pairsAfter, B, GB, V));
+  assert.ok(!kinds(madeUnconditional).includes('action-reordered'), JSON.stringify(madeUnconditional.problems.slice(0, 3)));
+  // a conditional action takes, through an expression value, a partner as conditional as it was first
+  const J = "  if (process.env.SLOW) await steps.fill('coupon', 'CartPage', 'SAVE10');"; const FW = "  await steps.fill('coupon', 'CartPage', process.env.W);";
+  assert.ok(!kinds(cmp(seq(CODE, J, Z, Y, J, V), seq(CODE, Z, FW, Z, V))).includes('action-now-conditional'));
   // a long test whose crossings the order check does not count is left as it is, quickly
   const many = 200; const t0 = Date.now();
   cmp(seq(...Array(many).fill(GR), ...Array(many).fill(R), V), seq(...Array(2 * many).fill(R), V));
