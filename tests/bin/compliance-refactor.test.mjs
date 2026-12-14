@@ -280,6 +280,16 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   // a crossing an equally good pairing removes is removed in a long test too, however much tie-break work lies before it
   const fixable = cmp(seq(CODE, ...Array(150).fill(GR), ...Array(150).fill(R), E, F, V), seq(CODE, ...Array(300).fill(R), F, F, V));
   assert.ok(!kinds(fixable).includes('action-reordered'), JSON.stringify(fixable.problems));
+  // long tests with many identical and crossing actions, single and split, are compared within a bounded time
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const pick = (n, alphabet) => Array.from({ length: n }, () => alphabet[Math.floor(rnd() * alphabet.length)]);
+  for (const shape of ['single', 'split']) {
+    const b = pick(800, [R, GR, F, E, B]); const a1 = pick(800, [R, GR, F, E, B]); const a2 = pick(400, [R, F, B]);
+    const t1 = Date.now();
+    if (shape === 'single') cmp(seq(CODE, ...b, V), seq(CODE, ...a1, V));
+    else cmp(T([CODE, ...b, V].join('\n')), T([CODE, ...a1, V].join('\n'), 'CRT-0001 · the total is shown') + T([CODE, ...a2, V.replace('total', 'count')].join('\n'), 'CRT-0002 · the count is shown'), { claims: { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'apart' }] } });
+    assert.ok(Date.now() - t1 < 8000, `${shape} took ${Date.now() - t1} ms`);
+  }
   // a long test whose crossings the order check does not count is left as it is, quickly
   const many = 200; const t0 = Date.now();
   cmp(seq(...Array(many).fill(GR), ...Array(many).fill(R), V), seq(...Array(2 * many).fill(R), V));
