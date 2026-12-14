@@ -1,7 +1,8 @@
 // compliance-refactor: a bound check (`toBeGreaterThan(0)` on a downloaded file's size) was seeded by raising the
 // bound by one, which a real value well above it still meets, so the check "survived". A bound is now moved out of
-// reach: `Infinity` for a lower bound, `-Infinity` for an upper one. The live tests run each seed with the real runner and require the test red at
-// the check.
+// reach: `Infinity` for a lower bound, `-Infinity` for an upper one; a Steps count, which takes only a finite bound,
+// gets the largest safe integer or the least bound it takes. The live tests run each seed with the real runner and
+// require the test red at the check.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -66,6 +67,22 @@ test('BND-0103 · a Steps count below a cap', async ({ page, steps }) => {
   await page.setContent(HTML);
   await steps.expect('items', 'ListPage').count.toBeLessThan(10);
 });
+test('BND-0104 · a Steps count at most a cap', async ({ page, steps }) => {
+  await page.setContent(HTML);
+  await steps.expect('items', 'ListPage').count.toBeLessThanOrEqual(10);
+});
+test('BND-0105 · a verifyCount below a cap', async ({ page, steps }) => {
+  await page.setContent(HTML);
+  await steps.verifyCount('items', 'ListPage', { lessThan: 10 });
+});
+test('BND-0106 · a verifyCount at most a cap', async ({ page, steps }) => {
+  await page.setContent(HTML);
+  await steps.verifyCount('items', 'ListPage', { lessThanOrEqual: 10 });
+});
+test('BND-0107 · a verifyCount at least 1', async ({ page, steps }) => {
+  await page.setContent(HTML);
+  await steps.verifyCount('items', 'ListPage', { greaterThanOrEqual: 1 });
+});
 `;
 
 function project(spec) {
@@ -113,9 +130,9 @@ test('a bound is seeded out of reach: Infinity for a lower bound, -Infinity for 
   const pages = project(PAGES);
   try {
     const cs = recordOf(pages).tests.map((t) => checksOf(t)[0]);
-    // a Steps count takes only a finite bound: a lower one moves to the largest safe integer, an upper one is not seeded
-    assert.deepEqual(cs.map((c) => c.bite && c.bite.text), ['Infinity', 'Number.MAX_SAFE_INTEGER', undefined]);
-    assert.match(cs[2].noSeed, /no valid bound is out of reach/);
+    // a Steps count takes only a finite bound, none below 0, lessThan above 0: a lower one moves to the largest safe
+    // integer, an upper one to the least it takes, which only an empty list meets
+    assert.deepEqual(cs.map((c) => c.bite && c.bite.text), ['Infinity', 'Number.MAX_SAFE_INTEGER', '1', '0', '1', '0', '100001']);
   } finally { rmSync(pages, { recursive: true, force: true }); }
 });
 
@@ -128,19 +145,22 @@ for (const [name, spec, skip] of [['value', VALUES, false], ['page and Steps', P
       const st = standings(r, run);
       assert.deepEqual(st.filter((s) => s.standing !== 'green'), [], `every test passes as written: ${run.error || ''}`);
       const res = biteCheck({ root, rel: SPEC, record: r, green: new Set(st.map((s) => s.key)), backupDir: path.join(root, '.seed-backup') });
-      const want = (t) => (/below a cap/.test(t.title) && /Steps/.test(t.title) ? 'not-seeded' : 'bites');
-      const bad = res.tests.filter((t) => t.checks.some((c) => c.result !== want(t))).map((t) => `${t.title}: ${JSON.stringify(t.checks)}`);
+      const bad = res.tests.filter((t) => t.checks.some((c) => c.result !== 'bites')).map((t) => `${t.title}: ${JSON.stringify(t.checks)}`);
       assert.deepEqual(bad, []);
       assert.ok(res.tests.length > 0 && res.tests.every((t) => t.checks.length === 1), JSON.stringify(res.tests));
       assert.equal(res.ok, true);
       assert.equal(readFileSync(path.join(root, SPEC), 'utf8'), spec, 'the spec is put back');
       if (spec === PAGES) {
-        // the Steps seed fails as an assertion on the count, not as a bound the library refuses
-        const c = checksOf(r.tests.find((t) => /Steps count above/.test(t.title)))[0];
-        writeFileSync(path.join(root, SPEC), spec.slice(0, c.bite.start) + c.bite.text + spec.slice(c.bite.end));
-        const out = spawnSync(process.execPath, [path.join(REPO, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', `${SPEC}:${c.line}`], { cwd: root, encoding: 'utf8' });
-        assert.notEqual(out.status, 0);
-        assert.doesNotMatch(out.stdout + out.stderr, /must be a finite number/);
+        // each Steps seed fails as an assertion on the count, never as a bound the library refuses
+        for (const t of r.tests.filter((x) => /Steps|verifyCount/.test(x.title))) {
+          const c = checksOf(t)[0];
+          writeFileSync(path.join(root, SPEC), spec.slice(0, c.bite.start) + c.bite.text + spec.slice(c.bite.end));
+          const out = spawnSync(process.execPath, [path.join(REPO, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', `${SPEC}:${t.line}`], { cwd: root, encoding: 'utf8' });
+          writeFileSync(path.join(root, SPEC), spec);
+          assert.notEqual(out.status, 0, t.title);
+          assert.match(out.stdout + out.stderr, /Expected count/, `${t.title}: ${out.stdout.slice(-800)}`);
+          assert.doesNotMatch(out.stdout + out.stderr, /must be|cannot be negative|range is empty/, t.title);
+        }
       }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

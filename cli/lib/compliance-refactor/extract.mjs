@@ -38,7 +38,6 @@ const LOCATOR_READS = {
 // a presence check seeded with absence: the check saw the element, and an element that shows only for a while (a
 // toast that closes itself) passes the absence too, by waiting, so a seed that survives says only that it went away
 export const TRANSIENT = 'the check was seeded with absence, which passed too: the element showed (the check saw it) and then went away by itself, as a toast that closes itself does, so absence passes by waiting and no seed tells a weak check from an element that shows only for a while';
-const BOUND_COUNT = 'an upper bound on a Steps count: the count takes only a finite bound above 0, and a count is never below 0, so no valid bound is out of reach';
 const FOUND_BY = 'the text or attribute value the element is found by changed: the check waits for an element that never shows';
 const WAITS = 'a negated check that retries (a locator, the page, a poll, a Step) can be a wait for a state to end: no seed tells "never went away" from "had not gone yet"';
 const STEPS_READS = {
@@ -807,9 +806,15 @@ export class Extractor {
     }
     if (n.type === 'ObjectExpression') for (const pr of n.properties) {
       const k = propKeyOf(pr);
-      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type !== 'NumericLiteral') { const pv = this.ev(pr.value, { ...cx, record: false }); if (pv.t === 'lit' && typeof pv.v === 'number') { const t = String(pv.v + (k === 'exactly' ? 1 : 100000)); return pr.shorthand ? { start: pr.start, end: pr.end, text: `${k}: ${t}`, what: `${k} ${pv.v} raised` } : { start: pr.value.start, end: pr.value.end, text: t, what: `${k} ${pv.v} raised` }; } }
-      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: String(v.value + (k === 'exactly' ? 1 : 100000)), what: `${k} ${v.value} raised` }; }
-      if (pr.type === 'ObjectProperty' && ['lessThan', 'atMost', 'max'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: '0', what: `${k} ${v.value} lowered to 0` }; }
+      // a Steps count's options, as element-interactions reads them: every bound finite and none below 0, lessThan above 0
+      const lower = ['greaterThan', 'greaterThanOrEqual', 'atLeast', 'min'].includes(k);
+      const upper = ['lessThan', 'lessThanOrEqual', 'atMost', 'max'].includes(k);
+      if (pr.type !== 'ObjectProperty' || !(k === 'exactly' || lower || upper)) continue;
+      const pv = this.ev(pr.value, { ...cx, record: false });
+      if (pv.t !== 'lit' || typeof pv.v !== 'number') continue;
+      const t = k === 'exactly' ? String(pv.v + 1) : lower ? String(pv.v + 100000) : k === 'lessThan' ? '1' : '0';
+      const what = k === 'exactly' || lower ? `${k} ${pv.v} raised` : `${k} ${pv.v} lowered to ${t}`;
+      return pr.shorthand ? { start: pr.start, end: pr.end, text: `${k}: ${t}`, what } : { start: pr.value.start, end: pr.value.end, text: t, what };
     }
     return null;
   }
@@ -817,9 +822,9 @@ export class Extractor {
   /**
    * The seed of a bound check (`toBeGreaterThan(n)` and its kin) whose bound resolves to a number: the bound moves out
    * of reach, so no real value meets it. Raising it by one leaves a value well above it (a file's size above 0)
-   * passing. A Steps count takes only a finite bound (element-interactions refuses Infinity before it counts): a lower
-   * bound moves to Number.MAX_SAFE_INTEGER, and an upper one has no valid bound out of reach (a count is never below 0),
-   * so it is not seeded. A bound every value of its kind meets (`>= 0`, `> -1`) keeps the seed one past it, which a
+   * passing. A Steps count takes only a finite bound, none below 0 and lessThan above 0 (element-interactions refuses
+   * any other before it counts): a lower bound moves to Number.MAX_SAFE_INTEGER, an upper one to the least it takes
+   * (lessThan 1, lessThanOrEqual 0), which only an empty list meets. A bound every value of its kind meets (`>= 0`, `> -1`) keeps the seed one past it, which a
    * real value passes, so the weak check shows. A bound known only at run time is not seeded, as before.
    */
   boundSeed(cx, matcher, argNode, stepsCount = false) {
@@ -829,8 +834,7 @@ export class Extractor {
     const v = this.ev(n, { ...cx, record: false });
     if (v.t !== 'lit' || typeof v.v !== 'number') return null;
     if (lower && (matcher === 'toBeGreaterThanOrEqual' ? v.v <= 0 : v.v < 0)) return null;
-    if (stepsCount && !lower) return { bite: null, reason: BOUND_COUNT };
-    const text = lower ? (stepsCount ? 'Number.MAX_SAFE_INTEGER' : 'Infinity') : '-Infinity';
+    const text = lower ? (stepsCount ? 'Number.MAX_SAFE_INTEGER' : 'Infinity') : stepsCount ? (matcher === 'toBeLessThan' ? '1' : '0') : '-Infinity';
     return { start: n.start, end: n.end, text, what: `the ${lower ? 'lower' : 'upper'} bound moved out of reach (${text})` };
   }
 
@@ -1021,7 +1025,7 @@ export class Extractor {
           if (o && o.t === 'obj' && isStatic(o)) {
             const js = toJs(o);
             const key = Object.keys(js).find((k) => typeof js[k] === 'number');
-            const op = { exactly: '==', greaterThan: '>', atLeast: '>=', min: '>=', lessThan: '<', atMost: '<=', max: '<=' }[key];
+            const op = { exactly: '==', greaterThan: '>', greaterThanOrEqual: '>=', atLeast: '>=', min: '>=', lessThan: '<', lessThanOrEqual: '<=', atMost: '<=', max: '<=' }[key];
             if (op) { c('count', t, op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[2])); return L(undefined); }
           }
           if (o && o.t === 'lit' && typeof o.v === 'number') { c('count', t, String(o.v), 3, this.mutation(cx, N[2])); return L(undefined); }
@@ -1086,7 +1090,7 @@ export class Extractor {
       case 'verifyCount': {
         const js = a[0] && isStatic(a[0]) ? toJs(a[0]) : null;
         const key = js && typeof js === 'object' ? Object.keys(js).find((k) => typeof js[k] === 'number') : null;
-        const op = key ? { exactly: '==', greaterThan: '>', atLeast: '>=', lessThan: '<', atMost: '<=' }[key] : null;
+        const op = key ? { exactly: '==', greaterThan: '>', greaterThanOrEqual: '>=', atLeast: '>=', lessThan: '<', lessThanOrEqual: '<=', atMost: '<=' }[key] : null;
         // a count of the first match is at most one, whatever the list holds
         if (o.first) t.target = `${t.target}[first]`;
         op ? c('count', op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[0])) : c('count', expectedText(a[0], N[0], src), 3, null);
@@ -1112,8 +1116,7 @@ export class Extractor {
     if (fam === 'count' && !exact && a[0] && a[0].t === 'lit') { const op = { toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' }[p]; if (op) expected = `${op}${a[0].v}`; }
     if (!exact && !['toContain', 'toMatch', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual'].includes(p)) { expected = `${p}(${N.map((n, i) => expectedText(a[i], n, src)).join(', ')})`; strength = 3; }
     const bound = fam === 'count' ? this.boundSeed(cx, p, N[0], true) : null;
-    const none = o.not ? { bite: null, reason: WAITS } : bound && bound.reason ? bound : null;
-    this.withNegation(cx, none, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, (bound && !bound.reason ? bound : null) || this.mutation(cx, N[0])));
+    this.withNegation(cx, o.not ? { bite: null, reason: WAITS } : null, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, bound || this.mutation(cx, N[0])));
     return L(undefined);
   }
 
