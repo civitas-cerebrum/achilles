@@ -277,6 +277,9 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   assert.ok(!kinds(cmp(seq(GB, B, R, V), seq(B, R, B, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.pay', reason: 'pays twice' }] } })).includes('action-reordered'));
   // a moved partner keeps its text: a literal fill made conditional beside an expression fill is no reorder
   assert.ok(!kinds(cmp(seq(CODE, GR, R, GR, F, V), seq(CODE, R, GR, E, R, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.refresh', reason: 'once more' }] } })).includes('action-reordered'));
+  // a crossing an equally good pairing removes is removed in a long test too, however much tie-break work lies before it
+  const fixable = cmp(seq(CODE, ...Array(150).fill(GR), ...Array(150).fill(R), E, F, V), seq(CODE, ...Array(300).fill(R), F, F, V));
+  assert.ok(!kinds(fixable).includes('action-reordered'), JSON.stringify(fixable.problems));
   // a long test whose crossings the order check does not count is left as it is, quickly
   const many = 200; const t0 = Date.now();
   cmp(seq(...Array(many).fill(GR), ...Array(many).fill(R), V), seq(...Array(2 * many).fill(R), V));

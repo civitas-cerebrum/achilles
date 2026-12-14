@@ -181,13 +181,14 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     // (an action that runs every time, paired with one that does), then all crossings. What is dropped, added or now
     // conditional stays the same, and a true reorder (no such pairing keeps the order) still shows
     const paired = bActs.filter((x) => actPair.has(x.seq));
+    const at = new Map(paired.map((x, i) => [x, i]));
     {
       const checked = (x) => x.type === 'action' && !x.guards.length && !actPair.get(x.seq).guards.length;
       // the crossings that involve the given actions, [counted by the order check, all]
       const crossings = (xs) => {
         let c = 0; let t = 0;
         for (const x of xs) for (const z of paired) {
-          if (z === x || (xs.includes(z) && paired.indexOf(z) < paired.indexOf(x))) continue;
+          if (z === x || (xs.includes(z) && at.get(z) < at.get(x))) continue;
           const [p, q] = x.seq < z.seq ? [x, z] : [z, x];
           const ap = actPair.get(p.seq); const aq = actPair.get(q.seq);
           if (ap.part === aq.part && ap.seq > aq.seq) { t++; if (checked(p) && checked(q)) c++; }
@@ -203,27 +204,53 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         const ap = actPair.get(paired[i].seq); const aq = actPair.get(paired[j].seq);
         if (ap.part === aq.part && ap.seq > aq.seq && checked(paired[i]) && checked(paired[j])) left++;
       }
+      // first only changes that lower the checked crossings; the tie-break on all crossings (which may open the way to
+      // such a change) only when none is left, and back to the first as soon as one lowers them. The tie-break has a
+      // budget: a pathological test keeps the best pairing found
       let budget = 2_000_000;
-      const keep = (before, after) => { const ok = less(after, before); if (ok) left += after[0] - before[0]; budget -= paired.length; return ok; };
-      for (let changed = left > 0; changed && left > 0 && budget > 0;) {
-        changed = false;
-        for (let i = 0; i < paired.length && left > 0 && budget > 0; i++) for (let j = i + 1; j < paired.length && left > 0 && budget > 0; j++) {
-          const x = paired[i]; const y = paired[j]; const ax = actPair.get(x.seq); const ay = actPair.get(y.seq);
+      const pass = (tie) => {
+        const keep = (before, after) => {
+          const ok = tie ? less(after, before) : after[0] < before[0];
+          if (tie) budget -= paired.length;
+          if (ok) left += after[0] - before[0];
+          return ok ? (after[0] < before[0] ? 'lowered' : 'tied') : null;
+        };
+        let changed = null;
+        const stop = () => left === 0 || (tie && (budget <= 0 || changed === 'lowered'));
+        // a change that lowers the checked crossings moves an action in one of them: only those are tried first
+        const inChecked = new Set();
+        if (!tie) for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
+          const ap = actPair.get(paired[i].seq); const aq = actPair.get(paired[j].seq);
+          if (ap.part === aq.part && ap.seq > aq.seq && checked(paired[i]) && checked(paired[j])) { inChecked.add(paired[i]); inChecked.add(paired[j]); }
+        }
+        const tried = tie ? paired : paired.filter((x) => inChecked.has(x));
+        for (const p of tried) for (const q of paired) {
+          if (stop()) break;
+          if (p === q || ((tie || inChecked.has(q)) && at.get(q) < at.get(p))) continue;
+          const [x, y] = at.get(p) < at.get(q) ? [p, q] : [q, p];
+          const ax = actPair.get(x.seq); const ay = actPair.get(y.seq);
           if (ax.part === ay.part && ax.seq < ay.seq) continue;
           if (!sameGuard(ax, ay) || !fits(x, ay) || !fits(y, ax) || exact(x, ay) + exact(y, ax) < exact(x, ax) + exact(y, ay)) continue;
           const c0 = crossings([x, y]); actPair.set(x.seq, ay); actPair.set(y.seq, ax);
-          if (keep(c0, crossings([x, y]))) changed = true; else { actPair.set(x.seq, ax); actPair.set(y.seq, ay); }
+          const k = keep(c0, crossings([x, y]));
+          if (k) changed = changed === 'lowered' ? changed : k; else { actPair.set(x.seq, ax); actPair.set(y.seq, ay); }
         }
-        for (const x of paired) {
-          if (left === 0 || budget <= 0) break;
+        for (const x of tried) {
+          if (stop()) break;
           const ax = actPair.get(x.seq);
           for (const u of aActs) {
             if (usedA.has(u) || u.part !== ax.part || !sameGuard(u, ax) || entryText(u) !== entryText(ax) || !fits(x, u)) continue;
             const c0 = crossings([x]); actPair.set(x.seq, u);
-            if (keep(c0, crossings([x]))) { usedA.delete(ax); usedA.add(u); changed = true; break; }
+            const k = keep(c0, crossings([x]));
+            if (k) { usedA.delete(ax); usedA.add(u); changed = changed === 'lowered' ? changed : k; break; }
             actPair.set(x.seq, ax);
           }
         }
+        return changed;
+      };
+      while (left > 0) {
+        if (pass(false)) continue;
+        if (budget <= 0 || !pass(true)) break;
       }
     }
     // what the test does now and did not before: a navigation or reload between an action and its check, or the
