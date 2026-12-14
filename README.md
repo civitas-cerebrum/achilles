@@ -5,10 +5,13 @@
 [![NPM Version](https://img.shields.io/npm/v/@civitas-cerebrum/achilles?color=rgb(88%2C%20171%2C%2070))](https://www.npmjs.com/package/@civitas-cerebrum/achilles)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![Node 20+](https://img.shields.io/badge/node-%3E%3D20-339933)
+[![Website](https://img.shields.io/badge/website-civitas--cerebrum.github.io%2Fachilles-10b981)](https://civitas-cerebrum.github.io/achilles/)
 
 Achilles is a QA team that lives inside your agent. Hand it a URL and it maps the app, writes the tests, hunts for bugs, and has every piece of work checked by a reviewer that did not write it. What lands in your repo is plain Playwright: specs that run with `npx playwright test`, no agent required.
 
 It also takes the jobs nobody wants: a red suite after a refactor, a ticket that needs proof before it closes, a flaky test that fails one run in ten.
+
+The website walks through it all: **[civitas-cerebrum.github.io/achilles](https://civitas-cerebrum.github.io/achilles/)**.
 
 ```text
 you    /achilles onboard this project; the app runs at http://localhost:3000, login is in .env
@@ -97,7 +100,7 @@ your session ──/achilles──▶ orchestrator ──brief──▶ inspecto
 - **The finder does not confirm.** Before a suspected defect becomes a sentinel or a ticket, a fresh reproducer decides from the criteria, the live app and the source whether it is a bug, real only in the source, a spec question or intended. On Claude Code a defect filing or a sign-off without that verdict is refused.
 - **Guardrails, not handcuffs.** On Claude Code eight hooks watch the Achilles agents. They advise by default and block only what can't be undone: force pushes, `rm -rf` outside the project, bypassed commit checks, credentials in committed files, sign-off without a reviewer receipt.
 
-The full contract is in [`skills/achilles-orchestrator/SKILL.md`](skills/achilles-orchestrator/SKILL.md), and the design thinking in [Agentic Shift-Left](docs/agentic-shift-left.md).
+The full contract is in [`skills/achilles-orchestrator/SKILL.md`](skills/achilles-orchestrator/SKILL.md), and the design thinking in [Agentic Shift-Left](docs/agentic-shift-left.md). On the website: [the ticket testing loop](https://civitas-cerebrum.github.io/achilles/ticket-testing-loop.html) step by step, [orchestration](https://civitas-cerebrum.github.io/achilles/for-teams.html) for teams, and [the doctrine and its enforcement](https://civitas-cerebrum.github.io/achilles/agentic-qa.html).
 
 ## Tools that come with it
 
