@@ -137,11 +137,13 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     const bActs = bEntries.filter((e) => e.type === 'action' || e.type === 'opaque');
     const usedA = new Set();
     const actPair = new Map(); // before seq → after entry
-    const find = (pred) => aActs.find((a) => !usedA.has(a) && pred(a));
     // identical actions (the same read of the app's API, twice) are paired by their place in the sequence: the longest
     // run the two sequences share in order. An action added between them is then added, and the old ones keep their
     // partners; only what no such run pairs is matched by text alone, where a true reorder still shows
     const aligned = alignActions(bActs, aActs);
+    // an action the alignment paired is kept for its partner: the text matching of what is left never takes it
+    const reserved = new Set(aligned.values());
+    const find = (pred) => aActs.find((a) => !usedA.has(a) && !reserved.has(a) && pred(a));
     for (const x of bActs) {
       const txt = entryText(x);
       const al = aligned.get(x);
