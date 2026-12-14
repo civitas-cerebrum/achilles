@@ -138,22 +138,32 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     const usedA = new Set();
     const actPair = new Map(); // before seq → after entry
     // identical actions (the same read of the app's API, twice) are paired by their place in the sequence: the longest
-    // run the two sequences share in order. An action added between them is then added, and the old ones keep their
-    // partners; only what no such run pairs is matched by text alone, where a true reorder still shows
-    // a split test's parts are not one sequence (each may repeat what its checks need, in its own order): its actions are
-    // paired by text, as before, and only uncrossed within each part below
+    // run the two sequences share in order, so an action added or dropped between them leaves the others their partners.
+    // A split test's parts are not one sequence (each may repeat what its checks need, in its own order): it is not
+    // aligned. What is left is matched by text, every action first with one as conditional as it was, then with any; the
+    // matching never takes an aligned partner. Crossing pairs that could swap partners are uncrossed below
     const aligned = pair.after.length > 1 ? new Map() : alignActions(bActs, aActs);
-    // an action the alignment paired is kept for its partner: the text matching of what is left never takes it
     const reserved = new Set(aligned.values());
     const find = (pred) => aActs.find((a) => !usedA.has(a) && !reserved.has(a) && pred(a));
+    const sameGuard = (p, q) => (p.guards.length > 0) === (q.guards.length > 0);
+    // an after action that could stand for a before one: the same text, or the same action on the same target with an
+    // expression for its value on either side
+    const fits = (x, y) => y.type === x.type && (entryText(y) === entryText(x) || (x.type === 'action' && y.kind === x.kind && y.target === x.target && (/^expr:/.test(String(y.value)) || /^expr:/.test(String(x.value)))));
+    const match = new Map();
+    for (const x of bActs) {
+      const a = aligned.get(x) || find((y) => y.type === x.type && entryText(y) === entryText(x) && sameGuard(x, y));
+      if (a) { usedA.add(a); match.set(x, a); }
+    }
+    for (const x of bActs) {
+      if (match.has(x)) continue;
+      const a = find((y) => y.type === x.type && entryText(y) === entryText(x)) || (x.type === 'action' ? find((y) => fits(x, y)) : null);
+      if (a) { usedA.add(a); match.set(x, a); }
+    }
     for (const x of bActs) {
       const txt = entryText(x);
-      const al = aligned.get(x);
-      let a = (al && !usedA.has(al) ? al : null) || find((y) => y.type === x.type && entryText(y) === txt && (y.guards.length > 0) === (x.guards.length > 0))
-        || find((y) => y.type === x.type && entryText(y) === txt)
-        || (x.type === 'action' ? find((y) => y.type === 'action' && y.kind === x.kind && y.target === x.target && (/^expr:/.test(String(y.value)) || /^expr:/.test(String(x.value)))) : null);
+      const a = match.get(x);
       if (a) {
-        usedA.add(a); actPair.set(x.seq, a); out.actions.matched++;
+        actPair.set(x.seq, a); out.actions.matched++;
         if (!x.guards.length && a.guards.length) { out.actions.nowConditional.push(txt); problem('action-now-conditional', txt, `it ran every time before the edit and now runs under ${a.guards.join(', ')}${a.via.length ? ` in ${a.via.join(' → ')}` : ''}`); }
         else if (x.guards.length && a.guards.length && !x.via.length && a.via.length) review.push({ kind: 'branch-moved', test: key, text: txt, reason: `the conditional action moved out of the test into ${a.via.join(' → ')}: only a chore around the scenario may live there, and a verb that only this test uses does not clear the branch` });
         continue;
@@ -163,6 +173,29 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       if (x.guards.length) { out.actions.conditionalDropped.push(txt); review.push({ kind: 'conditional-action-dropped', test: key, text: txt, reason: `it ran only under ${x.guards.join(', ')} before the edit and is gone: check the scenario does not need it` }); continue; }
       out.actions.dropped.push(txt);
       problem(x.type === 'opaque' ? 'call-dropped' : 'action-dropped', txt, 'an action the test always performed is gone; state why in the claims (actions) or put it back');
+    }
+    // pairs that cross (two actions in one order before the edit, their partners in the other order in one part after it)
+    // swap partners when each still stands for the other and both partners run every time or neither does: what is
+    // dropped, added or now conditional stays the same, and a part that keeps the order is not reordered
+    const paired = bActs.filter((x) => actPair.has(x.seq));
+    for (let swapped = true, rounds = 0; swapped && rounds < paired.length * paired.length; rounds++) {
+      swapped = false;
+      for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
+        const x = paired[i]; const y = paired[j]; const ax = actPair.get(x.seq); const ay = actPair.get(y.seq);
+        if (ax.part !== ay.part || ax.seq < ay.seq) continue;
+        if (!sameGuard(ax, ay) || !fits(x, ay) || !fits(y, ax)) continue;
+        actPair.set(x.seq, ay); actPair.set(y.seq, ax); swapped = true;
+      }
+      // a pair that still crosses takes an unpaired action that stands for it as well and crosses nothing
+      for (let i = 0; i < paired.length; i++) {
+        const x = paired[i]; const ax = actPair.get(x.seq);
+        const others = paired.filter((z) => z !== x && actPair.get(z.seq).part === ax.part);
+        const lo = Math.max(-1, ...others.filter((z) => z.seq < x.seq).map((z) => actPair.get(z.seq).seq));
+        const hi = Math.min(Infinity, ...others.filter((z) => z.seq > x.seq).map((z) => actPair.get(z.seq).seq));
+        if (ax.seq > lo && ax.seq < hi) continue;
+        const u = aActs.find((v) => !usedA.has(v) && v.part === ax.part && v.seq > lo && v.seq < hi && sameGuard(v, ax) && fits(x, v));
+        if (u) { usedA.delete(ax); usedA.add(u); actPair.set(x.seq, u); swapped = true; }
+      }
     }
     // what the test does now and did not before: a navigation or reload between an action and its check, or the
     // same action once more, changes what the checks see; anything else is the reviewer's to read
@@ -178,20 +211,6 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       if (a.type === 'action' && ['navigateTo', 'refresh', 'backOrForward'].includes(a.kind)) problem('action-added', txt, 'a navigation or reload the test did not have puts a fresh page between an action and its checks, so a check can pass whatever the action did; take it out, or state in the claims (actions, added) why the scenario has it');
       else if (repeat) problem('action-added', txt, 'the test performs this action once more than before the edit; take it out, or state in the claims (actions, added) why');
       else review.push({ kind: 'action-added', test: key, text: txt, reason: 'the test performs an action it did not before: it must not stand between an action and the check of its outcome' });
-    }
-    // identical actions are interchangeable: within each part of the test after the edit, their partners are handed out
-    // in the order of the actions before it, so pairs never cross (a split part keeps the order it had)
-    const groups = new Map();
-    for (const x of bActs) {
-      const a = actPair.get(x.seq);
-      if (!a) continue;
-      const k = `${x.type}\0${entryText(x)}\0${x.guards.length > 0}\0${a.guards.length > 0}\0${a.part}`;
-      (groups.get(k) || groups.set(k, []).get(k)).push(x);
-    }
-    for (const xs of groups.values()) {
-      if (xs.length < 2) continue;
-      const as = xs.map((x) => actPair.get(x.seq)).sort((p, q) => p.seq - q.seq);
-      xs.sort((p, q) => p.seq - q.seq).forEach((x, i) => actPair.set(x.seq, as[i]));
     }
     // the actions the test always performed keep their order
     const lastAt = new Map();

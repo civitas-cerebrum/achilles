@@ -262,6 +262,17 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   const C = "  await steps.click('coupon', 'CartPage');";
   const splitOf = (beforeActs, p1, p2) => cmp(T([...beforeActs, W].join('\n')), T([...p1, W].join('\n'), 'CRT-0001 · the total is shown') + T([...p2, W.replace('total', 'count')].join('\n'), 'CRT-0002 · the count is shown'), { claims: { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'apart' }] } });
   for (const r of [splitOf([A, B, C], [C], [A, C, B]), splitOf([A, A, B], [B], [A, B, A])]) assert.ok(!kinds(r).includes('action-reordered'), JSON.stringify(r.problems));
+  // a value inlined or taken out into a variable, and actions made conditional, are no reorder; a conditional action
+  // dropped beside identical ones takes no partner an unconditional one needs
+  const E = "  await steps.fill('coupon', 'CartPage', code);"; const F = "  await steps.fill('coupon', 'CartPage', 'SAVE10');";
+  const GB = "  if (process.env.SLOW) await steps.click('pay', 'CartPage');"; const CODE = "  const code = String(Date.now());";
+  for (const [b, a2] of [[[CODE, E, F], [CODE, F, F]], [[CODE, E, B, F, E], [CODE, E, B, E, E]], [[B, GR, GR, R, GB], [R, A, B, GB, R, GR]]]) {
+    const r = cmp(seq(...b, V), seq(...a2, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.add', reason: 'the scenario adds an item' }] } });
+    assert.ok(!kinds(r).includes('action-reordered'), JSON.stringify(r.problems));
+  }
+  const gKeep = cmp(seq(GR, R, R, GR, V), seq(R, GR, R, B, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.pay', reason: 'the scenario pays' }] } });
+  assert.deepEqual(kinds(gKeep), [], JSON.stringify(gKeep.problems));
+  assert.ok(gKeep.review.some((v) => v.kind === 'conditional-action-dropped'));
   const hover = T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.hover('pay', 'CartPage');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
   const h = cmp(before, hover);
   assert.deepEqual(kinds(h), []);
