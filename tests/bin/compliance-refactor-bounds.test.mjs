@@ -117,6 +117,30 @@ test('BND-0203 · above a value read at run time', async () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('a count range is not seeded, a bound already at the least the library takes is not seeded, and a range keeps its full text', () => {
+  const root = project(`import { test, expect } from './fixtures/base';
+test('BND-0301 · a range', async ({ steps }) => {
+  await steps.verifyCount('items', 'ListPage', { greaterThanOrEqual: 1, lessThanOrEqual: 10 });
+});
+test('BND-0302 · an empty list', async ({ steps }) => {
+  await steps.verifyCount('items', 'ListPage', { lessThan: 1 });
+});
+test('BND-0303 · an empty list, by the matcher', async ({ steps }) => {
+  await steps.expect('items', 'ListPage').count.toBeLessThanOrEqual(0);
+});
+test('BND-0304 · a bound with a timeout', async ({ steps }) => {
+  await steps.verifyCount('items', 'ListPage', { greaterThan: 2, timeout: 5000 });
+});
+`);
+  try {
+    const cs = recordOf(root).tests.map((t) => checksOf(t)[0]);
+    assert.deepEqual(cs.map((c) => c.bite && c.bite.text), [undefined, undefined, undefined, '100002']);
+    assert.match(cs[0].expected, /greaterThanOrEqual/);
+    assert.equal(cs[3].expected, '>2');
+    assert.match(cs[2].noSeed, /already the least a count takes/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a bound is seeded out of reach: Infinity for a lower bound, -Infinity for an upper one', () => {
   const want = ['Infinity', 'Infinity', '-Infinity', '-Infinity', 'Infinity', 'Infinity', '', 'Infinity'];
   const root = project(VALUES);
