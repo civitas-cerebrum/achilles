@@ -470,8 +470,7 @@ function auditCmd(root, a) {
     const now = tryGit(root, 'rev-parse', '--abbrev-ref', 'HEAD');
     if (state.branch === state.base.branch) bad('on-base-branch', null, state.branch, 'a run commits on its own branch, never on the branch it started from');
     else if (now !== state.branch) bad('wrong-branch', null, `HEAD is on ${now}, the run's branch is ${state.branch}`, 'switch to the run\'s branch before going on');
-    const baseRef = baseBranchRef(root, state.base.branch);
-    const baseNow = baseRef ? tryGit(root, 'rev-parse', '--verify', '--quiet', baseRef) : null;
+    const baseNow = tryGit(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${state.base.branch}`);
     // in a staged run the person merges stage pull requests as they go: the base may move on, never be rewritten
     const staged = Array.isArray(state.stages) && state.stages.length > 0;
     if (baseNow && baseNow !== base && !(staged && gitOk(root, 'merge-base', '--is-ancestor', base, baseNow))) bad('base-branch-moved', null, `${state.base.branch} is at ${baseNow.slice(0, 10)}, the run started from ${base.slice(0, 10)}`, staged ? 'the branch the run started from no longer holds the commit it started from: its history was rewritten, so find out who did before going on' : 'the branch the run started from has new commits: the run never commits there, so find out who did before going on');
@@ -786,13 +785,7 @@ function baseRefs(root, state) {
   if (!b) return [];
   const up = tryGit(root, 'rev-parse', '--abbrev-ref', '--symbolic-full-name', `${b}@{upstream}`);
   if (up && gitOk(root, 'rev-parse', '--verify', '--quiet', up)) return [up];
-  const ref = baseBranchRef(root, b);
-  return ref ? [ref] : [];
-}
-
-/** The ref of a base branch named as the person named it: a local branch, else a remote-tracking one (`origin/main`). */
-function baseBranchRef(root, b) {
-  return b ? [`refs/heads/${b}`, `refs/remotes/${b}`].find((r) => gitOk(root, 'rev-parse', '--verify', '--quiet', r)) || null : null;
+  return gitOk(root, 'rev-parse', '--verify', '--quiet', `refs/heads/${b}`) ? [`refs/heads/${b}`] : [];
 }
 
 const lines = (t) => (t || '').split('\n').filter(Boolean);
