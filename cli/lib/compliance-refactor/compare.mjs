@@ -156,7 +156,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     }
     for (const x of bActs) {
       if (match.has(x)) continue;
-      const a = find((y) => y.type === x.type && entryText(y) === entryText(x)) || (x.type === 'action' ? find((y) => fits(x, y) && sameGuard(x, y)) || find((y) => fits(x, y)) : null);
+      const a = find((y) => y.type === x.type && entryText(y) === entryText(x)) || (x.type === 'action' ? find((y) => fits(x, y)) : null);
       if (a) { usedA.add(a); match.set(x, a); }
     }
     for (const x of bActs) {
@@ -256,12 +256,13 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         if (work <= 0 || !pass(true)) break;
       }
       if (left > 0 && work <= 0) {
-        // the plain pairing: each action the first unused one of its text (as conditional as it was, then any), as the
+        // the plain pairing: each action the first of its partners' kind (as conditional as its current partner), as the
         // pairing before the alignment did, among the same partners; it decides the order check only, where it crosses less
         const plain = new Map(); const taken = new Set();
         for (const x of paired) {
           const g = actPair.get(x.seq);
-          const y = aActs.find((v) => usedA.has(v) && !taken.has(v) && sameGuard(v, g) && v.type === x.type && entryText(v) === entryText(x)) || aActs.find((v) => usedA.has(v) && !taken.has(v) && sameGuard(v, g) && fits(x, v));
+          const free = (v) => usedA.has(v) && !taken.has(v) && sameGuard(v, g);
+          const y = aActs.find((v) => free(v) && v.type === x.type && entryText(v) === entryText(x)) || aActs.find((v) => free(v) && entryText(v) === entryText(g) && fits(x, v)) || aActs.find((v) => free(v) && fits(x, v));
           if (y) { taken.add(y); plain.set(x.seq, y); }
         }
         const checkedIn = (m) => {
