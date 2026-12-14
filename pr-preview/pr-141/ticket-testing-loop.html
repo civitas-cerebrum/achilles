@@ -31,10 +31,13 @@
   color-scheme:dark;
 }
 *{box-sizing:border-box}
+/* site-wide neural background, same as index, for-teams and agentic-qa */
+#neural-canvas{position:fixed;top:0;left:0;width:100vw;height:220vh;z-index:0;opacity:.5;pointer-events:none;will-change:transform;--parallax-y:0px;transform:translate3d(0,var(--parallax-y),0) scale(1.2)}
+@media (prefers-reduced-motion: reduce){#neural-canvas{display:none}}
 html{-webkit-text-size-adjust:100%;background:var(--bg)}
 body{margin:0;color:var(--white);font-family:var(--font);font-size:16px;line-height:1.6;
   background:radial-gradient(ellipse 70% 420px at 50% 0,rgba(16,185,129,.10),transparent 70%),var(--bg)}
-main{max-width:1180px;margin:0 auto;padding:28px 20px 48px;display:flex;flex-direction:column;gap:30px}
+main{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:28px 20px 48px;display:flex;flex-direction:column;gap:30px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
 .brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none}
 .nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -58,14 +61,14 @@ p{margin:0;max-width:68ch}
 .lede{color:var(--muted)}
 code{font-family:var(--mono);font-size:.86em;color:var(--emerald-bright)}
 .entries{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
-.entries li{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;font-size:.875rem}
+.entries li{background:rgba(22,22,26,.72);backdrop-filter:blur(2px);border:1px solid var(--border);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;font-size:.875rem}
 .entries .k{font-family:var(--mono);font-weight:600;font-size:.72rem;letter-spacing:.06em;color:var(--emerald-bright)}
 .entries strong{font-weight:600;font-size:.98rem}
 .entries span{color:var(--muted)}
 .legend{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:.8125rem;color:var(--muted);margin:0 0 14px;padding:0;list-style:none}
 .legend b{display:inline-block;font-weight:500;border-radius:9px;padding:0 9px;font-size:.75rem;margin-right:6px;border:1px solid currentColor;background:color-mix(in srgb,currentColor 16%,transparent)}
 figure{margin:0}
-.scroll{overflow-x:auto;background:var(--bg-2);border:1px solid var(--border);border-radius:14px;padding:16px 10px}
+.scroll{overflow-x:auto;background:rgba(15,15,17,.88);backdrop-filter:blur(3px);border:1px solid var(--border);border-radius:14px;padding:16px 10px}
 .scroll svg{display:block;width:100%;min-width:980px;height:auto;font-family:var(--font)}
 figcaption{color:var(--muted);font-size:.875rem;margin-top:10px;max-width:80ch}
 footer{border-top:1px solid var(--border);padding-top:18px;display:flex;flex-direction:column;gap:6px;font-size:.8125rem;color:var(--muted)}
@@ -97,6 +100,7 @@ footer .fl{font-family:var(--display);font-size:1.25rem;line-height:1.2}
 </style>
 </head>
 <body>
+<canvas id="neural-canvas"></canvas>
 <main>
 <div class="top">
 <a class="brand" href="index.html" aria-label="Achilles home">
@@ -327,5 +331,96 @@ footer .fl{font-family:var(--display);font-size:1.25rem;line-height:1.2}
   <div class="flinks"><a href="https://github.com/civitas-cerebrum/achilles" target="_blank" rel="noopener">GitHub</a><a href="https://www.npmjs.com/package/@civitas-cerebrum/achilles" target="_blank" rel="noopener">npm</a><a href="index.html">Home</a><a href="for-teams.html">For Teams</a><a href="agentic-qa.html">Doctrine</a></div>
 </footer>
 </main>
+<script>
+// ── NEURAL NETWORK CANVAS ────────────────────────────────────────────────
+(function () {
+  const canvas = document.getElementById('neural-canvas');
+  const ctx = canvas.getContext('2d');
+  let W, H, nodes, animId;
+
+  const EMERALD = 'rgba(16,185,129,';
+  const PURPLE  = 'rgba(168,85,247,';
+  const NODE_COUNT = 110;
+  const CONNECT_DIST = 160;
+  const PARALLAX_FACTOR = 0.1;
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    W = window.innerWidth;
+    H = window.innerHeight * 2.2;
+    canvas.width  = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function makeNode() {
+    return {
+      x: Math.random() * W,
+      y: Math.random() * H,
+      vx: (Math.random() - 0.5) * 0.35,
+      vy: (Math.random() - 0.5) * 0.35,
+      r: Math.random() * 2.2 + 1.2,
+      hue: Math.random() < 0.62 ? EMERALD : PURPLE,
+    };
+  }
+
+  function init() {
+    resize();
+    nodes = Array.from({ length: NODE_COUNT }, makeNode);
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const dx = nodes[i].x - nodes[j].x;
+        const dy = nodes[i].y - nodes[j].y;
+        const d  = Math.sqrt(dx * dx + dy * dy);
+        if (d < CONNECT_DIST) {
+          const alpha = (1 - d / CONNECT_DIST) * 0.35;
+          ctx.beginPath();
+          ctx.moveTo(nodes[i].x, nodes[i].y);
+          ctx.lineTo(nodes[j].x, nodes[j].y);
+          ctx.strokeStyle = nodes[i].hue + alpha + ')';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+      }
+    }
+
+    nodes.forEach(n => {
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+      ctx.fillStyle = n.hue + '0.7)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r * 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = n.hue + '0.12)';
+      ctx.fill();
+    });
+
+    nodes.forEach(n => {
+      n.x += n.vx;
+      n.y += n.vy;
+      if (n.x < 0 || n.x > W) n.vx *= -1;
+      if (n.y < 0 || n.y > H) n.vy *= -1;
+    });
+
+    animId = requestAnimationFrame(draw);
+  }
+
+  // Respect the OS "reduce motion" setting: render nothing rather than
+  // running an unbounded requestAnimationFrame loop behind the content.
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  window.addEventListener('resize', () => { resize(); });
+  window.addEventListener('scroll', () => {
+    canvas.style.setProperty('--parallax-y', `${-window.scrollY * PARALLAX_FACTOR}px`);
+  }, { passive: true });
+  init();
+  draw();
+})();
+</script>
 </body>
 </html>
