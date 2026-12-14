@@ -299,6 +299,10 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   const Y = "  await steps.fill('coupon', 'CartPage', 'OTHER');"; const Z = "  if (process.env.SLOW) await steps.fill('coupon', 'CartPage', process.env.W);";
   const hidden = cmp(seq(CODE, ...pairs, E, F, V), seq(CODE, ...pairsAfter, F, Y, Z, V));
   assert.ok(kinds(hidden).some((k) => k === 'action-reordered' || k === 'action-now-conditional'), JSON.stringify(hidden.problems.slice(0, 3)));
+  // the fallback does not bring back a crossing the plain reading avoids: E F -> W F J behind the same run
+  const J2 = "  if (process.env.SLOW) await steps.fill('coupon', 'CartPage', 'SAVE10');"; const W2 = "  await steps.fill('coupon', 'CartPage', process.env.W);";
+  const efw = cmp(seq(CODE, ...pairs, E, F, V), seq(CODE, ...pairsAfter, W2, F, J2, V), { claims: { actions: [{ test: 'CRT-0001', added: "fill repo=CartPage.coupon \"SAVE10\"", reason: 'once more' }] } });
+  assert.ok(!kinds(efw).includes('action-reordered'), JSON.stringify(efw.problems.slice(0, 3)));
   // an action that became unconditional behind the same run keeps the fallback (its partner's guard, not its own)
   const madeUnconditional = cmp(seq(CODE, ...pairs, GB, GB, V), seq(CODE, ...pairsAfter, B, GB, V));
   assert.ok(!kinds(madeUnconditional).includes('action-reordered'), JSON.stringify(madeUnconditional.problems.slice(0, 3)));

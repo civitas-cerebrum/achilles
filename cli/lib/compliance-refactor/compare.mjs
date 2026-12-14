@@ -258,13 +258,15 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       if (left > 0 && work <= 0) {
         // the plain pairing: each action the first of its partners' kind (as conditional as its current partner), as the
         // pairing before the alignment did, among the same partners; it decides the order check only, where it crosses less
-        const plain = new Map(); const taken = new Set();
+        // two readings, with and without the current partner's text as a tier; only one that pairs every action, keeps
+        // each guard and keeps as many exact-text pairs as the current pairing is read, the one that crosses least
+        const plainBy = (partnerText) => { const plain = new Map(); const taken = new Set();
         for (const x of paired) {
           const g = actPair.get(x.seq);
           const free = (v) => usedA.has(v) && !taken.has(v) && sameGuard(v, g);
-          const y = aActs.find((v) => free(v) && v.type === x.type && entryText(v) === entryText(x)) || aActs.find((v) => free(v) && entryText(v) === entryText(g) && fits(x, v)) || aActs.find((v) => free(v) && fits(x, v));
+          const y = aActs.find((v) => free(v) && v.type === x.type && entryText(v) === entryText(x)) || (partnerText && aActs.find((v) => free(v) && entryText(v) === entryText(g) && fits(x, v))) || aActs.find((v) => free(v) && fits(x, v));
           if (y) { taken.add(y); plain.set(x.seq, y); }
-        }
+        } return plain; };
         const checkedIn = (m) => {
           const xs = paired.filter((x) => m.has(x.seq) && x.type === 'action' && !x.guards.length && !m.get(x.seq).guards.length);
           let c = 0;
@@ -273,7 +275,10 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         };
         // the same paired actions after the edit, each as conditional as its partner is now: nothing it reads hides an
         // action that is added or became conditional
-        if (paired.every((x) => plain.has(x.seq) && sameGuard(plain.get(x.seq), actPair.get(x.seq))) && checkedIn(plain) < left) for (const [k, v] of plain) actPair.set(k, v);
+        const exactN = (get) => paired.reduce((n, x) => n + (entryText(get(x)) === entryText(x) ? 1 : 0), 0); const ex0 = exactN((x) => actPair.get(x.seq));
+        const full = (m) => paired.every((x) => m.has(x.seq) && sameGuard(m.get(x.seq), actPair.get(x.seq))) && exactN((x) => m.get(x.seq)) >= ex0;
+        const cands = [plainBy(true), plainBy(false)].filter(full).map((m) => [m, checkedIn(m)]).sort((p, q) => p[1] - q[1]);
+        if (cands.length && cands[0][1] < left) for (const [k, v] of cands[0][0]) actPair.set(k, v);
       }
     }
     // what the test does now and did not before: a navigation or reload between an action and its check, or the
