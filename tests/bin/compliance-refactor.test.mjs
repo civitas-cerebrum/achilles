@@ -290,6 +290,11 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
     else cmp(T([CODE, ...b, V].join('\n')), T([CODE, ...a1, V].join('\n'), 'CRT-0001 · the total is shown') + T([CODE, ...a2, V.replace('total', 'count')].join('\n'), 'CRT-0002 · the count is shown'), { claims: { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'apart' }] } });
     assert.ok(Date.now() - t1 < 8000, `${shape} took ${Date.now() - t1} ms`);
   }
+  // a test too long to uncross in the budget is not refused where the plain text pairing keeps the order
+  const pairs = []; const pairsAfter = [];
+  for (let m = 0; m < 250; m++) { pairs.push(E, F); pairsAfter.push(F, F); }
+  const long = cmp(seq(CODE, ...pairs, V), seq(CODE, ...pairsAfter, V));
+  assert.ok(!kinds(long).includes('action-reordered'), JSON.stringify(long.problems.slice(0, 3)));
   // a long test whose crossings the order check does not count is left as it is, quickly
   const many = 200; const t0 = Date.now();
   cmp(seq(...Array(many).fill(GR), ...Array(many).fill(R), V), seq(...Array(2 * many).fill(R), V));

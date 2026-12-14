@@ -205,8 +205,9 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         if (ap.part === aq.part && ap.seq > aq.seq && checked(paired[i]) && checked(paired[j])) left++;
       }
       // first only changes that lower the checked crossings; the tie-break on all crossings (which may open the way to
-      // such a change) only when none is left, and back to the first as soon as one lowers them. Each has its own
-      // budget of work (every step charged, the scans included): a pathological test keeps the best pairing found
+      // such a change) only when none is left, and back to the first as soon as one lowers them. Both share one budget
+      // of work (the scans, each candidate and each evaluation charged); when it runs out with crossings left, the order
+      // check reads whichever of this pairing and the plain text pairing (first match) crosses less
       let work = 30_000_000;
       const pass = (tie) => {
         const keep = (before, after) => {
@@ -220,7 +221,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         // a change that lowers the checked crossings moves an action in one of them: only those are tried first
         const inChecked = new Set();
         if (!tie) work -= (paired.length * paired.length) / 2;
-        if (!tie) for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
+        if (!tie && work > 0) for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
           const ap = actPair.get(paired[i].seq); const aq = actPair.get(paired[j].seq);
           if (ap.part === aq.part && ap.seq > aq.seq && checked(paired[i]) && checked(paired[j])) { inChecked.add(paired[i]); inChecked.add(paired[j]); }
         }
@@ -253,6 +254,22 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       while (left > 0 && work > 0) {
         if (pass(false)) continue;
         if (work <= 0 || !pass(true)) break;
+      }
+      if (left > 0 && work <= 0) {
+        // the plain pairing: each action the first unused one of its text (as conditional as it was, then any), as the
+        // pairing before the alignment did; it decides the order check only, where it crosses less
+        const plain = new Map(); const taken = new Set();
+        for (const x of paired) {
+          const y = aActs.find((v) => !taken.has(v) && v.type === x.type && entryText(v) === entryText(x) && sameGuard(v, x)) || aActs.find((v) => !taken.has(v) && fits(x, v));
+          if (y) { taken.add(y); plain.set(x.seq, y); }
+        }
+        const checkedIn = (m) => {
+          const xs = paired.filter((x) => m.has(x.seq) && x.type === 'action' && !x.guards.length && !m.get(x.seq).guards.length);
+          let c = 0;
+          for (let i = 0; i < xs.length; i++) for (let j = i + 1; j < xs.length; j++) { const p = m.get(xs[i].seq); const q = m.get(xs[j].seq); if (p.part === q.part && p.seq > q.seq) c++; }
+          return c;
+        };
+        if (paired.every((x) => plain.has(x.seq)) && checkedIn(plain) < left) for (const [k, v] of plain) actPair.set(k, v);
       }
     }
     // what the test does now and did not before: a navigation or reload between an action and its check, or the
