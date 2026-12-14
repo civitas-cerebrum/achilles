@@ -38,6 +38,7 @@ const LOCATOR_READS = {
 // a presence check seeded with absence: the check saw the element, and an element that shows only for a while (a
 // toast that closes itself) passes the absence too, by waiting, so a seed that survives says only that it went away
 export const TRANSIENT = 'the check was seeded with absence, which passed too: the element showed (the check saw it) and then went away by itself, as a toast that closes itself does, so absence passes by waiting and no seed tells a weak check from an element that shows only for a while';
+const BOUND_COUNT = 'an upper bound on a Steps count: the count takes only a finite bound above 0, and a count is never below 0, so no valid bound is out of reach';
 const FOUND_BY = 'the text or attribute value the element is found by changed: the check waits for an element that never shows';
 const WAITS = 'a negated check that retries (a locator, the page, a poll, a Step) can be a wait for a state to end: no seed tells "never went away" from "had not gone yet"';
 const STEPS_READS = {
@@ -814,15 +815,23 @@ export class Extractor {
   }
 
   /**
-   * The seed of a bound check (`toBeGreaterThan(n)` and its kin): the bound moves out of reach, `Infinity` for a lower
-   * bound and `-Infinity` for an upper one, so no real value meets it. Raising the bound by one leaves a check on a
-   * value well above it (a file's size above 0) passing.
+   * The seed of a bound check (`toBeGreaterThan(n)` and its kin) whose bound resolves to a number: the bound moves out
+   * of reach, so no real value meets it. Raising it by one leaves a value well above it (a file's size above 0)
+   * passing. A Steps count takes only a finite bound (element-interactions refuses Infinity before it counts): a lower
+   * bound moves to Number.MAX_SAFE_INTEGER, and an upper one has no valid bound out of reach (a count is never below 0),
+   * so it is not seeded. A bound every value of its kind meets (`>= 0`, `> -1`) keeps the seed one past it, which a
+   * real value passes, so the weak check shows. A bound known only at run time is not seeded, as before.
    */
-  boundSeed(matcher, argNode) {
+  boundSeed(cx, matcher, argNode, stepsCount = false) {
     const lower = { toBeGreaterThan: true, toBeGreaterThanOrEqual: true, toBeLessThan: false, toBeLessThanOrEqual: false }[matcher];
     const n = unwrap(argNode);
     if (lower === undefined || !n) return null;
-    return { start: n.start, end: n.end, text: lower ? 'Infinity' : '-Infinity', what: `the ${lower ? 'lower' : 'upper'} bound moved out of reach (${lower ? 'Infinity' : '-Infinity'})` };
+    const v = this.ev(n, { ...cx, record: false });
+    if (v.t !== 'lit' || typeof v.v !== 'number') return null;
+    if (lower && (matcher === 'toBeGreaterThanOrEqual' ? v.v <= 0 : v.v < 0)) return null;
+    if (stepsCount && !lower) return { bite: null, reason: BOUND_COUNT };
+    const text = lower ? (stepsCount ? 'Number.MAX_SAFE_INTEGER' : 'Infinity') : '-Infinity';
+    return { start: n.start, end: n.end, text, what: `the ${lower ? 'lower' : 'upper'} bound moved out of reach (${text})` };
   }
 
   swap(nameNode, to, what) { return nameNode ? { start: nameNode.start, end: nameNode.end, text: to, what } : null; }
@@ -904,7 +913,7 @@ export class Extractor {
     const litv = arg0 && arg0.t === 'lit' ? arg0.v : undefined;
     const m0 = () => this.mutation(cx, node.arguments[0]);
     const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, this.oppositeSwap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`, matcher === 'toBeVisible'));
-    const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, this.boundSeed(matcher, node.arguments[0]) || m0());
+    const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, this.boundSeed(cx, matcher, node.arguments[0]) || m0());
     if (matcher === 'toPass') { if (s.t === 'fn') { const fl = cx.pos.floating; const sy = cx.pos.syncExpect; cx.pos.syncExpect = false; try { this.invoke(s, [], cx, null, node); } finally { cx.pos.floating = fl; cx.pos.syncExpect = sy; } } return L(undefined); }
     if (s.t === 'loc') {
       const t = s.sel;
@@ -961,7 +970,7 @@ export class Extractor {
     }
     // any other expectation is kept as text: the same subject and the same matcher call must be there after the edit
     const subject = s.t === 'read' ? `${s.family}${s.derived || ''}(${s.target})` : s.t === 'loc' ? s.sel : isStatic(s) ? JSON.stringify(toJs(s)) : `expr:${e.node ? src(e.node) : '?'}`;
-    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.boundSeed(matcher, node.arguments[0]) || this.mutation(cx, node.arguments[0]));
+    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.boundSeed(cx, matcher, node.arguments[0]) || this.mutation(cx, node.arguments[0]));
     return L(undefined);
   }
 
@@ -1102,7 +1111,9 @@ export class Extractor {
     let strength = exact ? 3 : N.length ? 2 : 1;
     if (fam === 'count' && !exact && a[0] && a[0].t === 'lit') { const op = { toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' }[p]; if (op) expected = `${op}${a[0].v}`; }
     if (!exact && !['toContain', 'toMatch', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual'].includes(p)) { expected = `${p}(${N.map((n, i) => expectedText(a[i], n, src)).join(', ')})`; strength = 3; }
-    this.withNegation(cx, o.not ? { bite: null, reason: WAITS } : null, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, this.boundSeed(p, N[0]) || this.mutation(cx, N[0])));
+    const bound = fam === 'count' ? this.boundSeed(cx, p, N[0], true) : null;
+    const none = o.not ? { bite: null, reason: WAITS } : bound && bound.reason ? bound : null;
+    this.withNegation(cx, none, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, (bound && !bound.reason ? bound : null) || this.mutation(cx, N[0])));
     return L(undefined);
   }
 

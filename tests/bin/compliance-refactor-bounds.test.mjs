@@ -62,6 +62,10 @@ test('BND-0102 · a Steps count above 0', async ({ page, steps }) => {
   await page.setContent(HTML);
   await steps.expect('items', 'ListPage').count.toBeGreaterThan(0);
 });
+test('BND-0103 · a Steps count below a cap', async ({ page, steps }) => {
+  await page.setContent(HTML);
+  await steps.expect('items', 'ListPage').count.toBeLessThan(10);
+});
 `;
 
 function project(spec) {
@@ -77,6 +81,25 @@ const hasChromium = (() => {
   try { return spawnSync(process.execPath, ['-e', "process.exit(require('fs').existsSync(require('@playwright/test').chromium.executablePath())?0:1)"], { cwd: REPO, encoding: 'utf8' }).status === 0; } catch { return false; }
 })();
 
+test('a bound every value meets keeps the seed one past it, so the weak check shows; a bound known at run time is not seeded', () => {
+  const root = project(`import { test, expect } from '@playwright/test';
+const size = () => 4096;
+test('BND-0201 · at least 0', async () => {
+  expect(size()).toBeGreaterThanOrEqual(0);
+});
+test('BND-0202 · above -1', async () => {
+  expect(size()).toBeGreaterThan(-1);
+});
+test('BND-0203 · above a value read at run time', async () => {
+  const before = size() - 1;
+  expect(size()).toBeGreaterThan(before);
+});
+`);
+  try {
+    assert.deepEqual(recordOf(root).tests.map((t) => checksOf(t)[0].bite && checksOf(t)[0].bite.text), ['1', '0', undefined]);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a bound is seeded out of reach: Infinity for a lower bound, -Infinity for an upper one', () => {
   const want = ['Infinity', 'Infinity', '-Infinity', '-Infinity', 'Infinity', 'Infinity', '', 'Infinity'];
   const root = project(VALUES);
@@ -89,7 +112,10 @@ test('a bound is seeded out of reach: Infinity for a lower bound, -Infinity for 
   } finally { rmSync(root, { recursive: true, force: true }); }
   const pages = project(PAGES);
   try {
-    assert.deepEqual(recordOf(pages).tests.map((t) => checksOf(t)[0].bite.text), ['Infinity', 'Infinity']);
+    const cs = recordOf(pages).tests.map((t) => checksOf(t)[0]);
+    // a Steps count takes only a finite bound: a lower one moves to the largest safe integer, an upper one is not seeded
+    assert.deepEqual(cs.map((c) => c.bite && c.bite.text), ['Infinity', 'Number.MAX_SAFE_INTEGER', undefined]);
+    assert.match(cs[2].noSeed, /no valid bound is out of reach/);
   } finally { rmSync(pages, { recursive: true, force: true }); }
 });
 
@@ -102,10 +128,20 @@ for (const [name, spec, skip] of [['value', VALUES, false], ['page and Steps', P
       const st = standings(r, run);
       assert.deepEqual(st.filter((s) => s.standing !== 'green'), [], `every test passes as written: ${run.error || ''}`);
       const res = biteCheck({ root, rel: SPEC, record: r, green: new Set(st.map((s) => s.key)), backupDir: path.join(root, '.seed-backup') });
-      const bad = res.tests.filter((t) => t.checks.some((c) => c.result !== 'bites')).map((t) => `${t.title}: ${JSON.stringify(t.checks)}`);
+      const want = (t) => (/below a cap/.test(t.title) && /Steps/.test(t.title) ? 'not-seeded' : 'bites');
+      const bad = res.tests.filter((t) => t.checks.some((c) => c.result !== want(t))).map((t) => `${t.title}: ${JSON.stringify(t.checks)}`);
       assert.deepEqual(bad, []);
+      assert.ok(res.tests.length > 0 && res.tests.every((t) => t.checks.length === 1), JSON.stringify(res.tests));
       assert.equal(res.ok, true);
       assert.equal(readFileSync(path.join(root, SPEC), 'utf8'), spec, 'the spec is put back');
+      if (spec === PAGES) {
+        // the Steps seed fails as an assertion on the count, not as a bound the library refuses
+        const c = checksOf(r.tests.find((t) => /Steps count above/.test(t.title)))[0];
+        writeFileSync(path.join(root, SPEC), spec.slice(0, c.bite.start) + c.bite.text + spec.slice(c.bite.end));
+        const out = spawnSync(process.execPath, [path.join(REPO, 'node_modules', '@playwright', 'test', 'cli.js'), 'test', `${SPEC}:${c.line}`], { cwd: root, encoding: 'utf8' });
+        assert.notEqual(out.status, 0);
+        assert.doesNotMatch(out.stdout + out.stderr, /must be a finite number/);
+      }
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 }
