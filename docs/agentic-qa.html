@@ -373,39 +373,26 @@
     .layer-owns { font-size: 13px; color: var(--emerald-bright); margin-bottom: 8px; font-weight: 500; }
     .layer-when { font-size: 13px; color: var(--muted); line-height: 1.6; }
 
-    /* ── GATE TABLE ────────────────────────────────────────────────────────── */
-    .gate-row {
-      display: grid;
-      grid-template-columns: 180px 1fr 1fr;
-      gap: 1px;
-      background: var(--border);
+    /* ── REFUSALS AND HOOKS ─────────────────────────────────────────────────── */
+    .deny-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin: 24px 0 40px; }
+    .deny-card {
+      background: var(--bg-card); border: 1px solid var(--border); border-left: 3px solid #ef4444;
+      border-radius: 16px; padding: 24px 26px; backdrop-filter: blur(8px);
+      display: flex; flex-direction: column; gap: 12px;
     }
-
-    .gate-row > div {
-      padding: 16px 20px;
-      background: var(--bg-card);
-      font-size: 14px;
+    .deny-kicker { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #f87171; }
+    .deny-card ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; color: rgba(245, 245, 247, 0.88); line-height: 1.55; }
+    .deny-src { margin-top: auto; font-size: 12px; color: var(--muted); font-family: var(--mono); }
+    .hook-list {
+      display: grid; grid-template-columns: repeat(2, 1fr); gap: 1px; background: var(--border);
+      border: 1px solid var(--border); border-radius: 16px; overflow: hidden; margin: 24px 0 16px;
     }
-
-    .gate-table-wrap {
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      overflow: hidden;
-      backdrop-filter: blur(8px);
-      margin: 32px 0;
-    }
-
-    .gate-header > div {
-      font-size: 12px; font-weight: 700;
-      letter-spacing: 0.08em; text-transform: uppercase;
-      color: var(--emerald);
-      background: rgba(16, 185, 129, 0.05) !important;
-    }
-
-    .gate-name { font-weight: 600; color: var(--white); }
-    .gate-blocks { color: rgba(245, 245, 247, 0.85); }
-    .gate-pre { color: var(--muted); }
+    .hook-item { background: var(--bg-card); padding: 16px 22px; backdrop-filter: blur(8px); }
+    .hook-name { font-weight: 600; font-size: 14px; color: var(--white); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .hook-tag { font-size: 11px; font-weight: 600; color: #f87171; border: 1px solid rgba(239, 68, 68, 0.45); border-radius: 999px; padding: 0 8px; }
+    .hook-what { font-size: 13px; color: var(--muted); margin-top: 4px; line-height: 1.55; }
+    .loop-link { color: var(--emerald-bright); text-decoration: underline; text-underline-offset: 3px; }
+    .fine-print { font-size: 13px; color: var(--muted); margin: 0 0 40px; }
 
     /* ── GUARD PHASES ──────────────────────────────────────────────────────── */
     .guard-grid {
@@ -533,10 +520,7 @@
       .guard-grid { grid-template-columns: repeat(2, 1fr); }
       .nav-links { display: none; }
       .nav-doctrine { display: none; }
-      .gate-row { grid-template-columns: 1fr; gap: 6px; }
-      .gate-header { display: none; }
-      .gate-row .gate-blocks::before { content: 'Blocks: ';   color: var(--emerald); font-weight: 600; }
-      .gate-row .gate-pre::before    { content: 'Requires: '; color: var(--emerald); font-weight: 600; }
+      .deny-grid, .hook-list { grid-template-columns: 1fr; }
     }
 
     @media (max-width: 640px) {
@@ -778,55 +762,62 @@
     </div>
 
     <div class="prose reveal">
-      <h3>The 8 hooks</h3>
+      <h3>What it refuses</h3>
+      <p>Everything else is advice. These are the only calls the adapter stops, and each refusal names the action to take instead.</p>
     </div>
-    <div class="gate-table-wrap reveal">
-      <div class="gate-row gate-header">
-        <div>Hook</div>
-        <div>Event and effect</div>
-        <div>Denies</div>
+    <div class="deny-grid reveal">
+      <div class="deny-card">
+        <div class="deny-kicker">Cannot be undone</div>
+        <ul>
+          <li><code class="inline-code">git push --force</code>, and a commit that skips hooks or signing</li>
+          <li>A recursive delete outside the project</li>
+          <li>Changing the git hooks or settings a commit depends on</li>
+        </ul>
+        <div class="deny-src">Bash judge</div>
       </div>
-      <div class="gate-row">
-        <div class="gate-name">Bash judge</div>
-        <div class="gate-blocks">Bash tool call<br />One parsed-command model: advises on commit grammar and protected state paths; rewrites a missing <code class="inline-code">playwright-cli -s=&lt;slug&gt;</code> from the agent id.</div>
-        <div class="gate-pre"><code class="inline-code">git commit --no-verify</code> / sign bypass; AI attribution trailers in a commit or PR body; <code class="inline-code">k6 run</code> over 1000 VUs, 3600 s, outside the allowlist or against production; <code class="inline-code">git push --force</code>; <code class="inline-code">rm -rf</code> outside the project; a spend-listed spec without its opt-in; a credential or PII shape written into a committed file</div>
+      <div class="deny-card">
+        <div class="deny-kicker">A false claim in front of people</div>
+        <ul>
+          <li>Sign-off without the reviewer receipt and an evidence bundle (<a class="loop-link" href="ticket-testing-loop.html">what the receipt records</a>)</li>
+          <li>Sign-off while a defect sentinel has no confirmed verdict</li>
+          <li>A bug filed before the tracker was searched, or with no confirmed defect behind it</li>
+          <li>AI attribution in a commit, PR, comment or report</li>
+        </ul>
+        <div class="deny-src">Sign-off · Bash judge · Spec hygiene</div>
       </div>
-      <div class="gate-row">
-        <div class="gate-name">Pipeline ledger model</div>
-        <div class="gate-blocks">Write/Edit on the onboarding and perf ledgers, agent spawn, pane<br />Schema, transitions, reviewer cycles and per-phase deliverables as advice; the phase table in the pane; an integrity hash in the plugin store.</div>
-        <div class="gate-pre">nothing</div>
+      <div class="deny-card">
+        <div class="deny-kicker">A test that should not land</div>
+        <ul>
+          <li>A commit that adds a blocking test-baseline finding, or test code with no passing compliance review</li>
+          <li>A selector change that is more than one inert test attribute</li>
+        </ul>
+        <div class="deny-src">Bash judge · Selector development</div>
       </div>
-      <div class="gate-row">
-        <div class="gate-name">Sign-off</div>
-        <div class="gate-blocks">Tracker transition tools, <code class="inline-code">gh pr create|ready</code><br />A verdict-shaped comment without a receipt is advised on. <a class="loop-link" href="ticket-testing-loop.html">What the receipt records</a>.</div>
-        <div class="gate-pre">A transition to done or a published PR without the reviewer-written receipt <code class="inline-code">.achilles/adversarial-verification/&lt;ticket&gt;.json</code> and an evidence bundle for that ticket; any sign-off while the bundle's HAR or console log holds a live credential</div>
-      </div>
-      <div class="gate-row">
-        <div class="gate-name">Dispatch discipline</div>
-        <div class="gate-blocks">Agent spawn<br />Brief preamble present, concurrency limits, a fresh reviewer per review, no grouping on a strict pass.</div>
-        <div class="gate-pre">nothing</div>
-      </div>
-      <div class="gate-row">
-        <div class="gate-name">Return review</div>
-        <div class="gate-blocks">Agent turn complete<br />Validates the return against <code class="inline-code">schemas/subagent-returns/&lt;role&gt;.schema.json</code>, checks cited attestation paths exist, parses the judge verdict into the pane.</div>
-        <div class="gate-pre">nothing</div>
-      </div>
-      <div class="gate-row">
-        <div class="gate-name">Spec hygiene</div>
-        <div class="gate-blocks">Write/Edit on specs, <code class="inline-code">tests/**</code>, the root Playwright config<br />Test ids on every added case, the import boundary, the evidence floor for a diagnosing agent, the factory content rules when a rule file exists.</div>
-        <div class="gate-pre">nothing</div>
-      </div>
-      <div class="gate-row">
-        <div class="gate-name">Selector development</div>
-        <div class="gate-blocks">Write/Edit on frontend source by an author on a selector brief<br />The eight-step order shown as state; a revert reminder when a scope is left open.</div>
-        <div class="gate-pre">An edit that is anything other than one added inert test attribute on one opening tag</div>
-      </div>
-      <div class="gate-row">
-        <div class="gate-name">Reporting</div>
-        <div class="gate-blocks">Turn complete, agent end<br />Archives each run's artifacts under <code class="inline-code">.achilles/runs/</code>, closes the agent's browser sessions, writes the run and perf summaries.</div>
-        <div class="gate-pre">nothing</div>
+      <div class="deny-card">
+        <div class="deny-kicker">Leaks and runaway cost</div>
+        <ul>
+          <li>A credential or PII written into a committed file, or left live in an evidence bundle at sign-off</li>
+          <li>A k6 load run over the limits, off the allowlist or against production</li>
+          <li>A spend-listed test run without its opt-in</li>
+        </ul>
+        <div class="deny-src">Bash judge · Sign-off</div>
       </div>
     </div>
+
+    <div class="prose reveal">
+      <h3>What the 8 hooks watch</h3>
+    </div>
+    <div class="hook-list reveal">
+      <div class="hook-item"><div class="hook-name">Bash judge <span class="hook-tag">can refuse</span></div><div class="hook-what">Every shell command an agent runs, including the commit gate.</div></div>
+      <div class="hook-item"><div class="hook-name">Sign-off <span class="hook-tag">can refuse</span></div><div class="hook-what">Ticket moves, published PRs, filed bugs and outbound messages.</div></div>
+      <div class="hook-item"><div class="hook-name">Selector development <span class="hook-tag">can refuse</span></div><div class="hook-what">An author's edits to application source on a selector brief.</div></div>
+      <div class="hook-item"><div class="hook-name">Spec hygiene <span class="hook-tag">can refuse</span></div><div class="hook-what">Test, config and report writes: test ids, the import boundary, evidence before a fix.</div></div>
+      <div class="hook-item"><div class="hook-name">Dispatch discipline</div><div class="hook-what">Every expert spawn: a brief, one author at a time, a fresh reviewer per review.</div></div>
+      <div class="hook-item"><div class="hook-name">Return review</div><div class="hook-what">Every expert hand-back, checked against its schema and the files it cites.</div></div>
+      <div class="hook-item"><div class="hook-name">Pipeline ledger</div><div class="hook-what">The onboarding and coverage ledgers: valid phase moves and the deliverables of each phase.</div></div>
+      <div class="hook-item"><div class="hook-name">Reporting and progress</div><div class="hook-what">Run progress in the status line, archived artefacts, browser and device sessions closed.</div></div>
+    </div>
+    <p class="fine-print reveal">The full trigger and refusal list for each hook is in the <a class="loop-link" href="https://github.com/civitas-cerebrum/achilles/blob/main/docs/harness/claude-code.md#hooks-eight" target="_blank" rel="noopener">Claude Code harness reference</a>.</p>
 
     <div class="prose reveal">
       <h3>The 6 agents</h3>
@@ -849,30 +840,6 @@
       <span style="color: var(--muted);">  Do: run the verify-change workflow for PROJ-1042; the bundle under</span><br />
       <span style="color: var(--muted);">  tests/e2e/evidence/PROJ-1042-*/ and the reviewer receipt unlock the transition.</span><br />
       <span style="color: var(--muted);">  References: skills/achilles-orchestrator/workflows/verify-change.md</span>
-    </div>
-  </div>
-</section>
-
-<!-- ── V. THE HONEST CONSTRAINT ─────────────────────────────────────────── -->
-<section id="constraint">
-  <div class="container">
-    <div class="section-header reveal">
-      <div class="section-tag">Part V</div>
-      <h2 class="section-title">The Honest<br /><span class="grad">Constraint</span></h2>
-      <p class="section-desc">A methodology must be honest about what it cannot yet do.</p>
-    </div>
-
-    <div class="prose reveal">
-      <p>The lifecycle works within the boundaries of the environment it runs against. When that environment is production &mdash; when every test hits a live database, real payment processors, and actual customer-facing state &mdash; the methodology must exclude its most critical flows.</p>
-      <p>Checkout. Registration. Payment. Password reset. Account deletion. These are the flows with the highest CX/revenue impact, and they are the flows that cannot be safely automated against a production environment.</p>
-      <p>The methodology covers these flows architecturally. Exercising them requires a <strong>fully controllable test environment</strong> &mdash; a faithful replica of production without live connections to payment processors, identity providers, or customer-facing state &mdash; and <strong>full control over test data</strong>: the ability to programmatically generate, seed, and clear it so every run starts from a known baseline.</p>
-
-      <div class="sub-tag" style="margin-top: 40px;">Platform Coverage</div>
-      <p>The second constraint is platform. The element layer is already platform-agnostic by design: <code class="inline-code">Element</code> is an interface, <code class="inline-code">WebElement</code> is its Playwright implementation, and <code class="inline-code">PlatformElement</code> is the Appium/WebDriverIO implementation beside it. The page repository resolves the same named selector through <code class="inline-code">UiSelector</code> on Android and predicate strings on iOS.</p>
-      <p>The <code class="inline-code">platform-testing</code> skill carries the lifecycle to native apps. One switch, <code class="inline-code">E2E_PLATFORM=ios</code> or <code class="inline-code">android</code>, with a capabilities file and an Appium server, runs the same Steps API against the device. Experts inspect it with <code class="inline-code">wdio session</code>, one session per expert and one expert per device; the harness gates advise on the inspection and run forms and deny only what could disturb a shared device. <strong>Android has been verified on a real device. On iOS, read-only use has been verified on a real device and the state-changing paths (gestures, switches, keyboard, text entry) on the iOS simulator only; macOS and Windows are declared but not implemented yet.</strong> It requires <code class="inline-code">@civitas-cerebrum/element-interactions</code> 0.4.0 or later and <code class="inline-code">@civitas-cerebrum/element-repository</code> 0.3.5 or later, both published; it also needs <code class="inline-code">@wdio/cli</code> 10.2.0 in the tested project. The self-repair driver still assumes a Playwright browser session.</p>
-
-      <div class="sub-tag" style="margin-top: 40px;">What Achilles Is Not</div>
-      <p>It is not a hosted runner: suites run on your machine or your CI. Full enforcement exists on Claude Code only; pi gets the Bash and write guards, not the run-state hooks. It does not cover desktop apps yet, and Android has not been verified on a live device. It does not heal tests at runtime: <code class="inline-code">achilles-self-repair</code> works offline on a red suite. No benchmark of detection or flake rates is published. The limits that remain are listed in <code class="inline-code">docs/harness/claude-code.md</code>.</p>
     </div>
   </div>
 </section>
