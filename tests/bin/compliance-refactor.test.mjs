@@ -295,6 +295,10 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   for (let m = 0; m < 250; m++) { pairs.push(E, F); pairsAfter.push(F, F); }
   const long = cmp(seq(CODE, ...pairs, V), seq(CODE, ...pairsAfter, V));
   assert.ok(!kinds(long).includes('action-reordered'), JSON.stringify(long.problems.slice(0, 3)));
+  // the fallback never takes an added or conditional partner: a fill reordered behind the same run is still refused
+  const Y = "  await steps.fill('coupon', 'CartPage', 'OTHER');"; const Z = "  if (process.env.SLOW) await steps.fill('coupon', 'CartPage', process.env.W);";
+  const hidden = cmp(seq(CODE, ...pairs, E, F, V), seq(CODE, ...pairsAfter, F, Y, Z, V));
+  assert.ok(kinds(hidden).some((k) => k === 'action-reordered' || k === 'action-now-conditional'), JSON.stringify(hidden.problems.slice(0, 3)));
   // a long test whose crossings the order check does not count is left as it is, quickly
   const many = 200; const t0 = Date.now();
   cmp(seq(...Array(many).fill(GR), ...Array(many).fill(R), V), seq(...Array(2 * many).fill(R), V));

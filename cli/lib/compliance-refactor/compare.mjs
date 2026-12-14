@@ -257,10 +257,10 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       }
       if (left > 0 && work <= 0) {
         // the plain pairing: each action the first unused one of its text (as conditional as it was, then any), as the
-        // pairing before the alignment did; it decides the order check only, where it crosses less
+        // pairing before the alignment did, among the same partners; it decides the order check only, where it crosses less
         const plain = new Map(); const taken = new Set();
         for (const x of paired) {
-          const y = aActs.find((v) => !taken.has(v) && v.type === x.type && entryText(v) === entryText(x) && sameGuard(v, x)) || aActs.find((v) => !taken.has(v) && fits(x, v));
+          const y = aActs.find((v) => usedA.has(v) && !taken.has(v) && v.type === x.type && entryText(v) === entryText(x) && sameGuard(v, x)) || aActs.find((v) => usedA.has(v) && !taken.has(v) && fits(x, v));
           if (y) { taken.add(y); plain.set(x.seq, y); }
         }
         const checkedIn = (m) => {
@@ -269,7 +269,9 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
           for (let i = 0; i < xs.length; i++) for (let j = i + 1; j < xs.length; j++) { const p = m.get(xs[i].seq); const q = m.get(xs[j].seq); if (p.part === q.part && p.seq > q.seq) c++; }
           return c;
         };
-        if (paired.every((x) => plain.has(x.seq)) && checkedIn(plain) < left) for (const [k, v] of plain) actPair.set(k, v);
+        // the same paired actions after the edit, each as conditional as its partner is now: nothing it reads hides an
+        // action that is added or became conditional
+        if (paired.every((x) => plain.has(x.seq) && sameGuard(plain.get(x.seq), actPair.get(x.seq))) && checkedIn(plain) < left) for (const [k, v] of plain) actPair.set(k, v);
       }
     }
     // what the test does now and did not before: a navigation or reload between an action and its check, or the
