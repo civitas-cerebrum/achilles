@@ -258,6 +258,10 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   const parts = T([B, W].join('\n'), 'CRT-0001 · the total is shown') + T([A, A, W.replace('total', 'count')].join('\n'), 'CRT-0002 · the count is shown');
   const sp = cmp(whole, parts, { claims: { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'the total and the count apart' }] } });
   assert.ok(!kinds(sp).includes('action-reordered'), JSON.stringify(sp.problems));
+  // a split whose parts keep the order across different actions: a b c → c | a c b, and a a b → b | a b a
+  const C = "  await steps.click('coupon', 'CartPage');";
+  const splitOf = (beforeActs, p1, p2) => cmp(T([...beforeActs, W].join('\n')), T([...p1, W].join('\n'), 'CRT-0001 · the total is shown') + T([...p2, W.replace('total', 'count')].join('\n'), 'CRT-0002 · the count is shown'), { claims: { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'apart' }] } });
+  for (const r of [splitOf([A, B, C], [C], [A, C, B]), splitOf([A, A, B], [B], [A, B, A])]) assert.ok(!kinds(r).includes('action-reordered'), JSON.stringify(r.problems));
   const hover = T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.hover('pay', 'CartPage');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
   const h = cmp(before, hover);
   assert.deepEqual(kinds(h), []);
