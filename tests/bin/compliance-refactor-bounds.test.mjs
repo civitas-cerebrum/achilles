@@ -117,6 +117,20 @@ test('BND-0203 · above a value read at run time', async () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('a plain object with a min and a max keeps its seed: count rules apply to a count', () => {
+  const root = project(`import { test, expect } from '@playwright/test';
+test('BND-0401 · a range object', async () => {
+  expect({ min: 1, max: 5 }).toEqual({ min: 1, max: 5 });
+});
+test('BND-0402 · a lessThan object', async () => {
+  expect({ lessThan: 1 }).toEqual({ lessThan: 1 });
+});
+`);
+  try {
+    assert.deepEqual(recordOf(root).tests.map((t) => checksOf(t)[0].bite && checksOf(t)[0].bite.text), ['100001', '0']);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('a count range is not seeded, a bound already at the least the library takes is not seeded, and a range keeps its full text', () => {
   const root = project(`import { test, expect } from './fixtures/base';
 test('BND-0301 · a range', async ({ steps }) => {

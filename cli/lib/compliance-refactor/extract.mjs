@@ -789,7 +789,7 @@ export class Extractor {
     try { return fn(); } finally { cx.pos.negation = was; }
   }
 
-  mutation(cx, argNode, methodNode) {
+  mutation(cx, argNode, methodNode, count = false) {
     const n = unwrap(argNode);
     if (!n) return null;
     if (n.type === 'StringLiteral' || (n.type === 'TemplateLiteral' && n.expressions.length === 0)) {
@@ -806,10 +806,9 @@ export class Extractor {
       if (v.t === 'lit' && typeof v.v === 'number') return { start: n.start, end: n.end, text: String(v.v + 1), what: `expected ${v.v} changed to ${v.v + 1}` };
       if (v.t === 'lit' && typeof v.v === 'boolean') return { start: n.start, end: n.end, text: String(!v.v), what: `expected ${v.v} flipped` };
     }
-    // count options (a Steps count's, as element-interactions reads them: every bound finite and none below 0, lessThan
-    // above 0). A range (a lower and an upper bound) is not seeded: moving one bound empties the range, which the library
-    // refuses before it counts, whatever the count is
-    if (n.type === 'ObjectExpression' && n.properties.filter((pr) => pr.type === 'ObjectProperty' && COUNT_BOUNDS.includes(propKeyOf(pr))).length > 1) return null;
+    // bound options. For a Steps count (`count`, one bound: its callers send no range), as element-interactions reads
+    // them: every bound finite and none below 0, lessThan above 0, so an upper bound moves to the least it takes. For any
+    // other object, an upper bound moves to 0, as before
     if (n.type === 'ObjectExpression') for (const pr of n.properties) {
       const k = propKeyOf(pr);
       const lower = ['greaterThan', 'greaterThanOrEqual', 'atLeast', 'min'].includes(k);
@@ -817,8 +816,8 @@ export class Extractor {
       if (pr.type !== 'ObjectProperty' || !(k === 'exactly' || lower || upper)) continue;
       const pv = this.ev(pr.value, { ...cx, record: false });
       if (pv.t !== 'lit' || typeof pv.v !== 'number') continue;
-      const t = k === 'exactly' ? String(pv.v + 1) : lower ? String(pv.v + 100000) : k === 'lessThan' ? '1' : '0';
-      if (Number(t) === pv.v) return null; // already the least bound: no seed changes it
+      const t = k === 'exactly' ? String(pv.v + 1) : lower ? String(pv.v + 100000) : count && k === 'lessThan' ? '1' : '0';
+      if (count && Number(t) === pv.v) return null; // already the least bound a count takes: no seed changes it
       const what = k === 'exactly' || lower ? `${k} ${pv.v} raised` : `${k} ${pv.v} lowered to ${t}`;
       return pr.shorthand ? { start: pr.start, end: pr.end, text: `${k}: ${t}`, what } : { start: pr.value.start, end: pr.value.end, text: t, what };
     }
@@ -841,7 +840,7 @@ export class Extractor {
     if (v.t !== 'lit' || typeof v.v !== 'number') return null;
     if (lower && (matcher === 'toBeGreaterThanOrEqual' ? v.v <= 0 : v.v < 0)) return null;
     const text = lower ? (stepsCount ? 'Number.MAX_SAFE_INTEGER' : 'Infinity') : stepsCount ? (matcher === 'toBeLessThan' ? '1' : '0') : '-Infinity';
-    if (String(v.v) === text) return { bite: null, reason: LEAST_BOUND }; // already the least bound a count takes
+    if (stepsCount && String(v.v) === text) return { bite: null, reason: LEAST_BOUND }; // already the least bound a count takes
     return { start: n.start, end: n.end, text, what: `the ${lower ? 'lower' : 'upper'} bound moved out of reach (${text})` };
   }
 
@@ -1034,7 +1033,7 @@ export class Extractor {
             const keys = Object.keys(js).filter((k) => typeof js[k] === 'number' && COUNT_BOUNDS.includes(k));
             const key = keys.length === 1 ? keys[0] : null; // a range keeps its full text
             const op = { exactly: '==', greaterThan: '>', greaterThanOrEqual: '>=', atLeast: '>=', min: '>=', lessThan: '<', lessThanOrEqual: '<=', atMost: '<=', max: '<=' }[key];
-            if (op) { c('count', t, op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[2])); return L(undefined); }
+            if (op) { c('count', t, op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[2], null, true)); return L(undefined); }
           }
           if (o && o.t === 'lit' && typeof o.v === 'number') { c('count', t, String(o.v), 3, this.mutation(cx, N[2])); return L(undefined); }
           c('count', t, exp(2), 3, null); return L(undefined);
@@ -1102,7 +1101,7 @@ export class Extractor {
         const op = key ? { exactly: '==', greaterThan: '>', greaterThanOrEqual: '>=', atLeast: '>=', lessThan: '<', lessThanOrEqual: '<=', atMost: '<=' }[key] : null;
         // a count of the first match is at most one, whatever the list holds
         if (o.first) t.target = `${t.target}[first]`;
-        op ? c('count', op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[0])) : c('count', expectedText(a[0], N[0], src), 3, null);
+        op ? c('count', op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[0], null, true)) : c('count', expectedText(a[0], N[0], src), 3, null);
         return L(undefined);
       }
       case 'verifyState': { const st = a[0] && a[0].t === 'lit' ? a[0].v : null; (st === 'visible' || st === 'hidden') ? c('presence', JSON.stringify(st), 1, st === 'visible' ? this.textFinder(cx, this.inCall(node, o.textNode)) : null) : c('state', expectedText(a[0], N[0], src), 3, null); return L(undefined); }
