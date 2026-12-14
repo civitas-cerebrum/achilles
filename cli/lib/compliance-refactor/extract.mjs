@@ -38,6 +38,8 @@ const LOCATOR_READS = {
 // a presence check seeded with absence: the check saw the element, and an element that shows only for a while (a
 // toast that closes itself) passes the absence too, by waiting, so a seed that survives says only that it went away
 export const TRANSIENT = 'the check was seeded with absence, which passed too: the element showed (the check saw it) and then went away by itself, as a toast that closes itself does, so absence passes by waiting and no seed tells a weak check from an element that shows only for a while';
+const LEAST_BOUND = 'the upper bound is already the least a count takes (lessThan 1, lessThanOrEqual 0): no valid bound excludes an empty list, so a claim (unseeded) says why the list is empty';
+const COUNT_BOUNDS = ['exactly', 'greaterThan', 'greaterThanOrEqual', 'atLeast', 'min', 'lessThan', 'lessThanOrEqual', 'atMost', 'max'];
 const FOUND_BY = 'the text or attribute value the element is found by changed: the check waits for an element that never shows';
 const WAITS = 'a negated check that retries (a locator, the page, a poll, a Step) can be a wait for a state to end: no seed tells "never went away" from "had not gone yet"';
 const STEPS_READS = {
@@ -787,7 +789,7 @@ export class Extractor {
     try { return fn(); } finally { cx.pos.negation = was; }
   }
 
-  mutation(cx, argNode, methodNode) {
+  mutation(cx, argNode, methodNode, count = false) {
     const n = unwrap(argNode);
     if (!n) return null;
     if (n.type === 'StringLiteral' || (n.type === 'TemplateLiteral' && n.expressions.length === 0)) {
@@ -804,13 +806,42 @@ export class Extractor {
       if (v.t === 'lit' && typeof v.v === 'number') return { start: n.start, end: n.end, text: String(v.v + 1), what: `expected ${v.v} changed to ${v.v + 1}` };
       if (v.t === 'lit' && typeof v.v === 'boolean') return { start: n.start, end: n.end, text: String(!v.v), what: `expected ${v.v} flipped` };
     }
+    // bound options. For a Steps count (`count`, one bound: its callers send no range), as element-interactions reads
+    // them: every bound finite and none below 0, lessThan above 0, so an upper bound moves to the least it takes. For any
+    // other object, an upper bound moves to 0, as before
     if (n.type === 'ObjectExpression') for (const pr of n.properties) {
       const k = propKeyOf(pr);
-      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type !== 'NumericLiteral') { const pv = this.ev(pr.value, { ...cx, record: false }); if (pv.t === 'lit' && typeof pv.v === 'number') { const t = String(pv.v + (k === 'exactly' ? 1 : 100000)); return pr.shorthand ? { start: pr.start, end: pr.end, text: `${k}: ${t}`, what: `${k} ${pv.v} raised` } : { start: pr.value.start, end: pr.value.end, text: t, what: `${k} ${pv.v} raised` }; } }
-      if (pr.type === 'ObjectProperty' && ['exactly', 'greaterThan', 'atLeast', 'min'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: String(v.value + (k === 'exactly' ? 1 : 100000)), what: `${k} ${v.value} raised` }; }
-      if (pr.type === 'ObjectProperty' && ['lessThan', 'atMost', 'max'].includes(k) && unwrap(pr.value).type === 'NumericLiteral') { const v = unwrap(pr.value); return { start: v.start, end: v.end, text: '0', what: `${k} ${v.value} lowered to 0` }; }
+      const lower = ['greaterThan', 'greaterThanOrEqual', 'atLeast', 'min'].includes(k);
+      const upper = ['lessThan', 'lessThanOrEqual', 'atMost', 'max'].includes(k);
+      if (pr.type !== 'ObjectProperty' || !(k === 'exactly' || lower || upper)) continue;
+      const pv = this.ev(pr.value, { ...cx, record: false });
+      if (pv.t !== 'lit' || typeof pv.v !== 'number') continue;
+      const t = k === 'exactly' ? String(pv.v + 1) : lower ? String(pv.v + 100000) : count && k === 'lessThan' ? '1' : '0';
+      if (count && Number(t) === pv.v) return null; // already the least bound a count takes: no seed changes it
+      const what = k === 'exactly' || lower ? `${k} ${pv.v} raised` : `${k} ${pv.v} lowered to ${t}`;
+      return pr.shorthand ? { start: pr.start, end: pr.end, text: `${k}: ${t}`, what } : { start: pr.value.start, end: pr.value.end, text: t, what };
     }
     return null;
+  }
+
+  /**
+   * The seed of a bound check (`toBeGreaterThan(n)` and its kin) whose bound resolves to a number: the bound moves out
+   * of reach, so no real value meets it. Raising it by one leaves a value well above it (a file's size above 0)
+   * passing. A Steps count takes only a finite bound, none below 0 and lessThan above 0 (element-interactions refuses
+   * any other before it counts): a lower bound moves to Number.MAX_SAFE_INTEGER, an upper one to the least it takes
+   * (lessThan 1, lessThanOrEqual 0), which only an empty list meets. A bound every value of its kind meets (`>= 0`, `> -1`) keeps the seed one past it, which a
+   * real value passes, so the weak check shows. A bound known only at run time is not seeded, as before.
+   */
+  boundSeed(cx, matcher, argNode, stepsCount = false) {
+    const lower = { toBeGreaterThan: true, toBeGreaterThanOrEqual: true, toBeLessThan: false, toBeLessThanOrEqual: false }[matcher];
+    const n = unwrap(argNode);
+    if (lower === undefined || !n) return null;
+    const v = this.ev(n, { ...cx, record: false });
+    if (v.t !== 'lit' || typeof v.v !== 'number') return null;
+    if (lower && (matcher === 'toBeGreaterThanOrEqual' ? v.v <= 0 : v.v < 0)) return null;
+    const text = lower ? (stepsCount ? 'Number.MAX_SAFE_INTEGER' : 'Infinity') : stepsCount ? (matcher === 'toBeLessThan' ? '1' : '0') : '-Infinity';
+    if (stepsCount && String(v.v) === text) return { bite: null, reason: LEAST_BOUND }; // already the least bound a count takes
+    return { start: n.start, end: n.end, text, what: `the ${lower ? 'lower' : 'upper'} bound moved out of reach (${text})` };
   }
 
   swap(nameNode, to, what) { return nameNode ? { start: nameNode.start, end: nameNode.end, text: to, what } : null; }
@@ -892,7 +923,7 @@ export class Extractor {
     const litv = arg0 && arg0.t === 'lit' ? arg0.v : undefined;
     const m0 = () => this.mutation(cx, node.arguments[0]);
     const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, this.oppositeSwap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`, matcher === 'toBeVisible'));
-    const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, m0());
+    const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, this.boundSeed(cx, matcher, node.arguments[0]) || m0());
     if (matcher === 'toPass') { if (s.t === 'fn') { const fl = cx.pos.floating; const sy = cx.pos.syncExpect; cx.pos.syncExpect = false; try { this.invoke(s, [], cx, null, node); } finally { cx.pos.floating = fl; cx.pos.syncExpect = sy; } } return L(undefined); }
     if (s.t === 'loc') {
       const t = s.sel;
@@ -949,7 +980,7 @@ export class Extractor {
     }
     // any other expectation is kept as text: the same subject and the same matcher call must be there after the edit
     const subject = s.t === 'read' ? `${s.family}${s.derived || ''}(${s.target})` : s.t === 'loc' ? s.sel : isStatic(s) ? JSON.stringify(toJs(s)) : `expr:${e.node ? src(e.node) : '?'}`;
-    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.mutation(cx, node.arguments[0]));
+    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.boundSeed(cx, matcher, node.arguments[0]) || this.mutation(cx, node.arguments[0]));
     return L(undefined);
   }
 
@@ -999,9 +1030,10 @@ export class Extractor {
           const t = tgt();
           if (o && o.t === 'obj' && isStatic(o)) {
             const js = toJs(o);
-            const key = Object.keys(js).find((k) => typeof js[k] === 'number');
-            const op = { exactly: '==', greaterThan: '>', atLeast: '>=', min: '>=', lessThan: '<', atMost: '<=', max: '<=' }[key];
-            if (op) { c('count', t, op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[2])); return L(undefined); }
+            const keys = Object.keys(js).filter((k) => typeof js[k] === 'number' && COUNT_BOUNDS.includes(k));
+            const key = keys.length === 1 ? keys[0] : null; // a range keeps its full text
+            const op = { exactly: '==', greaterThan: '>', greaterThanOrEqual: '>=', atLeast: '>=', min: '>=', lessThan: '<', lessThanOrEqual: '<=', atMost: '<=', max: '<=' }[key];
+            if (op) { c('count', t, op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[2], null, true)); return L(undefined); }
           }
           if (o && o.t === 'lit' && typeof o.v === 'number') { c('count', t, String(o.v), 3, this.mutation(cx, N[2])); return L(undefined); }
           c('count', t, exp(2), 3, null); return L(undefined);
@@ -1064,11 +1096,12 @@ export class Extractor {
       case 'verifyAbsence': c('presence', '"hidden"', 1, this.presenceSeed(cx, nameNode, false)); return L(undefined);
       case 'verifyCount': {
         const js = a[0] && isStatic(a[0]) ? toJs(a[0]) : null;
-        const key = js && typeof js === 'object' ? Object.keys(js).find((k) => typeof js[k] === 'number') : null;
-        const op = key ? { exactly: '==', greaterThan: '>', atLeast: '>=', lessThan: '<', atMost: '<=' }[key] : null;
+        const keys = js && typeof js === 'object' ? Object.keys(js).filter((k) => typeof js[k] === 'number' && COUNT_BOUNDS.includes(k)) : [];
+        const key = keys.length === 1 ? keys[0] : null; // a range keeps its full text
+        const op = key ? { exactly: '==', greaterThan: '>', greaterThanOrEqual: '>=', atLeast: '>=', lessThan: '<', lessThanOrEqual: '<=', atMost: '<=' }[key] : null;
         // a count of the first match is at most one, whatever the list holds
         if (o.first) t.target = `${t.target}[first]`;
-        op ? c('count', op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[0])) : c('count', expectedText(a[0], N[0], src), 3, null);
+        op ? c('count', op === '==' ? String(js[key]) : `${op}${js[key]}`, op === '==' ? 3 : 2, this.mutation(cx, N[0], null, true)) : c('count', expectedText(a[0], N[0], src), 3, null);
         return L(undefined);
       }
       case 'verifyState': { const st = a[0] && a[0].t === 'lit' ? a[0].v : null; (st === 'visible' || st === 'hidden') ? c('presence', JSON.stringify(st), 1, st === 'visible' ? this.textFinder(cx, this.inCall(node, o.textNode)) : null) : c('state', expectedText(a[0], N[0], src), 3, null); return L(undefined); }
@@ -1090,7 +1123,10 @@ export class Extractor {
     let strength = exact ? 3 : N.length ? 2 : 1;
     if (fam === 'count' && !exact && a[0] && a[0].t === 'lit') { const op = { toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' }[p]; if (op) expected = `${op}${a[0].v}`; }
     if (!exact && !['toContain', 'toMatch', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual'].includes(p)) { expected = `${p}(${N.map((n, i) => expectedText(a[i], n, src)).join(', ')})`; strength = 3; }
-    this.withNegation(cx, o.not ? { bite: null, reason: WAITS } : null, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, this.mutation(cx, N[0])));
+    const bound = fam === 'count' ? this.boundSeed(cx, p, N[0], true) : null;
+    // no seed (a negated matcher may be a wait; a least bound has none): the reason rides on the check as noSeed
+    const none = o.not ? { bite: null, reason: WAITS } : bound && bound.reason ? bound : null;
+    this.withNegation(cx, none, () => this.check(cx, node, { family: fam, target: o.target, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, (bound && !bound.reason ? bound : null) || this.mutation(cx, N[0])));
     return L(undefined);
   }
 
