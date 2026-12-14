@@ -15,6 +15,26 @@ const VALUE_FAMILIES = new Set(['text', 'count', 'value', 'state', 'order', 'url
 const isValueFamily = (f) => VALUE_FAMILIES.has(f) || f.startsWith('attribute:') || f.startsWith('css:');
 const unquote = (s) => { try { const v = JSON.parse(s); return typeof v === 'string' ? v : null; } catch { return null; } };
 const actionText = (a) => `${a.kind}${a.target ? ` ${a.target}` : ''}${a.value !== null && a.value !== undefined ? ` ${a.value}` : ''}`;
+/**
+ * The actions of a test before and after the edit paired by the longest common subsequence of their texts (the same
+ * kind of entry, the same text, and the same "runs every time" or not): a map from each paired action before the edit
+ * to its partner after it. Pairs keep the order on both sides, so they never show as reordered.
+ */
+function alignActions(before, after) {
+  const key = (e) => `${e.type}\0${entryText(e)}\0${e.guards.length > 0}`;
+  const kb = before.map(key); const ka = after.map(key);
+  const n = kb.length; const m = ka.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = kb[i] === ka[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = new Map();
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (kb[i] === ka[j]) { out.set(before[i], after[j]); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
+  }
+  return out;
+}
+
 export const entryText = (e) => (e.type === 'check' ? e.text : e.type === 'action' ? actionText(e) : e.text);
 
 /** Does the weaker check `a` follow from the stronger check `b` (same family and target)? */
@@ -117,14 +137,33 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     const bActs = bEntries.filter((e) => e.type === 'action' || e.type === 'opaque');
     const usedA = new Set();
     const actPair = new Map(); // before seq → after entry
-    const find = (pred) => aActs.find((a) => !usedA.has(a) && pred(a));
+    // identical actions (the same read of the app's API, twice) are paired by their place in the sequence: the longest
+    // run the two sequences share in order, so an action added or dropped between them leaves the others their partners.
+    // A split test's parts are not one sequence (each may repeat what its checks need, in its own order): it is not
+    // aligned. What is left is matched by text, every action first with one as conditional as it was, then with any; the
+    // matching never takes an aligned partner. Crossing pairs that could swap partners are uncrossed below
+    const aligned = pair.after.length > 1 ? new Map() : alignActions(bActs, aActs);
+    const reserved = new Set(aligned.values());
+    const find = (pred) => aActs.find((a) => !usedA.has(a) && !reserved.has(a) && pred(a));
+    const sameGuard = (p, q) => (p.guards.length > 0) === (q.guards.length > 0);
+    // an after action that could stand for a before one: the same text, or the same action on the same target with an
+    // expression for its value on either side
+    const fits = (x, y) => y.type === x.type && (entryText(y) === entryText(x) || (x.type === 'action' && y.kind === x.kind && y.target === x.target && (/^expr:/.test(String(y.value)) || /^expr:/.test(String(x.value)))));
+    const match = new Map();
+    for (const x of bActs) {
+      const a = aligned.get(x) || find((y) => y.type === x.type && entryText(y) === entryText(x) && sameGuard(x, y));
+      if (a) { usedA.add(a); match.set(x, a); }
+    }
+    for (const x of bActs) {
+      if (match.has(x)) continue;
+      const a = find((y) => y.type === x.type && entryText(y) === entryText(x)) || (x.type === 'action' ? find((y) => fits(x, y)) : null);
+      if (a) { usedA.add(a); match.set(x, a); }
+    }
     for (const x of bActs) {
       const txt = entryText(x);
-      let a = find((y) => y.type === x.type && entryText(y) === txt && (y.guards.length > 0) === (x.guards.length > 0))
-        || find((y) => y.type === x.type && entryText(y) === txt)
-        || (x.type === 'action' ? find((y) => y.type === 'action' && y.kind === x.kind && y.target === x.target && (/^expr:/.test(String(y.value)) || /^expr:/.test(String(x.value)))) : null);
+      const a = match.get(x);
       if (a) {
-        usedA.add(a); actPair.set(x.seq, a); out.actions.matched++;
+        actPair.set(x.seq, a); out.actions.matched++;
         if (!x.guards.length && a.guards.length) { out.actions.nowConditional.push(txt); problem('action-now-conditional', txt, `it ran every time before the edit and now runs under ${a.guards.join(', ')}${a.via.length ? ` in ${a.via.join(' → ')}` : ''}`); }
         else if (x.guards.length && a.guards.length && !x.via.length && a.via.length) review.push({ kind: 'branch-moved', test: key, text: txt, reason: `the conditional action moved out of the test into ${a.via.join(' → ')}: only a chore around the scenario may live there, and a verb that only this test uses does not clear the branch` });
         continue;
@@ -134,6 +173,113 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       if (x.guards.length) { out.actions.conditionalDropped.push(txt); review.push({ kind: 'conditional-action-dropped', test: key, text: txt, reason: `it ran only under ${x.guards.join(', ')} before the edit and is gone: check the scenario does not need it` }); continue; }
       out.actions.dropped.push(txt);
       problem(x.type === 'opaque' ? 'call-dropped' : 'action-dropped', txt, 'an action the test always performed is gone; state why in the claims (actions) or put it back');
+    }
+    // pairs that cross (two actions in one order before the edit, their partners in the other order in one part after it)
+    // are uncrossed where an equally good pairing exists: two actions swap partners when each still stands for the other,
+    // both partners run every time or neither does, and the swap keeps as many exact-text pairs; an action takes an
+    // unpaired copy of its partner instead. A change is kept only when it lowers the crossings the order check counts
+    // (an action that runs every time, paired with one that does), then all crossings. What is dropped, added or now
+    // conditional stays the same, and a true reorder (no such pairing keeps the order) still shows
+    const paired = bActs.filter((x) => actPair.has(x.seq));
+    const at = new Map(paired.map((x, i) => [x, i]));
+    {
+      const checked = (x) => x.type === 'action' && !x.guards.length && !actPair.get(x.seq).guards.length;
+      // the crossings that involve the given actions, [counted by the order check, all]
+      const crossings = (xs) => {
+        let c = 0; let t = 0;
+        for (const x of xs) for (const z of paired) {
+          if (z === x || (xs.includes(z) && at.get(z) < at.get(x))) continue;
+          const [p, q] = x.seq < z.seq ? [x, z] : [z, x];
+          const ap = actPair.get(p.seq); const aq = actPair.get(q.seq);
+          if (ap.part === aq.part && ap.seq > aq.seq) { t++; if (checked(p) && checked(q)) c++; }
+        }
+        return [c, t];
+      };
+      const less = (u, v) => u[0] < v[0] || (u[0] === v[0] && u[1] < v[1]);
+      const exact = (p, q) => (entryText(p) === entryText(q) ? 1 : 0);
+      // only the crossings the order check counts change the result: the work stops once none is left, and within a
+      // budget (a pathological test keeps the best pairing found)
+      let left = 0;
+      for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
+        const ap = actPair.get(paired[i].seq); const aq = actPair.get(paired[j].seq);
+        if (ap.part === aq.part && ap.seq > aq.seq && checked(paired[i]) && checked(paired[j])) left++;
+      }
+      // first only changes that lower the checked crossings; the tie-break on all crossings (which may open the way to
+      // such a change) only when none is left, and back to the first as soon as one lowers them. Both share one budget
+      // of work (the scans, each candidate and each evaluation charged); when it runs out with crossings left, the order
+      // check reads whichever of this pairing and the plain text pairing (first match) crosses less
+      let work = 30_000_000;
+      const pass = (tie) => {
+        const keep = (before, after) => {
+          const ok = tie ? less(after, before) : after[0] < before[0];
+          if (ok) left += after[0] - before[0];
+          return ok ? (after[0] < before[0] ? 'lowered' : 'tied') : null;
+        };
+        let changed = null;
+        const stop = () => left === 0 || work <= 0 || (tie && changed === 'lowered');
+        const cross = (xs) => { work -= paired.length * xs.length; return crossings(xs); };
+        // a change that lowers the checked crossings moves an action in one of them: only those are tried first
+        const inChecked = new Set();
+        if (!tie) work -= (paired.length * paired.length) / 2;
+        if (!tie && work > 0) for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
+          const ap = actPair.get(paired[i].seq); const aq = actPair.get(paired[j].seq);
+          if (ap.part === aq.part && ap.seq > aq.seq && checked(paired[i]) && checked(paired[j])) { inChecked.add(paired[i]); inChecked.add(paired[j]); }
+        }
+        const tried = tie ? paired : paired.filter((x) => inChecked.has(x));
+        for (const p of tried) for (const q of paired) {
+          if (--work <= 0 || stop()) break;
+          if (p === q || ((tie || inChecked.has(q)) && at.get(q) < at.get(p))) continue;
+          const [x, y] = at.get(p) < at.get(q) ? [p, q] : [q, p];
+          const ax = actPair.get(x.seq); const ay = actPair.get(y.seq);
+          if (ax.part === ay.part && ax.seq < ay.seq) continue;
+          if (!sameGuard(ax, ay) || !fits(x, ay) || !fits(y, ax) || exact(x, ay) + exact(y, ax) < exact(x, ax) + exact(y, ay)) continue;
+          const c0 = cross([x, y]); actPair.set(x.seq, ay); actPair.set(y.seq, ax);
+          const k = keep(c0, cross([x, y]));
+          if (k) changed = changed === 'lowered' ? changed : k; else { actPair.set(x.seq, ax); actPair.set(y.seq, ay); }
+        }
+        for (const x of tried) {
+          if (stop()) break;
+          const ax = actPair.get(x.seq);
+          for (const u of aActs) {
+            if (--work <= 0) break;
+            if (usedA.has(u) || u.part !== ax.part || !sameGuard(u, ax) || entryText(u) !== entryText(ax) || !fits(x, u)) continue;
+            const c0 = cross([x]); actPair.set(x.seq, u);
+            const k = keep(c0, cross([x]));
+            if (k) { usedA.delete(ax); usedA.add(u); changed = changed === 'lowered' ? changed : k; break; }
+            actPair.set(x.seq, ax);
+          }
+        }
+        return changed;
+      };
+      while (left > 0 && work > 0) {
+        if (pass(false)) continue;
+        if (work <= 0 || !pass(true)) break;
+      }
+      if (left > 0 && work <= 0) {
+        // the plain pairing: each action the first of its partners' kind (as conditional as its current partner), as the
+        // pairing before the alignment did, among the same partners; it decides the order check only, where it crosses less
+        // two readings, with and without the current partner's text as a tier; only one that pairs every action, keeps
+        // each guard and keeps as many exact-text pairs as the current pairing is read, the one that crosses least
+        const plainBy = (partnerText) => { const plain = new Map(); const taken = new Set();
+        for (const x of paired) {
+          const g = actPair.get(x.seq);
+          const free = (v) => usedA.has(v) && !taken.has(v) && sameGuard(v, g);
+          const y = aActs.find((v) => free(v) && v.type === x.type && entryText(v) === entryText(x)) || (partnerText && aActs.find((v) => free(v) && entryText(v) === entryText(g) && fits(x, v))) || aActs.find((v) => free(v) && fits(x, v));
+          if (y) { taken.add(y); plain.set(x.seq, y); }
+        } return plain; };
+        const checkedIn = (m) => {
+          const xs = paired.filter((x) => m.has(x.seq) && x.type === 'action' && !x.guards.length && !m.get(x.seq).guards.length);
+          let c = 0;
+          for (let i = 0; i < xs.length; i++) for (let j = i + 1; j < xs.length; j++) { const p = m.get(xs[i].seq); const q = m.get(xs[j].seq); if (p.part === q.part && p.seq > q.seq) c++; }
+          return c;
+        };
+        // the same paired actions after the edit, each as conditional as its partner is now: nothing it reads hides an
+        // action that is added or became conditional
+        const exactN = (get) => paired.reduce((n, x) => n + (entryText(get(x)) === entryText(x) ? 1 : 0), 0); const ex0 = exactN((x) => actPair.get(x.seq));
+        const full = (m) => paired.every((x) => m.has(x.seq) && sameGuard(m.get(x.seq), actPair.get(x.seq))) && exactN((x) => m.get(x.seq)) >= ex0;
+        const cands = [plainBy(true), plainBy(false)].filter(full).map((m) => [m, checkedIn(m)]).sort((p, q) => p[1] - q[1]);
+        if (cands.length && cands[0][1] < left) for (const [k, v] of cands[0][0]) actPair.set(k, v);
+      }
     }
     // what the test does now and did not before: a navigation or reload between an action and its check, or the
     // same action once more, changes what the checks see; anything else is the reviewer's to read

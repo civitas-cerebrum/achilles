@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor compare` no longer calls an untouched action reordered when an identical one is added before it.** Actions with the same text (each read of the application's API is recorded as the same request) were paired by text alone, first come first served: an identical action added earlier in the test took the old one's partner, and the untouched later one looked moved, `action-reordered`, which no claim covers. Identical actions are now paired by their place in the sequence (the longest run the test shares in order before and after the edit), so an added one counts as added, a dropped one as dropped, and the others keep their partners; what the alignment leaves is matched by text, each action first with one as conditional as it was, and pairs that cross take another pairing that keeps the order where an equally good one exists (as many exact matches, the same conditional sides). A true reorder is still refused, a literal and an expression fill that swap places included. The search is bounded: in a test too long to settle within its budget, the order is read from the plain text pairing where that crosses less. A split test is not aligned across its parts; its pairs are uncrossed the same way, so a part that keeps the order is not reordered; a part may repeat an action the test performed, wherever it stands in that part.
+
 ## 0.2.7 — 2026-12-14
 
 ### Fixed

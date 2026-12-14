@@ -229,6 +229,90 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   assert.deepEqual(claimed.review.map((v) => v.kind), ['action-added-claim']);
   const swapped = T(`  await steps.navigateTo('/cart');\n  await steps.click('pay', 'CartPage');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
   assert.deepEqual(kinds(cmp(before, swapped)), ['action-reordered']);
+  // identical actions are paired by their place: one added between two of them is added, and the later one keeps its
+  // partner (no reorder); a true reorder among identical actions still shows
+  const reads = T(`  await steps.navigateTo('/cart');\n  await steps.click('refresh', 'CartPage');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('refresh', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  const oneMore = T(`  await steps.navigateTo('/cart');\n  await steps.click('refresh', 'CartPage');\n  await steps.click('refresh', 'CartPage');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('refresh', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  const addedClaim = { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.refresh', reason: 'the scenario reads the cart once more before the coupon' }] } };
+  const more = cmp(reads, oneMore, addedClaim);
+  assert.deepEqual(kinds(more), [], JSON.stringify(more.problems));
+  assert.deepEqual(more.review.map((v) => v.kind), ['action-added-claim']);
+  const beforeFill = T(`  await steps.navigateTo('/cart');\n  await steps.click('refresh', 'CartPage');\n  await steps.click('refresh', 'CartPage');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  assert.deepEqual(kinds(cmp(reads, beforeFill)), ['action-reordered']);
+  // the mirror: an identical action dropped before the others keeps them paired; a claim clears the drop
+  const N = "  await steps.navigateTo('/cart');"; const R = "  await steps.click('refresh', 'CartPage');"; const X = "  await steps.fill('coupon', 'CartPage', 'SAVE10');";
+  const V = "  await steps.verifyText('total', 'CartPage', '12.00');"; const P = "  await steps.click('pay', 'CartPage');"; const GR = "  if (process.env.SLOW) await steps.click('refresh', 'CartPage');";
+  const seq = (...l) => T(l.join('\n'));
+  assert.deepEqual(kinds(cmp(seq(N, R, X, R, V), seq(N, X, R, V))), ['action-dropped']);
+  assert.deepEqual(kinds(cmp(seq(N, R, X, R, V), seq(N, X, R, V), { claims: { actions: [{ test: 'CRT-0001', dropped: 'click repo=CartPage.refresh', reason: 'the cart is read once, after the coupon' }] } })), []);
+  // one read made conditional while an identical one stays: only that; a guarded read dropped while the unguarded stays
+  assert.deepEqual(kinds(cmp(seq(N, R, X, R, V), seq(N, GR, X, R, V))), ['action-now-conditional']);
+  const gDrop = cmp(seq(N, GR, X, R, V), seq(N, X, R, V));
+  assert.deepEqual(kinds(gDrop), []);
+  assert.deepEqual(gDrop.review.map((v) => v.kind), ['conditional-action-dropped']);
+  // two different actions swapped among identical ones is still a reorder
+  assert.ok(kinds(cmp(seq(N, R, X, R, P, R, V), seq(N, R, P, R, X, R, V))).includes('action-reordered'));
+  // a split whose parts keep the order: identical actions spread over the parts are not reordered
+  const A = "  await steps.click('add', 'CartPage');"; const B = "  await steps.click('pay', 'CartPage');"; const W = "  await steps.verifyText('total', 'CartPage', '12.00');";
+  const whole = T([A, B, A, W, W.replace('total', 'count')].join('\n'));
+  const parts = T([B, W].join('\n'), 'CRT-0001 · the total is shown') + T([A, A, W.replace('total', 'count')].join('\n'), 'CRT-0002 · the count is shown');
+  const sp = cmp(whole, parts, { claims: { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'the total and the count apart' }] } });
+  assert.ok(!kinds(sp).includes('action-reordered'), JSON.stringify(sp.problems));
+  // a split whose parts keep the order across different actions: a b c → c | a c b, and a a b → b | a b a
+  const C = "  await steps.click('coupon', 'CartPage');";
+  const splitOf = (beforeActs, p1, p2) => cmp(T([...beforeActs, W].join('\n')), T([...p1, W].join('\n'), 'CRT-0001 · the total is shown') + T([...p2, W.replace('total', 'count')].join('\n'), 'CRT-0002 · the count is shown'), { claims: { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'apart' }] } });
+  for (const r of [splitOf([A, B, C], [C], [A, C, B]), splitOf([A, A, B], [B], [A, B, A])]) assert.ok(!kinds(r).includes('action-reordered'), JSON.stringify(r.problems));
+  // a value inlined or taken out into a variable, and actions made conditional, are no reorder; a conditional action
+  // dropped beside identical ones takes no partner an unconditional one needs
+  const E = "  await steps.fill('coupon', 'CartPage', code);"; const F = "  await steps.fill('coupon', 'CartPage', 'SAVE10');";
+  const GB = "  if (process.env.SLOW) await steps.click('pay', 'CartPage');"; const CODE = "  const code = String(Date.now());";
+  for (const [b, a2] of [[[CODE, E, F], [CODE, F, F]], [[CODE, E, B, F, E], [CODE, E, B, E, E]], [[B, GR, GR, R, GB], [R, A, B, GB, R, GR]]]) {
+    const r = cmp(seq(...b, V), seq(...a2, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.add', reason: 'the scenario adds an item' }] } });
+    assert.ok(!kinds(r).includes('action-reordered'), JSON.stringify(r.problems));
+  }
+  // a literal and an expression fill swapped is a true reorder: the field ends with the other value
+  assert.ok(kinds(cmp(seq(CODE, F, E, V), seq(CODE, E, F, V))).includes('action-reordered'));
+  assert.ok(kinds(cmp(seq(CODE, F, R, E, V), seq(CODE, E, R, F, V))).includes('action-reordered'));
+  // a swap with a conditional action does not move a reorder onto the checked ones
+  assert.ok(!kinds(cmp(seq(GB, B, R, V), seq(B, R, B, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.pay', reason: 'pays twice' }] } })).includes('action-reordered'));
+  // a moved partner keeps its text: a literal fill made conditional beside an expression fill is no reorder
+  assert.ok(!kinds(cmp(seq(CODE, GR, R, GR, F, V), seq(CODE, R, GR, E, R, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.refresh', reason: 'once more' }] } })).includes('action-reordered'));
+  // a crossing an equally good pairing removes is removed in a long test too, however much tie-break work lies before it
+  const fixable = cmp(seq(CODE, ...Array(150).fill(GR), ...Array(150).fill(R), E, F, V), seq(CODE, ...Array(300).fill(R), F, F, V));
+  assert.ok(!kinds(fixable).includes('action-reordered'), JSON.stringify(fixable.problems));
+  // long tests with many identical and crossing actions, single and split, are compared within a bounded time
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const pick = (n, alphabet) => Array.from({ length: n }, () => alphabet[Math.floor(rnd() * alphabet.length)]);
+  for (const shape of ['single', 'split']) {
+    const b = pick(800, [R, GR, F, E, B]); const a1 = pick(800, [R, GR, F, E, B]); const a2 = pick(400, [R, F, B]);
+    const t1 = Date.now();
+    if (shape === 'single') cmp(seq(CODE, ...b, V), seq(CODE, ...a1, V));
+    else cmp(T([CODE, ...b, V].join('\n')), T([CODE, ...a1, V].join('\n'), 'CRT-0001 · the total is shown') + T([CODE, ...a2, V.replace('total', 'count')].join('\n'), 'CRT-0002 · the count is shown'), { claims: { tests: [{ from: 'CRT-0001', to: ['CRT-0001', 'CRT-0002'], reason: 'apart' }] } });
+    assert.ok(Date.now() - t1 < 8000, `${shape} took ${Date.now() - t1} ms`);
+  }
+  // a test too long to uncross in the budget is not refused where the plain text pairing keeps the order
+  const pairs = []; const pairsAfter = [];
+  for (let m = 0; m < 250; m++) { pairs.push(E, F); pairsAfter.push(F, F); }
+  const long = cmp(seq(CODE, ...pairs, V), seq(CODE, ...pairsAfter, V));
+  assert.ok(!kinds(long).includes('action-reordered'), JSON.stringify(long.problems.slice(0, 3)));
+  // the fallback never takes an added or conditional partner: a fill reordered behind the same run is still refused
+  const Y = "  await steps.fill('coupon', 'CartPage', 'OTHER');"; const Z = "  if (process.env.SLOW) await steps.fill('coupon', 'CartPage', process.env.W);";
+  const hidden = cmp(seq(CODE, ...pairs, E, F, V), seq(CODE, ...pairsAfter, F, Y, Z, V));
+  assert.ok(kinds(hidden).some((k) => k === 'action-reordered' || k === 'action-now-conditional'), JSON.stringify(hidden.problems.slice(0, 3)));
+  // the fallback does not bring back a crossing the plain reading avoids: E F -> W F J behind the same run
+  const J2 = "  if (process.env.SLOW) await steps.fill('coupon', 'CartPage', 'SAVE10');"; const W2 = "  await steps.fill('coupon', 'CartPage', process.env.W);";
+  const efw = cmp(seq(CODE, ...pairs, E, F, V), seq(CODE, ...pairsAfter, W2, F, J2, V), { claims: { actions: [{ test: 'CRT-0001', added: "fill repo=CartPage.coupon \"SAVE10\"", reason: 'once more' }] } });
+  assert.ok(!kinds(efw).includes('action-reordered'), JSON.stringify(efw.problems.slice(0, 3)));
+  // an action that became unconditional behind the same run keeps the fallback (its partner's guard, not its own)
+  const madeUnconditional = cmp(seq(CODE, ...pairs, GB, GB, V), seq(CODE, ...pairsAfter, B, GB, V));
+  assert.ok(!kinds(madeUnconditional).includes('action-reordered'), JSON.stringify(madeUnconditional.problems.slice(0, 3)));
+  // a long test whose crossings the order check does not count is left as it is, quickly
+  const many = 200; const t0 = Date.now();
+  cmp(seq(...Array(many).fill(GR), ...Array(many).fill(R), V), seq(...Array(2 * many).fill(R), V));
+  assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
+  const gKeep = cmp(seq(GR, R, R, GR, V), seq(R, GR, R, B, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.pay', reason: 'the scenario pays' }] } });
+  assert.deepEqual(kinds(gKeep), [], JSON.stringify(gKeep.problems));
+  assert.ok(gKeep.review.some((v) => v.kind === 'conditional-action-dropped'));
   const hover = T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.hover('pay', 'CartPage');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
   const h = cmp(before, hover);
   assert.deepEqual(kinds(h), []);
