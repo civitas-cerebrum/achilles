@@ -205,18 +205,18 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         if (ap.part === aq.part && ap.seq > aq.seq && checked(paired[i]) && checked(paired[j])) left++;
       }
       // first only changes that lower the checked crossings; the tie-break on all crossings (which may open the way to
-      // such a change) only when none is left, and back to the first as soon as one lowers them. The tie-break has a
-      // budget: a pathological test keeps the best pairing found
-      let budget = 2_000_000;
+      // such a change) only when none is left, and back to the first as soon as one lowers them. Each has its own
+      // budget of work: a pathological test keeps the best pairing found
+      let budget = 2_000_000; let firstBudget = 2_000_000;
       const pass = (tie) => {
         const keep = (before, after) => {
           const ok = tie ? less(after, before) : after[0] < before[0];
-          if (tie) budget -= paired.length;
+          if (tie) budget -= paired.length; else firstBudget -= paired.length;
           if (ok) left += after[0] - before[0];
           return ok ? (after[0] < before[0] ? 'lowered' : 'tied') : null;
         };
         let changed = null;
-        const stop = () => left === 0 || (tie && (budget <= 0 || changed === 'lowered'));
+        const stop = () => left === 0 || (tie ? budget <= 0 || changed === 'lowered' : firstBudget <= 0);
         // a change that lowers the checked crossings moves an action in one of them: only those are tried first
         const inChecked = new Set();
         if (!tie) for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
@@ -249,7 +249,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         return changed;
       };
       while (left > 0) {
-        if (pass(false)) continue;
+        if (firstBudget > 0 && pass(false)) continue;
         if (budget <= 0 || !pass(true)) break;
       }
     }
