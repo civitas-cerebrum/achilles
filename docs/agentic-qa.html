@@ -499,6 +499,8 @@
 
     .footer-logo { font-family: var(--font-display); font-weight: 400; font-size: 20px; letter-spacing: -0.01em; margin-bottom: 8px; }
     .footer-sub  { font-size: 13px; color: var(--muted); }
+    .loop-link { color: var(--emerald-bright); text-decoration: underline; text-underline-offset: 3px; }
+    .loop-link:hover { color: var(--white); }
     .footer-links { display: flex; gap: 24px; justify-content: center; margin-top: 16px; }
     .footer-links a { font-size: 13px; color: var(--muted); text-decoration: none; transition: color 0.2s; }
     .footer-links a:hover { color: var(--emerald); }
@@ -644,7 +646,7 @@
         <div class="stage-num">03</div>
         <span class="stage-label hybrid">Human + Harness</span>
         <h3 class="stage-title">Confirm</h3>
-        <p class="stage-desc">The tests get tested. Every test must be proven to fail where the fix is absent (negative control). Adversarial probes challenge the tests themselves. The harness blocks QA sign-off until evidence exists. Coverage is a human responsibility: the QA engineer owns what <em>must</em> be covered.</p>
+        <p class="stage-desc">The tests get tested. Every test must be proven to fail where the fix is absent (negative control). Adversarial probes challenge the tests themselves. The harness blocks QA sign-off until evidence exists. Coverage is a human responsibility: the QA engineer owns what <em>must</em> be covered. <a class="loop-link" href="ticket-testing-loop.html">How a ticket passes these checks</a>.</p>
       </div>
 
       <div class="stage-card reveal">
@@ -796,7 +798,7 @@
       </div>
       <div class="gate-row">
         <div class="gate-name">Sign-off</div>
-        <div class="gate-blocks">Tracker transition tools, <code class="inline-code">gh pr create|ready</code><br />A verdict-shaped comment without a receipt is advised on.</div>
+        <div class="gate-blocks">Tracker transition tools, <code class="inline-code">gh pr create|ready</code><br />A verdict-shaped comment without a receipt is advised on. <a class="loop-link" href="ticket-testing-loop.html">What the receipt records</a>.</div>
         <div class="gate-pre">A transition to done or a published PR without the reviewer-written receipt <code class="inline-code">.achilles/adversarial-verification/&lt;ticket&gt;.json</code> and an evidence bundle for that ticket; any sign-off while the bundle's HAR or console log holds a live credential</div>
       </div>
       <div class="gate-row">
@@ -940,6 +942,7 @@
     <div class="footer-links">
       <a href="index.html">Achilles</a>
       <a href="for-teams.html">For Teams</a>
+      <a href="ticket-testing-loop.html">Ticket loop</a>
       <a href="https://github.com/civitas-cerebrum/achilles" target="_blank" rel="noopener">GitHub</a>
       <a href="https://www.npmjs.com/package/@civitas-cerebrum/achilles" target="_blank" rel="noopener">npm</a>
       <a href="https://github.com/civitas-cerebrum/achilles/blob/main/README.md" target="_blank" rel="noopener">Docs</a>

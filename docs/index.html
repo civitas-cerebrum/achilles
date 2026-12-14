@@ -443,6 +443,8 @@
     .deep-row:hover { border-color: var(--border-glow); }
     .deep-kicker { font-size: 12px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--emerald); margin-bottom: 10px; }
     .deep-title { font-family: var(--font-display); font-size: 24px; font-weight: 400; letter-spacing: -0.01em; line-height: 1.2; margin-bottom: 12px; }
+    .loop-link { color: var(--emerald-bright); text-decoration: underline; text-underline-offset: 3px; }
+    .loop-link:hover { color: var(--white); }
     .deep-lede { font-size: 14px; color: var(--muted); line-height: 1.6; }
     .deep-list { list-style: none; display: grid; gap: 12px; align-content: start; }
     .deep-list li { font-size: 14.5px; color: var(--muted); line-height: 1.6; padding-left: 18px; position: relative; }
@@ -735,7 +737,7 @@
       <div class="mode-card c-purple reveal">
         <div class="mode-icon c-purple">🎫</div>
         <h3 class="mode-title">Ticket-Driven Testing</h3>
-        <p class="mode-desc">The entry point for developers and QA engineers alike: hand it a ticket, a PR, or "test what I just built". It reads the diff for risk, observes the live app for what to assert, runs a negative control to show each test can fail, and delivers a per-ticket evidence bundle. Sign-off is gated on that evidence and on an adversarial review of the testing itself. Each confirmed defect gets a sentinel test.</p>
+        <p class="mode-desc">The entry point for developers and QA engineers alike: hand it a ticket, a PR, or "test what I just built". It reads the diff for risk, observes the live app for what to assert, runs a negative control to show each test can fail, and delivers a per-ticket evidence bundle. Sign-off is gated on that evidence and on an adversarial review of the testing itself. Each confirmed defect gets a sentinel test. <a class="loop-link" href="ticket-testing-loop.html">See the loop step by step</a>.</p>
         <span class="mode-tag c-purple">Shift-Left</span>
       </div>
 
@@ -904,6 +906,7 @@
           <div class="deep-kicker">Ticket testing</div>
           <h3 class="deep-title">verify-change: a ticket, a branch, a verdict</h3>
           <p class="deep-lede">The entry point for daily work. It answers one question with evidence: does this change do what the ticket says, and would the tests notice if it did not?</p>
+          <p class="deep-lede"><a class="loop-link" href="ticket-testing-loop.html">The ticket testing loop</a>: every step, the agent behind it and the gates before sign-off.</p>
         </div>
         <ul class="deep-list two">
           <li><b>Reuse first.</b> Existing tests that already answer a criterion are run before anything new is written.</li>
@@ -1246,6 +1249,7 @@
       <a href="https://github.com/civitas-cerebrum/achilles/blob/main/README.md" target="_blank" rel="noopener">Docs</a>
       <a href="for-teams.html">For Teams</a>
       <a href="agentic-qa.html">Doctrine</a>
+      <a href="ticket-testing-loop.html">Ticket loop</a>
     </div>
   </div>
 </footer>
