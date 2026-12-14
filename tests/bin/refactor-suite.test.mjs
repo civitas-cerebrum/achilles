@@ -666,6 +666,13 @@ test('refactor suite: a staged run to zero — each stage on its own branch, a s
   assert.ok(!later.some((f) => f.kind === 'stage-on-base'), JSON.stringify(later));
   assert.doesNotMatch(stageFiles(), /LATER\.md/);
   assert.match(stageFiles(), /playwright\.config\.ts/);
+  // a base branch named by its remote-tracking ref (origin/main) is found as well
+  state.base.branch = 'origin/main';
+  saveState();
+  assert.doesNotMatch(stageFiles(), /LATER\.md/);
+  assert.match(stageFiles(), /playwright\.config\.ts/);
+  state.base.branch = 'main';
+  saveState();
   rmSync(origin, { recursive: true, force: true });
 });
 
