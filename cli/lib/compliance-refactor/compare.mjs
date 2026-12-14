@@ -175,26 +175,45 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       problem(x.type === 'opaque' ? 'call-dropped' : 'action-dropped', txt, 'an action the test always performed is gone; state why in the claims (actions) or put it back');
     }
     // pairs that cross (two actions in one order before the edit, their partners in the other order in one part after it)
-    // swap partners when each still stands for the other and both partners run every time or neither does: what is
-    // dropped, added or now conditional stays the same, and a part that keeps the order is not reordered
+    // are uncrossed where an equally good pairing exists: two actions swap partners when each still stands for the other,
+    // both partners run every time or neither does, and the swap keeps as many exact-text pairs; an action takes an
+    // unpaired copy of its partner instead. A change is kept only when it lowers the crossings the order check counts
+    // (an action that runs every time, paired with one that does), then all crossings. What is dropped, added or now
+    // conditional stays the same, and a true reorder (no such pairing keeps the order) still shows
     const paired = bActs.filter((x) => actPair.has(x.seq));
-    for (let swapped = true, rounds = 0; swapped && rounds < paired.length * paired.length; rounds++) {
-      swapped = false;
-      for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
-        const x = paired[i]; const y = paired[j]; const ax = actPair.get(x.seq); const ay = actPair.get(y.seq);
-        if (ax.part !== ay.part || ax.seq < ay.seq) continue;
-        if (!sameGuard(ax, ay) || !fits(x, ay) || !fits(y, ax)) continue;
-        actPair.set(x.seq, ay); actPair.set(y.seq, ax); swapped = true;
-      }
-      // a pair that still crosses takes an unpaired action that stands for it as well and crosses nothing
-      for (let i = 0; i < paired.length; i++) {
-        const x = paired[i]; const ax = actPair.get(x.seq);
-        const others = paired.filter((z) => z !== x && actPair.get(z.seq).part === ax.part);
-        const lo = Math.max(-1, ...others.filter((z) => z.seq < x.seq).map((z) => actPair.get(z.seq).seq));
-        const hi = Math.min(Infinity, ...others.filter((z) => z.seq > x.seq).map((z) => actPair.get(z.seq).seq));
-        if (ax.seq > lo && ax.seq < hi) continue;
-        const u = aActs.find((v) => !usedA.has(v) && v.part === ax.part && v.seq > lo && v.seq < hi && sameGuard(v, ax) && fits(x, v));
-        if (u) { usedA.delete(ax); usedA.add(u); actPair.set(x.seq, u); swapped = true; }
+    if (paired.length <= 400) {
+      const checked = (x) => x.type === 'action' && !x.guards.length && !actPair.get(x.seq).guards.length;
+      // the crossings that involve the given actions, [counted by the order check, all]
+      const crossings = (xs) => {
+        let c = 0; let t = 0;
+        for (const x of xs) for (const z of paired) {
+          if (z === x || (xs.includes(z) && paired.indexOf(z) < paired.indexOf(x))) continue;
+          const [p, q] = x.seq < z.seq ? [x, z] : [z, x];
+          const ap = actPair.get(p.seq); const aq = actPair.get(q.seq);
+          if (ap.part === aq.part && ap.seq > aq.seq) { t++; if (checked(p) && checked(q)) c++; }
+        }
+        return [c, t];
+      };
+      const less = (u, v) => u[0] < v[0] || (u[0] === v[0] && u[1] < v[1]);
+      const exact = (p, q) => (entryText(p) === entryText(q) ? 1 : 0);
+      for (let changed = true; changed;) {
+        changed = false;
+        for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
+          const x = paired[i]; const y = paired[j]; const ax = actPair.get(x.seq); const ay = actPair.get(y.seq);
+          if (ax.part === ay.part && ax.seq < ay.seq) continue;
+          if (!sameGuard(ax, ay) || !fits(x, ay) || !fits(y, ax) || exact(x, ay) + exact(y, ax) < exact(x, ax) + exact(y, ay)) continue;
+          const c0 = crossings([x, y]); actPair.set(x.seq, ay); actPair.set(y.seq, ax);
+          if (less(crossings([x, y]), c0)) changed = true; else { actPair.set(x.seq, ax); actPair.set(y.seq, ay); }
+        }
+        for (const x of paired) {
+          const ax = actPair.get(x.seq);
+          for (const u of aActs) {
+            if (usedA.has(u) || u.part !== ax.part || !sameGuard(u, ax) || entryText(u) !== entryText(ax) || !fits(x, u)) continue;
+            const c0 = crossings([x]); actPair.set(x.seq, u);
+            if (less(crossings([x]), c0)) { usedA.delete(ax); usedA.add(u); changed = true; break; }
+            actPair.set(x.seq, ax);
+          }
+        }
       }
     }
     // what the test does now and did not before: a navigation or reload between an action and its check, or the

@@ -270,6 +270,11 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
     const r = cmp(seq(...b, V), seq(...a2, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.add', reason: 'the scenario adds an item' }] } });
     assert.ok(!kinds(r).includes('action-reordered'), JSON.stringify(r.problems));
   }
+  // a literal and an expression fill swapped is a true reorder: the field ends with the other value
+  assert.ok(kinds(cmp(seq(CODE, F, E, V), seq(CODE, E, F, V))).includes('action-reordered'));
+  assert.ok(kinds(cmp(seq(CODE, F, R, E, V), seq(CODE, E, R, F, V))).includes('action-reordered'));
+  // a swap with a conditional action does not move a reorder onto the checked ones
+  assert.ok(!kinds(cmp(seq(GB, B, R, V), seq(B, R, B, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.pay', reason: 'pays twice' }] } })).includes('action-reordered'));
   const gKeep = cmp(seq(GR, R, R, GR, V), seq(R, GR, R, B, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.pay', reason: 'the scenario pays' }] } });
   assert.deepEqual(kinds(gKeep), [], JSON.stringify(gKeep.problems));
   assert.ok(gKeep.review.some((v) => v.kind === 'conditional-action-dropped'));
