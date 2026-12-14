@@ -181,7 +181,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     // (an action that runs every time, paired with one that does), then all crossings. What is dropped, added or now
     // conditional stays the same, and a true reorder (no such pairing keeps the order) still shows
     const paired = bActs.filter((x) => actPair.has(x.seq));
-    if (paired.length <= 400) {
+    {
       const checked = (x) => x.type === 'action' && !x.guards.length && !actPair.get(x.seq).guards.length;
       // the crossings that involve the given actions, [counted by the order check, all]
       const crossings = (xs) => {
@@ -196,21 +196,31 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       };
       const less = (u, v) => u[0] < v[0] || (u[0] === v[0] && u[1] < v[1]);
       const exact = (p, q) => (entryText(p) === entryText(q) ? 1 : 0);
-      for (let changed = true; changed;) {
+      // only the crossings the order check counts change the result: the work stops once none is left, and within a
+      // budget (a pathological test keeps the best pairing found)
+      let left = 0;
+      for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
+        const ap = actPair.get(paired[i].seq); const aq = actPair.get(paired[j].seq);
+        if (ap.part === aq.part && ap.seq > aq.seq && checked(paired[i]) && checked(paired[j])) left++;
+      }
+      let budget = 2_000_000;
+      const keep = (before, after) => { const ok = less(after, before); if (ok) left += after[0] - before[0]; budget -= paired.length; return ok; };
+      for (let changed = left > 0; changed && left > 0 && budget > 0;) {
         changed = false;
-        for (let i = 0; i < paired.length; i++) for (let j = i + 1; j < paired.length; j++) {
+        for (let i = 0; i < paired.length && left > 0 && budget > 0; i++) for (let j = i + 1; j < paired.length && left > 0 && budget > 0; j++) {
           const x = paired[i]; const y = paired[j]; const ax = actPair.get(x.seq); const ay = actPair.get(y.seq);
           if (ax.part === ay.part && ax.seq < ay.seq) continue;
           if (!sameGuard(ax, ay) || !fits(x, ay) || !fits(y, ax) || exact(x, ay) + exact(y, ax) < exact(x, ax) + exact(y, ay)) continue;
           const c0 = crossings([x, y]); actPair.set(x.seq, ay); actPair.set(y.seq, ax);
-          if (less(crossings([x, y]), c0)) changed = true; else { actPair.set(x.seq, ax); actPair.set(y.seq, ay); }
+          if (keep(c0, crossings([x, y]))) changed = true; else { actPair.set(x.seq, ax); actPair.set(y.seq, ay); }
         }
         for (const x of paired) {
+          if (left === 0 || budget <= 0) break;
           const ax = actPair.get(x.seq);
           for (const u of aActs) {
             if (usedA.has(u) || u.part !== ax.part || !sameGuard(u, ax) || entryText(u) !== entryText(ax) || !fits(x, u)) continue;
             const c0 = crossings([x]); actPair.set(x.seq, u);
-            if (less(crossings([x]), c0)) { usedA.delete(ax); usedA.add(u); changed = true; break; }
+            if (keep(c0, crossings([x]))) { usedA.delete(ax); usedA.add(u); changed = true; break; }
             actPair.set(x.seq, ax);
           }
         }

@@ -275,6 +275,12 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   assert.ok(kinds(cmp(seq(CODE, F, R, E, V), seq(CODE, E, R, F, V))).includes('action-reordered'));
   // a swap with a conditional action does not move a reorder onto the checked ones
   assert.ok(!kinds(cmp(seq(GB, B, R, V), seq(B, R, B, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.pay', reason: 'pays twice' }] } })).includes('action-reordered'));
+  // a moved partner keeps its text: a literal fill made conditional beside an expression fill is no reorder
+  assert.ok(!kinds(cmp(seq(CODE, GR, R, GR, F, V), seq(CODE, R, GR, E, R, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.refresh', reason: 'once more' }] } })).includes('action-reordered'));
+  // a long test whose crossings the order check does not count is left as it is, quickly
+  const many = 200; const t0 = Date.now();
+  cmp(seq(...Array(many).fill(GR), ...Array(many).fill(R), V), seq(...Array(2 * many).fill(R), V));
+  assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
   const gKeep = cmp(seq(GR, R, R, GR, V), seq(R, GR, R, B, V), { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.pay', reason: 'the scenario pays' }] } });
   assert.deepEqual(kinds(gKeep), [], JSON.stringify(gKeep.problems));
   assert.ok(gKeep.review.some((v) => v.kind === 'conditional-action-dropped'));
