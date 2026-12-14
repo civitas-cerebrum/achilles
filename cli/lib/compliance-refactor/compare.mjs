@@ -15,6 +15,26 @@ const VALUE_FAMILIES = new Set(['text', 'count', 'value', 'state', 'order', 'url
 const isValueFamily = (f) => VALUE_FAMILIES.has(f) || f.startsWith('attribute:') || f.startsWith('css:');
 const unquote = (s) => { try { const v = JSON.parse(s); return typeof v === 'string' ? v : null; } catch { return null; } };
 const actionText = (a) => `${a.kind}${a.target ? ` ${a.target}` : ''}${a.value !== null && a.value !== undefined ? ` ${a.value}` : ''}`;
+/**
+ * The actions of a test before and after the edit paired by the longest common subsequence of their texts (the same
+ * kind of entry, the same text, and the same "runs every time" or not): a map from each paired action before the edit
+ * to its partner after it. Pairs keep the order on both sides, so they never show as reordered.
+ */
+function alignActions(before, after) {
+  const key = (e) => `${e.type}\0${entryText(e)}\0${e.guards.length > 0}`;
+  const kb = before.map(key); const ka = after.map(key);
+  const n = kb.length; const m = ka.length;
+  const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = kb[i] === ka[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = new Map();
+  for (let i = 0, j = 0; i < n && j < m;) {
+    if (kb[i] === ka[j]) { out.set(before[i], after[j]); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) i++;
+    else j++;
+  }
+  return out;
+}
+
 export const entryText = (e) => (e.type === 'check' ? e.text : e.type === 'action' ? actionText(e) : e.text);
 
 /** Does the weaker check `a` follow from the stronger check `b` (same family and target)? */
@@ -118,9 +138,14 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     const usedA = new Set();
     const actPair = new Map(); // before seq → after entry
     const find = (pred) => aActs.find((a) => !usedA.has(a) && pred(a));
+    // identical actions (the same read of the app's API, twice) are paired by their place in the sequence: the longest
+    // run the two sequences share in order. An action added between them is then added, and the old ones keep their
+    // partners; only what no such run pairs is matched by text alone, where a true reorder still shows
+    const aligned = alignActions(bActs, aActs);
     for (const x of bActs) {
       const txt = entryText(x);
-      let a = find((y) => y.type === x.type && entryText(y) === txt && (y.guards.length > 0) === (x.guards.length > 0))
+      const al = aligned.get(x);
+      let a = (al && !usedA.has(al) ? al : null) || find((y) => y.type === x.type && entryText(y) === txt && (y.guards.length > 0) === (x.guards.length > 0))
         || find((y) => y.type === x.type && entryText(y) === txt)
         || (x.type === 'action' ? find((y) => y.type === 'action' && y.kind === x.kind && y.target === x.target && (/^expr:/.test(String(y.value)) || /^expr:/.test(String(x.value)))) : null);
       if (a) {

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor compare` no longer calls an untouched action reordered when an identical one is added before it.** Actions with the same text (each read of the application's API is recorded as the same request) were paired by text alone, first come first served: an identical action added earlier in the test took the old one's partner, and the untouched later one looked moved, `action-reordered`, which no claim covers. Identical actions are now paired by their place in the sequence (the longest run the test shares in order before and after the edit), so the added one counts as added and the old ones keep their partners. A true reorder is still refused.
+
 ## 0.2.7 — 2026-12-14
 
 ### Fixed

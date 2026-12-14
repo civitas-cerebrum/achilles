@@ -229,6 +229,16 @@ test('compare: an added navigation or repeat and reordered actions are refused; 
   assert.deepEqual(claimed.review.map((v) => v.kind), ['action-added-claim']);
   const swapped = T(`  await steps.navigateTo('/cart');\n  await steps.click('pay', 'CartPage');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
   assert.deepEqual(kinds(cmp(before, swapped)), ['action-reordered']);
+  // identical actions are paired by their place: one added between two of them is added, and the later one keeps its
+  // partner (no reorder); a true reorder among identical actions still shows
+  const reads = T(`  await steps.navigateTo('/cart');\n  await steps.click('refresh', 'CartPage');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('refresh', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  const oneMore = T(`  await steps.navigateTo('/cart');\n  await steps.click('refresh', 'CartPage');\n  await steps.click('refresh', 'CartPage');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.click('refresh', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  const addedClaim = { claims: { actions: [{ test: 'CRT-0001', added: 'click repo=CartPage.refresh', reason: 'the scenario reads the cart once more before the coupon' }] } };
+  const more = cmp(reads, oneMore, addedClaim);
+  assert.deepEqual(kinds(more), [], JSON.stringify(more.problems));
+  assert.deepEqual(more.review.map((v) => v.kind), ['action-added-claim']);
+  const beforeFill = T(`  await steps.navigateTo('/cart');\n  await steps.click('refresh', 'CartPage');\n  await steps.click('refresh', 'CartPage');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
+  assert.deepEqual(kinds(cmp(reads, beforeFill)), ['action-reordered']);
   const hover = T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await steps.hover('pay', 'CartPage');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');`);
   const h = cmp(before, hover);
   assert.deepEqual(kinds(h), []);
