@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`npx achilles-video` runs.** Through npx the player is started from a symlink in `node_modules/.bin`, and its entry check compared that path with its own real path, so the command exited 0 having done nothing: no recording, no manifest, no message. It compares real paths now.
+- **`achilles-video` reads a page-repository entry whose name or text is a pattern.** An entry such as `{ "role": "combobox", "name": { "regex": "Search for location|Zoek", "flags": "i" } }` was passed to Playwright as an object and the step failed with an invalid-selector error; a `{ regex, flags }` value for `name`, `text`, `label` or `placeholder` becomes a regular expression.
+
 ## 0.2.9 — 2026-12-15
 
 ### Fixed
