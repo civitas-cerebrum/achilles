@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor` reads a Steps attribute check.** `steps.expect(el, page).attributes.toHaveKey('href')`, its `.not` form (`expect(el).not.attributes.toHaveKey(…)`), and any check chained after another matcher (`.visible.toBeTrue().attributes.toHaveKey('href')`, `.visible.toBeTrue().attributes.get('href').toBe(…)`) were not recorded: pin, compare and prove never saw them, so a refactor could drop or soften one unnoticed. They are recorded now. A key check is the same check as `toHaveAttribute(key)`, so a refactor from one to the other pairs, and it is seeded with a key the element does not have; a negated one may be a wait and is not seeded, as other negated Steps checks.
+
 ## 0.2.8 — 2026-12-14
 
 ### Fixed
