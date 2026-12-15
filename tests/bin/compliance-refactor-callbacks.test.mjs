@@ -59,3 +59,43 @@ test('a helper that wraps a callback is followed when nested in itself', () => {
   const loop = record(`${HEAD}async function again(steps) { await steps.click('send', 'P'); await again(steps); }\ntest('CB-0001 · t', async ({ steps }) => {\n  await again(steps);\n});\n`);
   assert.ok(loop.tests[0].entries.some((e) => e.type === 'opaque' && /recursive/.test(e.text)));
 });
+
+test('a recursive helper that passes its callback on stays one level; a browser function is not the test', () => {
+  const retry = `${HEAD}async function retry(steps, fn, n) { try { await fn(); } catch { if (n > 0) await retry(steps, fn, n - 1); } }
+test('CB-0001 · t', async ({ steps }) => {
+  await retry(steps, async () => { await steps.click('send', 'P'); await steps.expect('heading', 'P').visible.toBeTrue(); }, 3);
+});
+`;
+  const r = record(retry);
+  assert.equal(r.tests[0].entries.filter((e) => e.type === 'check').length, 1);
+  assert.equal(r.tests[0].entries.filter((e) => e.type === 'action' && e.kind === 'click').length, 1);
+  // mutual recursion through callbacks does not multiply
+  const mutual = record(`${HEAD}async function a(steps, fn) { await fn(); await b(steps, fn); await b(steps, fn); }
+async function b(steps, fn) { await steps.click('send', 'P'); await a(steps, fn); await a(steps, fn); }
+test('CB-0001 · t', async ({ steps }) => {
+  await a(steps, async () => { await steps.click('heading', 'P'); });
+});
+`);
+  assert.ok(mutual.tests[0].entries.length < 50, String(mutual.tests[0].entries.length));
+  // evaluateScript's function runs in the browser
+  const browser = record(T("  await steps.evaluateScript((sel) => { const b = document.querySelector(sel); expect(b).toBeTruthy(); }, '#send');"));
+  assert.deepEqual(checks(browser), []);
+});
+
+test('the action of a wait and the verification of a retry are read; a callback source is no part of the call', () => {
+  const wait = T("  await steps.waitForResponse('/api/save', async () => { await steps.click('send', 'P'); });\n  await steps.expect('heading', 'P').visible.toBeTrue();");
+  const r = record(wait);
+  assert.ok(actions(r).includes('click'));
+  const dropped = compareRecords(r, record(wait.replace("await steps.click('send', 'P'); ", '')), {});
+  assert.ok(dropped.problems.some((p) => p.kind === 'action-dropped' && /send/.test(p.text)), JSON.stringify(dropped.problems));
+  // a predicate is not run
+  assert.ok(!actions(record(T("  await steps.waitForUrl((u) => { steps.click('send', 'P'); return true; });"))).includes('click'));
+  // retryUntil's verification runs after each try, under the retry
+  const retried = record(T("  await steps.retryUntil(async () => { await steps.click('send', 'P'); }, async () => { await steps.expect('heading', 'P').visible.toBeTrue(); });"));
+  const v = retried.tests[0].entries.find((e) => e.type === 'check');
+  assert.ok(v && v.guards.includes('retry'), JSON.stringify(retried.tests[0].entries));
+  // moving the callback's steps into a helper, or renaming its variable, is a refactor
+  const named = T(NO_REQUEST);
+  const renamed = T(NO_REQUEST.replace(/action/g, 'go'));
+  assert.deepEqual(compareRecords(record(named), record(renamed), {}).problems, []);
+});
