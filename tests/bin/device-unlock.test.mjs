@@ -62,6 +62,9 @@ test('the environment wins over .env, and --var names another variable', posix, 
     fs.writeFileSync(path.join(t.root, 'state'), 'locked');
     fs.writeFileSync(path.join(t.root, '.env'), `PIXEL_PIN="${PIN}"\n`);
     assert.equal(t.run(['--var', 'PIXEL_PIN']).status, 0, '--var reads the named variable from .env');
+    fs.writeFileSync(path.join(t.root, 'state'), 'locked');
+    fs.writeFileSync(path.join(t.root, '.env'), `ANDROID_UNLOCK_PIN=${PIN}\n`);
+    assert.equal(t.run([], { ANDROID_UNLOCK_PIN: '' }).status, 0, 'an exported empty variable falls through to .env');
   } finally { t.done(); }
 });
 

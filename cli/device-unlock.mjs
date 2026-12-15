@@ -98,7 +98,8 @@ export function deviceUnlock({ argv = [], env = process.env, root = projectRoot(
   if (o.check) return { code: before ? 1 : 0, message: before ? `${serial} is locked.` : `${serial} is unlocked.`, serial, locked: before };
   if (!before) return { code: 0, message: `${serial} was not locked.`, serial, locked: false, unlocked: false };
 
-  const pin = env[o.varName] ?? readEnvFile(o.envFile ? path.resolve(root, o.envFile) : path.join(root, '.env'), o.varName);
+  // an exported but empty variable (VAR= in a shell) falls through to .env
+  const pin = env[o.varName] || readEnvFile(o.envFile ? path.resolve(root, o.envFile) : path.join(root, '.env'), o.varName);
   if (!pin) return fail(3, `${serial} is locked and ${o.varName} is not set (environment or ${o.envFile ?? '.env'}).`, { serial, locked: true });
   if (!/^[0-9]{4,16}$/.test(pin)) return fail(3, `${o.varName} must be the device's numeric PIN (4–16 digits).`, { serial, locked: true });
 
