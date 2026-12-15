@@ -454,7 +454,11 @@ export class Extractor {
 
   /** Runs a function value inline. `label` names it on the entries it records (null for transparent calls). */
   invoke(f, args, cx, label, node, self) {
-    if (cx.stack.length >= MAX_DEPTH || cx.stack.includes(f.node)) {
+    // a function already running is recursion, unless the call hands it a callback not yet running (a helper that wraps
+    // a callback, nested: `withAppApi(…, async () => { await withAppApi(…, async () => { … }) })`); a few levels at most
+    const again = cx.stack.filter((n) => n === f.node).length;
+    const freshCallback = args.some((v) => v && v.t === 'fn' && !cx.stack.includes(v.node));
+    if (cx.stack.length >= MAX_DEPTH || (again && (!freshCallback || again >= 4))) {
       this.push(cx, { type: 'opaque', text: `call:${label || 'function'} (not followed: too deep or recursive)` }, node);
       return U(label || 'call');
     }
@@ -1062,6 +1066,9 @@ export class Extractor {
         }
       }
     }
+    // a Steps call that takes a callback (`expectNoRequest(matcher, action)`) runs it: its actions and checks are the
+    // test's, read where the call stands
+    for (const fn of a.filter((v) => v && v.t === 'fn')) this.invoke(fn, [], cx, null, node);
     // every other Steps call acts
     const targeted = a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' && typeof a[0].v === 'string' && typeof a[1].v === 'string';
     const t = targeted ? tgt() : { target: self };

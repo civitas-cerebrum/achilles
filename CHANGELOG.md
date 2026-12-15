@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor` reads the steps inside a callback handed to a Steps call or to a nested helper.** The actions and checks in `steps.expectNoRequest(matcher, action)`'s callback were not read (the call was taken for a plain action), and neither were those in a helper that wraps a callback when it is nested in itself (`withAppApi(…, async () => { await withAppApi(…, async () => { … }) })` was taken for recursion). Pin, compare and prove now record them where the call stands, so a dropped one is refused. True recursion is still stopped.
+
 ## 0.2.8 — 2026-12-14
 
 ### Fixed
