@@ -15,7 +15,7 @@
 //   - is never printed: every message this prints has it masked.
 //
 // Device: --serial, else $ANDROID_SERIAL, else the only connected device. adb: $ADB, else
-// $ANDROID_HOME/platform-tools/adb (or $ANDROID_SDK_ROOT), else adb on PATH.
+// $ANDROID_HOME/platform-tools/adb (or $ANDROID_SDK_ROOT, or the SDK's default folder), else adb on PATH.
 //
 // Exit codes: 0 unlocked (or was not locked) · 1 still locked after entering the PIN · 2 usage error ·
 // 3 missing adb, device or PIN. --check only reports the lock state (0 unlocked, 1 locked) and needs no PIN.
@@ -64,7 +64,11 @@ const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 
 function adbPath(env) {
   if (env.ADB) return env.ADB;
-  for (const home of [env.ANDROID_HOME, env.ANDROID_SDK_ROOT]) {
+  // then the SDK's default install folder (Android Studio), so a shell without ANDROID_HOME still finds it
+  const defaults = process.platform === 'darwin' ? [path.join(env.HOME ?? '', 'Library/Android/sdk')]
+    : process.platform === 'win32' ? [path.join(env.LOCALAPPDATA ?? '', 'Android', 'Sdk')]
+    : [path.join(env.HOME ?? '', 'Android/Sdk')];
+  for (const home of [env.ANDROID_HOME, env.ANDROID_SDK_ROOT, ...defaults]) {
     if (!home) continue;
     const p = path.join(home, 'platform-tools', process.platform === 'win32' ? 'adb.exe' : 'adb');
     if (fs.existsSync(p)) return p;

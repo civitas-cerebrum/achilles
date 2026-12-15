@@ -65,6 +65,15 @@ test('the environment wins over .env, and --var names another variable', posix, 
     fs.writeFileSync(path.join(t.root, 'state'), 'locked');
     fs.writeFileSync(path.join(t.root, '.env'), `ANDROID_UNLOCK_PIN=${PIN}\n`);
     assert.equal(t.run([], { ANDROID_UNLOCK_PIN: '' }).status, 0, 'an exported empty variable falls through to .env');
+    // no ADB, no ANDROID_HOME: the SDK's default folder under HOME is found
+    const sdk = process.platform === 'darwin' ? 'Library/Android/sdk' : 'Android/Sdk';
+    if (process.platform !== 'win32') {
+      fs.mkdirSync(path.join(t.root, sdk, 'platform-tools'), { recursive: true });
+      fs.copyFileSync(path.join(t.root, 'adb'), path.join(t.root, sdk, 'platform-tools', 'adb'));
+      fs.chmodSync(path.join(t.root, sdk, 'platform-tools', 'adb'), 0o755);
+      fs.writeFileSync(path.join(t.root, 'state'), 'locked');
+      assert.equal(t.run([], { ADB: '', HOME: t.root }).status, 0, 'adb found in the default SDK folder');
+    }
   } finally { t.done(); }
 });
 
