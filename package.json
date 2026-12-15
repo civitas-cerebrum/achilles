@@ -24,7 +24,8 @@
     "achilles-selector-evidence": "cli/selector-evidence.mjs",
     "achilles-video": "cli/evidence-video.mjs",
     "achilles-spec-lint": "cli/spec-lint.mjs",
-    "compliance-refactor": "cli/compliance-refactor.mjs"
+    "compliance-refactor": "cli/compliance-refactor.mjs",
+    "achilles-device-unlock": "cli/device-unlock.mjs"
   },
   "exports": {
     "./reporter": "./reporter/index.js",

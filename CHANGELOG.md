@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- **`achilles-device-unlock`: unlock a locked Android test device with the PIN from the project's `.env`.** A real
+  phone locks itself when idle, which until now left every platform run and inspection `BLOCKED`. The command reads
+  the PIN from the variable the app context names (default `ANDROID_UNLOCK_PIN`; environment first, then `.env`),
+  wakes the device, swipes up from mid-screen (clear of an under-display fingerprint reader, which would open the
+  fingerprint prompt instead of the PIN pad) and types the PIN over adb, on adb's stdin, never on a command line. The PIN never goes through
+  Appium, so no WebDriver request or server log carries it, and it is never printed. A run calls it from the
+  fixture's `session.onSessionStarted` (platform-steps.md §"Fixture options"); an inspection calls it before `open`
+  (platform-inspection-protocol.md §3.5). Exit codes: 0 unlocked, 1 still locked, 2 usage, 3 no adb, device or PIN;
+  `--check` reports the state. iOS passcodes stay a person's job.
+
 ## 0.2.9 — 2026-12-15
 
 ### Fixed

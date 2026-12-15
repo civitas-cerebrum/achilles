@@ -165,7 +165,7 @@ The scaffold phase writes, and writes only what is missing:
 5. **The app build and install step.** When the app is built from source, the build command is a script, its output path is the `appium:app` value of a build-specific capabilities file (inspection then opens with `--app <path>`, the same value) or is installed once with `steps.installApp(<path>)` in a setup project, and the README in `tests/capabilities/` says which. When the app is already on the device, the capabilities file carries its id and no install happens. A signing or trust failure during install is an environment failure (§"Real device versus emulator").
 6. **`.gitignore`**: `playwright-report-platform/`, `test-results/`, `.achilles/`, `.wdio/`, the build output directory. The inspection artifacts under `.wdio/session/<slug>/` can hold personal data read off the screen; they are never committed or attached.
 7. **No Chromium download** for a platform-only project: no `npx playwright install`, no `playwright-cli install-browser`. A project with both web and platform suites keeps its existing browser setup.
-8. **`tests/platform/docs/app-context.md`** with its `## Test Infrastructure` section (server reachable, devices, app ids, alert policy). The ledger is the orchestrator's, created at preflight.
+8. **`tests/platform/docs/app-context.md`** with its `## Test Infrastructure` section (server reachable, devices, app ids, alert policy, and for each device with a screen lock: whether it has one and the name, never the value, of the environment variable that holds an Android PIN). The ledger is the orchestrator's, created at preflight.
 9. **The platform context** in `achilles-factory-rules.json` `contexts`, when the project has that file.
 
 ## Pipeline mode (zero to a maintained platform suite)
@@ -262,7 +262,7 @@ Browsers are free and parallel; devices are neither. Owned here and by the orche
 - **Short command timeouts.** `appium:newCommandTimeout` stays short (300 s is the reference) so a crashed run frees the device in minutes; per-action CLI timeouts fail fast; a hung call is reported, not retried in a loop.
 - **`workers: 1` per device.** A config never runs two workers against one device. More devices means more runs, each with its own capabilities file.
 - **Budgets for longer runs.** A brief states its budget (screens to inspect, tests to run, wall-clock). Whole-suite runs on a device happen at phase exits, not inside every brief; an author iterates on its own tests only. A run that would exceed the budget is split, never cut short silently.
-- **A locked or busy device is an environment state.** "Timed out while enabling automation mode" on iOS, or a device the server will not allocate, is reported as `BLOCKED` with the evidence, not retried in a loop.
+- **A locked or busy device is an environment state.** "Timed out while enabling automation mode" on iOS, or a device the server will not allocate, is reported as `BLOCKED` with the evidence, not retried in a loop. The one exception is an Android device with a PIN whose unlock variable the app context names: `npx achilles-device-unlock` unlocks it over adb with the PIN from the project's `.env`: a run calls it from the fixture's `session.onSessionStarted` ([`references/platform-steps.md`](references/platform-steps.md) §"Fixture options"), an inspection before `open` ([platform-inspection-protocol.md](../achilles-orchestrator/references/platform-inspection-protocol.md) §3.5). The PIN is never in a capabilities file, a brief or a WebDriver request.
 
 ### Real device versus emulator
 

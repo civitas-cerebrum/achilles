@@ -81,6 +81,26 @@ export const test = baseFixture(base, 'tests/platform/page-repository.json', {
 export { expect };
 ```
 
+An Android device with a screen-lock PIN adds one hook. It runs once when the session is up; the relaunch before each
+test then brings the app forward. The unlock is Achilles' `achilles-device-unlock`: it reads the PIN from the
+variable the app context names (default `ANDROID_UNLOCK_PIN`, from the environment or the git-ignored `.env`) and
+types it over adb, so the PIN is never in the capabilities file, the fixture, a WebDriver request or the Appium log:
+
+```ts
+import { execFileSync } from 'node:child_process';
+
+export const test = baseFixture(base, 'tests/platform/page-repository.json', {
+  session: {
+    onSessionStarted: async () => {
+      execFileSync('npx', ['achilles-device-unlock', '--serial', String(process.env.ANDROID_SERIAL ?? '')].filter(Boolean), { stdio: 'inherit' });
+    },
+  },
+});
+```
+
+The unlock variable is the project's own and is read by that command, not by the library: it does not select a
+platform, device or server, so the list below stays complete.
+
 A project that already has `tests/e2e/page-repository.json` passes that path instead; there is one page repository per project. The fixture carries no capability, no server URL and no app id.
 
 ## Environment variables
