@@ -250,7 +250,7 @@ export class Extractor {
   }
 
   context(mod, scope, { record = true, repoPath = null } = {}) {
-    return { mod, scope, record, out: [], guards: [], via: [], stack: [], cbs: [], pos: { site: null }, spec: mod.rel, thisVal: undefined, repoPath, modifiers: [] };
+    return { mod, scope, record, out: [], guards: [], via: [], stack: [], cbs: [], fns: [], pos: { site: null }, spec: mod.rel, thisVal: undefined, repoPath, modifiers: [] };
   }
 
   src(cx, node) { return cx.mod.text.slice(node.start, node.end).replace(/\s+/g, ' '); }
@@ -461,7 +461,13 @@ export class Extractor {
     // fresh: not running, and not handed to this function already (a recursive helper that passes its callback on is
     // recursion: it stays one level)
     const handed = cx.stack.flatMap((n, i) => (n === f.node ? cx.cbs[i] || [] : []));
-    const freshCallback = args.some((v) => v && v.t === 'fn' && !cx.stack.includes(v.node) && !handed.includes(v.node));
+    // nor written inside a function running since f first ran: a helper that wraps its callback (`() => cb()`) and
+    // recurses hands itself a new node each time, and is recursion all the same
+    const first = cx.stack.indexOf(f.node);
+    // (a callback running is no helper: one nested in the spec's own callback is fresh)
+    const callbacks = new Set(cx.cbs.flat());
+    const within = (v) => first >= 0 && cx.fns.slice(first).some((g) => !callbacks.has(g.node) && g.mod === v.mod && v.node.start >= g.node.start && v.node.end <= g.node.end);
+    const freshCallback = args.some((v) => v && v.t === 'fn' && !cx.stack.includes(v.node) && !handed.includes(v.node) && !within(v));
     if (cx.stack.length >= MAX_DEPTH || (again && (!freshCallback || again >= 4))) {
       this.push(cx, { type: 'opaque', text: `call:${label || 'function'} (not followed: too deep or recursive)` }, node);
       return U(label || 'call');
@@ -469,7 +475,7 @@ export class Extractor {
     const scope = new Scope(f.scope);
     const sub = { ...cx, mod: f.mod, scope, thisVal: self ?? f.thisVal, frame: { ret: undefined, base: cx.guards.length }, isAsync: !!f.node.async };
     f.node.params.forEach((p, i) => this.bind(p, args[i], sub, i, args));
-    cx.stack.push(f.node); cx.cbs.push((args || []).filter((v) => v && v.t === 'fn').map((v) => v.node));
+    cx.stack.push(f.node); cx.fns.push(f); cx.cbs.push((args || []).filter((v) => v && v.t === 'fn').map((v) => v.node));
     if (label) { cx.via.push(label); if (cx.record) this.helperHomes.set(label, f.mod.rel); }
     const sited = cx.pos.site === null && label !== null && node && cx.mod.rel === cx.spec ? node.loc.start.line : null;
     if (sited !== null) cx.pos.site = sited;
@@ -477,7 +483,7 @@ export class Extractor {
       if (f.node.body.type === 'BlockStatement') this.block(f.node.body.body, sub);
       else sub.frame.ret = this.ev(f.node.body, sub);
     } finally {
-      cx.stack.pop(); cx.cbs.pop();
+      cx.stack.pop(); cx.fns.pop(); cx.cbs.pop();
       cx.guards.length = sub.frame.base; // an early exit's guard ends with the function
       if (label) cx.via.pop();
       if (sited !== null) cx.pos.site = null;
@@ -1081,12 +1087,15 @@ export class Extractor {
     // a Steps call that takes a callback (`expectNoRequest(matcher, action)`) runs it: its actions and checks are the
     // test's, read where the call stands
     // (evaluateScript's function runs in the browser: it is not the test's)
-    if (p !== 'evaluateScript') for (const fn of a.filter((v) => v && v.t === 'fn')) this.invoke(fn, [], cx, null, node);
+    // how many steps ran in the callbacks goes with the call: emptying the callback changes it, moving them into a helper does not
+    let inside = 0;
+    if (p !== 'evaluateScript') for (const fn of a.filter((v) => v && v.t === 'fn')) { const before = cx.out.length; this.invoke(fn, [], cx, null, node); inside += cx.out.length - before; }
     // every other Steps call acts
     const targeted = a[0] && a[1] && a[0].t === 'lit' && a[1].t === 'lit' && typeof a[0].v === 'string' && typeof a[1].v === 'string';
     const t = targeted ? tgt() : { target: self };
-    const rest = N.slice(targeted ? 2 : 0).filter((n, i) => { const v = a[i + (targeted ? 2 : 0)]; return !(v && v.t === 'fn') && !(v && v.t === 'obj' && [...v.props.keys()].every((k) => ['optional', 'timeout', 'force', 'strategy'].includes(k))); });
-    const value = rest.length ? rest.map((n) => valueText(this.ev(n, { ...cx, record: false }), n, src)).join(', ') : null;
+    const rest = N.slice(targeted ? 2 : 0).filter((n, i) => { const v = a[i + (targeted ? 2 : 0)]; return !(v && v.t === 'fn' && p !== 'evaluateScript') && !(v && v.t === 'obj' && [...v.props.keys()].every((k) => ['optional', 'timeout', 'force', 'strategy'].includes(k))); });
+    const parts = [...rest.map((n) => valueText(this.ev(n, { ...cx, record: false }), n, src)), ...(inside ? [`callback:${inside} step(s)`] : [])];
+    const value = parts.length ? parts.join(', ') : null;
     this.push(cx, { type: 'action', kind: p === 'clickIfPresent' ? 'click' : p, target: t.target, ...(t.ref ? { ref: t.ref } : {}), value, guards: p === 'clickIfPresent' ? ['optional'] : optional }, node);
     return U(`steps.${p}`);
   }

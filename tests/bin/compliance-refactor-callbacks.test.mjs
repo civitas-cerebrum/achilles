@@ -77,6 +77,14 @@ test('CB-0001 · t', async ({ steps }) => {
 });
 `);
   assert.ok(mutual.tests[0].entries.length < 50, String(mutual.tests[0].entries.length));
+  // a helper that wraps its callback and recurses (`() => cb()`) is recursion too
+  const wrapped = record(`${HEAD}async function a(steps, cb) { await cb(); await b(steps, () => cb()); await b(steps, () => cb()); await b(steps, () => cb()); }
+async function b(steps, cb) { await steps.click('send', 'P'); await a(steps, () => cb()); await a(steps, () => cb()); await a(steps, () => cb()); }
+test('CB-0001 · t', async ({ steps }) => {
+  await a(steps, async () => { await steps.click('heading', 'P'); });
+});
+`);
+  assert.ok(wrapped.tests[0].entries.length < 100, String(wrapped.tests[0].entries.length));
   // evaluateScript's function runs in the browser
   const browser = record(T("  await steps.evaluateScript((sel) => { const b = document.querySelector(sel); expect(b).toBeTruthy(); }, '#send');"));
   assert.deepEqual(checks(browser), []);
@@ -98,4 +106,7 @@ test('the action of a wait and the verification of a retry are read; a callback 
   const named = T(NO_REQUEST);
   const renamed = T(NO_REQUEST.replace(/action/g, 'go'));
   assert.deepEqual(compareRecords(record(named), record(renamed), {}).problems, []);
+  // a step moved out of the callback empties it: refused
+  const out = T(`  await steps.click('send', 'P');\n  await steps.expect('heading', 'P').visible.toBeTrue();\n  await steps.expect('signer', 'P').text.toContain('Ann');\n  await steps.expectNoRequest('/api/send', async () => {}, { methods: ['POST'] });`);
+  assert.ok(compareRecords(record(named), record(out), {}).problems.length > 0);
 });
