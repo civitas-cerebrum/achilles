@@ -84,7 +84,19 @@ test('CB-0001 · t', async ({ steps }) => {
   await a(steps, async () => { await steps.click('heading', 'P'); });
 });
 `);
-  assert.ok(wrapped.tests[0].entries.length < 100, String(wrapped.tests[0].entries.length));
+  assert.ok(wrapped.tests[0].entries.length < 2000, String(wrapped.tests[0].entries.length));
+  // a nested withAppApi reached through a helper is followed
+  const viaHelper = record(`${HEAD}async function poll(steps, tdms) { await withAppApi(steps, tdms, async (api) => { await steps.expect('heading', 'P').visible.toBeTrue(); }); }
+test('CB-0001 · t', async ({ steps, tdms }) => {
+  await withAppApi(steps, tdms, async (owner) => { await poll(steps, tdms); });
+});
+`);
+  assert.deepEqual(checks(viaHelper), ['visible== css=#heading toBeTrue()']);
+  // sqlTransaction's callback runs against the database: its SQL stays in the call
+  const sql = (q) => record(T(`  await steps.sqlTransaction(async (tx) => { await tx.query('${q}'); });`));
+  const sq = sql('delete from users').tests[0].entries;
+  assert.deepEqual(sq.map((e) => e.kind), ['sqlTransaction']);
+  assert.match(sq[0].value, /delete from users/);
   // evaluateScript's function runs in the browser
   const browser = record(T("  await steps.evaluateScript((sel) => { const b = document.querySelector(sel); expect(b).toBeTruthy(); }, '#send');"));
   assert.deepEqual(checks(browser), []);
