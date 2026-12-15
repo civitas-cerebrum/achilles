@@ -412,7 +412,7 @@ export class Extractor {
       case 'expectation': return ['not', 'resolves', 'rejects'].includes(k) ? { ...o, not: k === 'not' ? !o.not : o.not } : { t: 'member', obj: o, prop: k };
       case 'page': return k === 'keyboard' || k === 'mouse' || k === 'touchscreen' ? { t: 'input', device: k, other: !!o.other } : { t: 'member', obj: o, prop: k };
       // `.not` before a property (`expect(el).not.attributes.toHaveKey('href')`) negates the matcher it leads to
-      case 'stepsEl': return k === 'not' ? { ...o, not: !o.not } : ['text', 'count', 'value', 'attributes', 'visible', 'css', 'enabled', 'checked'].includes(k) ? { t: 'matcher', target: o.target, ref: o.ref, path: [k], optional: o.optional, not: !!o.not, el: o } : { t: 'member', obj: o, prop: k };
+      case 'stepsEl': return k === 'not' ? { ...o, not: !o.not } : ['text', 'count', 'value', 'attributes', 'visible', 'enabled', 'checked'].includes(k) ? { t: 'matcher', target: o.target, ref: o.ref, path: [k], optional: o.optional, not: !!o.not, el: o } : { t: 'member', obj: o, prop: k };
       case 'matcher': return k === 'not' ? { ...o, not: !o.not } : { t: 'member', obj: o, prop: k };
       case 'lit': return typeof o.v === 'string' && k === 'length' ? L(o.v.length) : { t: 'member', obj: o, prop: k };
       case 'read': return k === 'length' && o.family === 'texts' && !o.derived ? { ...o, family: 'count' } : { t: 'member', obj: o, prop: k };
@@ -1084,6 +1084,10 @@ export class Extractor {
     if (p === 'nth') return a[0] && a[0].t === 'lit' && a[0].v === 0 ? { ...o, textNode: kept } : { ...o, textNode: kept, target: `${o.target}[nth=${a[0] && a[0].t === 'lit' ? a[0].v : '?'}]` };
     if (p === 'byAttribute') return { ...o, textNode: kept, target: `${o.target}[filter=${N.map((n, i) => expectedText(a[i], n, src)).join(',')}]` };
     if (p === 'first') return { ...o, first: true, textNode: kept };
+    // `.throws(message)` names the failure of the check before it: no action
+    if (p === 'throws') return o;
+    // `css(property)` is a method: the matcher on that property
+    if (p === 'css') return { t: 'matcher', target: o.target, ref: o.ref, path: ['css', a[0] && a[0].t === 'lit' ? String(a[0].v) : '?'], optional: o.optional, not: !!o.not, el: o };
     if (['byText', 'findByText', 'withText', 'timeout', 'strategy'].includes(p)) return p === 'findByText' || p === 'byText' || p === 'withText' ? { ...o, target: `${o.target}[filter=${expectedText(a[0], N[0], src)}]`, textNode: N[0], textScoped: p === 'findByText' } : o;
     const guards = o.optional ? ['optional'] : undefined;
     const t = { target: o.target, ref: o.ref };
@@ -1118,6 +1122,8 @@ export class Extractor {
     const N = node.arguments;
     const src = (n) => this.src(cx, n);
     if (p === 'get') return { ...o, path: [...o.path, a[0] && a[0].t === 'lit' ? String(a[0].v) : '?'] };
+    // a matcher's own timeout (`visible.timeout(500).toBeTrue()`) changes how long it waits, not what it checks
+    if (p === 'timeout') return o;
     // `attributes.toHaveKey(k)` is the attribute k being there: the same check as `toHaveAttribute(k)`
     const hasKey = o.path[0] === 'attributes' && o.path.length === 1 && p === 'toHaveKey';
     const fam = hasKey ? `attribute:${a[0] && a[0].t === 'lit' ? a[0].v : '?'}` : { text: 'text', count: 'count', value: 'value', attributes: `attribute:${o.path[1] ?? '?'}`, css: `css:${o.path[1] ?? '?'}` }[o.path[0]] || o.path.join('.');

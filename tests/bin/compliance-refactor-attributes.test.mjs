@@ -64,6 +64,24 @@ test('attribute checks are recorded, also after another matcher and under .not, 
     // a key's seed is a key the element does not have; the negated check may be a wait and is not seeded
     assert.equal(checksOf(r.tests[0])[0].bite.text, '"href (seeded wrong)"');
     assert.equal(checksOf(r.tests[3])[1].bite, undefined);
+    // a .throws() message and a matcher's own timeout are no action; css(property) keeps the chain; .not does not leak
+    const more = project(head
+      + T('ATTR-0101 · a check with its message', "await steps.expect('hiringLink', 'NavPage').attributes.get('href').toContain('/hir').throws('the link leads to hiring');")
+      + T('ATTR-0102 · a matcher with its own timeout', "await steps.expect('hiringLink', 'NavPage').visible.timeout(500).toBeTrue();")
+      + T('ATTR-0103 · a css check in a chain', "await steps.expect('hiringLink', 'NavPage').visible.toBeTrue().css('display').toBe('inline').attributes.toHaveKey('href');")
+      + T('ATTR-0104 · a negation ends with its matcher', "await steps.expect('hiringLink', 'NavPage').not.text.toBe('Off').text.toBe('Hiring');")
+      + T('ATTR-0105 · double negation', "await steps.on('hiringLink', 'NavPage').not.attributes.not.toHaveKey('href');"));
+    try {
+      const m = recordOf(more);
+      assert.deepEqual(m.tests.map((t) => t.entries.filter((e) => e.type === 'action').length), [0, 0, 0, 0, 0]);
+      assert.deepEqual(m.tests.map((t) => checksOf(t).map((c) => c.text)), [
+        ['attribute:href~ css=#hiring "/hir"'],
+        ['visible== css=#hiring toBeTrue()'],
+        ['visible== css=#hiring toBeTrue()', 'css:display== css=#hiring "inline"', 'attribute:href? css=#hiring *'],
+        ['text!== css=#hiring "Off"', 'text== css=#hiring "Hiring"'],
+        ['attribute:href? css=#hiring *'],
+      ]);
+    } finally { rmSync(more, { recursive: true, force: true }); }
     // compare refuses a chained attribute check that is dropped
     const dropped = project(SPEC_TEXT.replace(".visible.toBeTrue().attributes.toHaveKey('href');", '.visible.toBeTrue();'));
     try {
