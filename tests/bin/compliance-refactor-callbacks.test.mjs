@@ -84,7 +84,7 @@ test('CB-0001 · t', async ({ steps }) => {
   await a(steps, async () => { await steps.click('heading', 'P'); });
 });
 `);
-  assert.ok(wrapped.tests[0].entries.length < 2000, String(wrapped.tests[0].entries.length));
+  assert.ok(wrapped.tests[0].entries.length < 150, String(wrapped.tests[0].entries.length));
   // a nested withAppApi reached through a helper is followed
   const viaHelper = record(`${HEAD}async function poll(steps, tdms) { await withAppApi(steps, tdms, async (api) => { await steps.expect('heading', 'P').visible.toBeTrue(); }); }
 test('CB-0001 · t', async ({ steps, tdms }) => {

@@ -456,7 +456,7 @@ export class Extractor {
   /** Runs a function value inline. `label` names it on the entries it records (null for transparent calls). */
   invoke(f, args, cx, label, node, self) {
     // a function already running is recursion, unless the call hands it a callback not yet running (a helper that wraps
-    // a callback, nested: `withAppApi(…, async () => { await withAppApi(…, async () => { … }) })`); a few levels at most
+    // a callback, nested: `withAppApi(…, async () => { await withAppApi(…, async () => { … }) })`)
     const again = cx.stack.filter((n) => n === f.node).length;
     // fresh: not running, and not handed to this function already (a recursive helper that passes its callback on is
     // recursion: it stays one level)
@@ -465,7 +465,7 @@ export class Extractor {
     // and at most two re-entries on the whole stack: a helper that wraps its callback anew each time and recurses
     // (through another module or a callback) stays bounded
     const reentries = cx.stack.filter((n, i) => cx.stack.indexOf(n) < i).length;
-    if (cx.stack.length >= MAX_DEPTH || (again && (!freshCallback || again >= 4 || reentries >= 2))) {
+    if (cx.stack.length >= MAX_DEPTH || (again && (!freshCallback || reentries >= 2))) {
       this.push(cx, { type: 'opaque', text: `call:${label || 'function'} (not followed: too deep or recursive)` }, node);
       return U(label || 'call');
     }
@@ -1083,8 +1083,8 @@ export class Extractor {
     }
     // a Steps call that takes a callback (`expectNoRequest(matcher, action)`) runs it: its actions and checks are the
     // test's, read where the call stands
-    // (evaluateScript's function runs in the browser, sqlTransaction's against the database: neither is the test's
-    // steps, and their source stays in the call's text)
+    // (evaluateScript's function runs in the browser; sqlTransaction's callback is not read as steps either: the
+    // source of both stays in the call's text, so a change to it is refused there)
     // how many steps ran in the callbacks goes with the call: emptying the callback changes it, moving them into a helper does not
     let inside = 0;
     const foreign = p === 'evaluateScript' || p === 'sqlTransaction';
