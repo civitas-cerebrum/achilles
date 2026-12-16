@@ -122,6 +122,10 @@ reporter: [['list'], ['html', { open: 'never' }], ['@civitas-cerebrum/achilles/r
 
 History lives in `.achilles/history/tests.ndjson` and per-attempt evidence in `.achilles/runs/<runId>/`. Set `ACHILLES_REPORTER=off` to disable it.
 
+To keep every test's video and trace, not only the failures', pass `{ archive: 'all', retain: 30 }` as the reporter's options (or set `ACHILLES_ARCHIVE=all`); `retain` is the number of runs kept and `maxMb` the total size of traces and videos a run may archive (default 512; past it, later ones are skipped and named in the run's `manifest.json`), so raise it with `archive: 'all'` on a large suite. A value the reporter cannot read falls back to the default with a note in its summary.
+
+> **The archive holds secrets.** A trace records every value typed into the page, so the trace of a passing login or setup test carries the password or token it typed, and an attachment (an API response, a page source) can carry a token too. With `archive: 'all'` those are kept for `retain` runs. Keep `.achilles/` in `.gitignore`, and keep it out of CI artifact uploads. `test-results/` and the HTML report hold the same traces, so treat any upload of them the same way.
+
 ## Install
 
 | Where | Command | Notes |

@@ -19,6 +19,7 @@ const { OUTCOMES, classify, isEvidenceWorthy, aggregate, isHeel, slowest, isKnow
 const history = require('./lib/history');
 const { RunArchive, pruneRuns, updateLatest, stampClaim } = require('./lib/archive');
 const { render, colorEnabled } = require('./lib/format');
+const { setting } = require('./lib/settings');
 
 function intFromEnv(env, name, fallback) {
   const raw = env[name];
@@ -34,15 +35,22 @@ class AchillesReporter {
     this.stream = this.options.stream || process.stdout;
     this.guard = createGuard(this.options.write);
     this.enabled = this.env.ACHILLES_REPORTER !== 'off';
-    this.retain = intFromEnv(this.env, 'ACHILLES_ARTIFACT_RETAIN', 5);
-    this.maxBytes = intFromEnv(this.env, 'ACHILLES_ARTIFACT_MAX_MB', 512) * 1024 * 1024;
+    this.notes = [];
+    // Config options first (reporter: [['@civitas-cerebrum/achilles/reporter', { archive: 'all', retain: 30 }]]),
+    // then the environment, then the defaults. A value that does not read falls back to the default with a note
+    // in the summary, never to something that switches a safeguard off (maxMb: 'x' once disabled the budget).
+    const take = (name) => { const { value, note } = setting(name, this.options, this.env); if (note) this.notes.push(note); return value; };
+    this.retain = take('retain');
+    this.maxBytes = take('maxMb') * 1024 * 1024;
+    // 'failures' (default): the attempts that did not end as expected. 'all': every attempt that ran, so the
+    // videos and traces of passing tests survive Playwright clearing test-results/ and the HTML report.
+    this.archiveAll = take('archive') === 'all';
     this.slowestCount = this.options.slowest !== undefined ? this.options.slowest : intFromEnv(this.env, 'ACHILLES_REPORTER_SLOWEST', 3);
     // Naming the three slowest tests in a suite where the slowest takes 5ms is
     // noise; the section earns its place only once a test is actually slow.
     this.slowMs = this.options.slowMs !== undefined ? this.options.slowMs : intFromEnv(this.env, 'ACHILLES_REPORTER_SLOW_MS', 1000);
     this.tests = new Map();
     this.archive = null;
-    this.notes = [];
   }
 
   // Honest: the summary is the only thing written, and only when enabled.
@@ -58,7 +66,7 @@ class AchillesReporter {
       this.root = projectRoot(config, process.cwd());
       this.totalTests = suite && typeof suite.allTests === 'function' ? suite.allTests().length : 0;
       if (this.retain > 0) {
-        this.archive = new RunArchive(this.root, { maxBytes: this.maxBytes });
+        this.archive = new RunArchive(this.root, { maxBytes: this.maxBytes, mode: this.archiveAll ? 'all-evidence' : 'failure-evidence' });
       }
       const priors = history.read(this.root);
       this.priors = history.byTest(priors.entries);
@@ -94,7 +102,7 @@ class AchillesReporter {
 
       // Copy now — before the next attempt reuses the directory, before the
       // run ends, and regardless of how Playwright was invoked.
-      if (this.archive && isEvidenceWorthy(result, test.expectedStatus)) {
+      if (this.archive && (this.archiveAll ? result.status !== 'skipped' : isEvidenceWorthy(result, test.expectedStatus))) {
         this.archive.recordAttempt({
           testId: key,
           title: entry.title,

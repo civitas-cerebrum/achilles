@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- **The reporter can archive every test's evidence, not only failures** (`reporter/index.js`, `reporter/lib/archive.js`).
+  - **Why:** Playwright clears `test-results/` and the HTML report at the start of each run, and the reporter archived only attempts that did not end as expected. A passing test's video and trace were lost on the next run, although teams that keep video on every run do so to keep that evidence.
+  - **How:** `archive: 'all'` as a reporter option (`reporter: [['@civitas-cerebrum/achilles/reporter', { archive: 'all', retain: 30 }]]`) or `ACHILLES_ARCHIVE=all` copies every attempt that ran into `.achilles/runs/<run>/artifacts/`; the manifest says `mode: "all-evidence"`. The default stays failures only.
+  - **Attachments given as a body** (`testInfo.attach(name, { body })`, such as a device recording) are written to `artifacts/_bodies/<test>/` in both modes; they were skipped before, and the HTML report keeps them only until the next run.
+  - **Options:** `retain` and `maxMb` set the run count and the blob budget from the config, taking precedence over `ACHILLES_ARTIFACT_RETAIN` and `ACHILLES_ARTIFACT_MAX_MB`.
+  - **Checked values:** a `retain`, `maxMb` or `archive` value (option or environment variable) the reporter cannot read falls back to the default with a note in the summary, and the hook's archive backstop reads `ACHILLES_ARTIFACT_RETAIN` and `ACHILLES_ARTIFACT_MAX_MB` the same way (`reporter/lib/settings.js`; its note reaches the agent), and never prunes below the `retain` the reporter recorded in a run's manifest; `maxMb: 'x'` no longer switches the size budget off. A body attachment's test id or name of `.` or `..` can no longer write into the run directory or above it, and a video or zip body counts against `maxMb` by its content type as well as its name. `maxMb` is the run's total for traces and videos.
+  - **Secrets:** an archived trace of a passing login or setup test holds the password or token it typed (an attachment can hold a token too), and with `archive: 'all'` it is kept for `retain` runs. `.achilles/` must stay gitignored and out of CI artifact uploads (README, `docs/harness/claude-code.md`).
+
 ### Fixed
 
 - **`npx achilles-video` runs.** Through npx the player is started from a symlink in `node_modules/.bin`, and its entry check compared that path with its own real path, so the command exited 0 having done nothing: no recording, no manifest, no message. It compares real paths now.
