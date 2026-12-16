@@ -292,7 +292,7 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
     if (st && newest > st.mtimeMs) problems.push('the receipt is OLDER than the most recently edited spec')
   }
   if (bundle && !(await bundleArtifacts($, bundle)).mp4 && !SUMMARY_SKIPPED.test((await readText($, `${bundle}/summary.md`)) ?? '') && !(await videoOptedOut($, { agentId })))
-    problems.push(`the evidence bundle ${bundle.slice(top.length + 1)} has no captioned MP4 (video.mp4): every verdict carries one unless the run opted out (ACHILLES_EVIDENCE_VIDEO=off, or "Evidence video: off (<reason>)" in the delegate context); record it with npx achilles-video (${VIDEO_REF})`)
+    problems.push(`the evidence bundle ${bundle.slice(top.length + 1)} has no captioned MP4 (video.mp4): every verdict carries one unless the run opted out (ACHILLES_EVIDENCE_VIDEO=off, or "Evidence video: off (<reason>)" in the delegate context); record it with npx --no-install achilles-video (${VIDEO_REF})`)
   if (!bundle) problems.push(`no evidence bundle for ${key} (an evidence/<${surface.branchBound ? 'branch' : 'ticket'}>-… directory with summary.md and a screenshot, video, trace or HAR)${surface.branchBound ? '; a PR with no ticket binds the bundle to the BRANCH' : ''}`)
   if (problems.length > 0) {
     const what = surface.kind === 'comment' ? 'this verdict-shaped comment reads as verified, but' : surface.kind === 'pr' ? 'this PR publishes the work as verified, but' : 'this transition signs the ticket off, but'
@@ -396,9 +396,9 @@ export async function evidenceGaps($: EngineInterface, cwd: string, block: Recor
   const video = typeof block.video === 'string' ? block.video : ''
   const skipped = typeof block['video-skipped'] === 'string' ? block['video-skipped'] : ''
   if (video === 'skipped') {
-    if (!optedOut) gaps.push(`a bug with video: skipped, and the run did not opt out of evidence videos (ACHILLES_EVIDENCE_VIDEO=off, or "Evidence video: off (<reason>)" in the brief); record the captioned MP4 with npx achilles-video (${VIDEO_REF})`)
+    if (!optedOut) gaps.push(`a bug with video: skipped, and the run did not opt out of evidence videos (ACHILLES_EVIDENCE_VIDEO=off, or "Evidence video: off (<reason>)" in the brief); record the captioned MP4 with npx --no-install achilles-video (${VIDEO_REF})`)
     else if (!/^opted out/.test(skipped)) gaps.push('a bug with video: skipped and no video-skipped reason ("opted out: <why>")')
-  } else if (!/\.mp4$/.test(video)) gaps.push(`a bug with no captioned reproduction MP4 (video: <path>.mp4, recorded with npx achilles-video; a .webm alone is not one) (${VIDEO_REF})`)
+  } else if (!/\.mp4$/.test(video)) gaps.push(`a bug with no captioned reproduction MP4 (video: <path>.mp4, recorded with npx --no-install achilles-video; a .webm alone is not one) (${VIDEO_REF})`)
   else {
     const st = await $.fs.stat(at(video)).catch(() => undefined)
     if (!st || st.size === 0) gaps.push(`the reproduction video ${video} does not exist or is empty`)

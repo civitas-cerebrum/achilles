@@ -17,7 +17,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const FORWARDER = path.join(ROOT, 'bin', 'spec-lint.mjs');
 export const FORWARDER_TEXT = `#!/usr/bin/env node
 // Kept for pre-commit hooks installed by 0.2.1 and earlier, which run this file by its path. The lint is
-// cli/spec-lint.mjs; \`npx achilles-spec-lint --install-hook\` rewrites an old hook to call it directly.
+// cli/spec-lint.mjs; \`npx --no-install achilles-spec-lint --install-hook\` rewrites an old hook to call it directly.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 

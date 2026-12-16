@@ -82,6 +82,26 @@ npx wdio session -s <stale-slug> close
 
 `close --all` is never used while experts are working. On a shared device it would also end sessions that are not the run's.
 
+### 3.5 A locked device
+
+A real phone with a screen lock locks itself when idle. The app context's `## Test Infrastructure` says whether the
+device has one and, for an Android PIN, names the environment variable that holds it (the project picks the name;
+the default is `ANDROID_UNLOCK_PIN`, the value lives in the project's git-ignored `.env`). Before `open`:
+
+```bash
+npx --no-install achilles-device-unlock --serial <udid> [--var <UNLOCK_VAR>]
+```
+
+- It reads the PIN from the environment, else the project's `.env`, and types it on the device over adb (on adb's
+  stdin, never on a command line). The PIN never goes through Appium, so no WebDriver request or server log carries
+  it, and the expert never sees, types or writes it.
+- Exit `0`: unlocked, or was not locked. Exit `1`: still locked (a wrong PIN). Exit `3`: no adb, no device, no PIN, or adb could not swipe.
+  Anything but `0` is an environment state: hand back `BLOCKED` with the output (§9), never a retry loop.
+  `--check` reports the state without unlocking.
+- The `<udid>` is the capabilities file's `appium:udid`.
+- iOS has no automated passcode entry: an iOS device with a passcode is unlocked by a person before the run, and
+  "Timed out while enabling automation mode" stays a `BLOCKED` hand-back.
+
 ---
 
 ## 4. Output format and parsing
@@ -238,7 +258,7 @@ Never accept a system alert by default. A permission prompt (location, camera, n
 
 - **Server side.** `appium:newCommandTimeout` in the capabilities file decides how long the server keeps an idle session. Keep it short (300 s, not the tool's 3600 s default) so a crashed expert frees the device in minutes.
 - **Per action.** The global `--timeout <ms>` sets the request timeout of one action (capped at 60000). Use it to fail fast on a hung call; a timeout is reported, not retried in a loop.
-- **Opening.** A session open on a real device can take tens of seconds. One failed open is reported with its output; "Timed out while enabling automation mode" on iOS means the device is locked, and the expert stops and reports instead of retrying.
+- **Opening.** A session open on a real device can take tens of seconds. One failed open is reported with its output; "Timed out while enabling automation mode" on iOS means the device is locked, and the expert stops and reports instead of retrying. An Android device behind its lock screen is unlocked once with §3.5, or reported.
 - **Budgets.** The brief states how many screens or elements an expert inspects. A longer exploration is several briefs, each opening and closing its own session.
 
 ---
@@ -279,6 +299,7 @@ Command surface and rules: `skills/achilles-orchestrator/references/platform-ins
 | `open` exits 2 although the capabilities file names the app | The CLI checks for the app flag before it merges the file | Pass `--bundle-id <id>` (ios) / `--package <id>` (android), equal to the file's app id, or `--app <path>` when the file names the app only by `appium:app` |
 | `tap` printed "Tapped" and exited 0, but the screen did not change; the element screenshot is black | The element was `[hidden]` (off-screen or obscured), or sat at a screen edge under a floating toolbar | Swipe it toward mid-screen, re-snapshot, tap the fresh ref, re-snapshot and compare; still no change after one retry is a finding |
 | "Timed out while enabling automation mode" (iOS) | The device is locked | Stop and report; do not retry in a loop |
+| Android snapshot shows the lock screen (`Enter PIN`, `Emergency`) instead of the app | The device locked itself while idle | Close, run `achilles-device-unlock` (§3.5), open again; with no unlock variable named in the app context, stop and report |
 | `back` refused on iOS | No system back on iOS; `back` is a web action | Tap the on-screen back button by ref |
 | `REF_STALE` | The screen changed since the snapshot | Re-snapshot, then act |
 | Exit code 4 | No session with that name (closed, never opened, or another name) | `list`; open with your own slug |

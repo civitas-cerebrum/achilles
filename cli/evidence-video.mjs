@@ -2,13 +2,13 @@
 // evidence-video.mjs — play a storyboard (schemas/evidence-video.schema.json) into a captioned
 // reproduction video a developer with no context can watch.
 //
-//   npx achilles-video tests/e2e/evidence/ABC-1-D1.video.json
-//   npx achilles-video <storyboard.json> --check      validate only, no browser
-//   npx achilles-video <storyboard.json> --headed     watch it while it records
-//   npx achilles-video <storyboard.json> --force      replace an earlier recording of the same name
-//   npx achilles-video --verify <file.mp4> [--phone]  check an evidence MP4: H.264, at least HD, decodes
-//   npx achilles-video --policy                       print whether evidence videos are required (on) or opted out (off)
-//   npx achilles-video --help
+//   npx --no-install achilles-video tests/e2e/evidence/ABC-1-D1.video.json
+//   npx --no-install achilles-video <storyboard.json> --check      validate only, no browser
+//   npx --no-install achilles-video <storyboard.json> --headed     watch it while it records
+//   npx --no-install achilles-video <storyboard.json> --force      replace an earlier recording of the same name
+//   npx --no-install achilles-video --verify <file.mp4> [--phone]  check an evidence MP4: H.264, at least HD, decodes
+//   npx --no-install achilles-video --policy                       print whether evidence videos are required (on) or opted out (off)
+//   npx --no-install achilles-video --help
 //
 // WHAT A VIDEO IS. An opening card with the title; then each step's caption alone on screen for
 // pace.captionMs, then its action at pace.actionMs (slowMo) with the caption still showing; then an
@@ -40,7 +40,7 @@
 // THE OPT-OUT. Evidence videos are on by default. ACHILLES_EVIDENCE_VIDEO=off (or the brief line
 // "Evidence video: off (<reason>)") turns them off for a run; --policy prints the setting the
 // environment gives. Off means the recorder is not run at all, not that it records less.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -152,6 +152,9 @@ function repository(file) {
   return map;
 }
 
+// A page-repository entry may match a name or text by pattern: { "regex": "...", "flags": "i" }.
+export const matcher = v => (v && typeof v === 'object' && typeof v.regex === 'string' ? new RegExp(v.regex, v.flags ?? '') : v);
+
 function locate(page, target, repo, sub = v => v) {
   let t = Object.fromEntries(Object.entries(target).map(([k, v]) => [k, typeof v === 'string' ? sub(v) : v]));
   if (t.page !== undefined) {
@@ -161,6 +164,7 @@ function locate(page, target, repo, sub = v => v) {
     if (t.exact === undefined && target.exact !== undefined) t.exact = target.exact;
   }
   const exact = t.exact === true || t.exact === 'true';
+  for (const k of ['name', 'text', 'label', 'placeholder']) if (t[k] !== undefined) t[k] = matcher(t[k]);
   let loc;
   // Targets are looked up inside <body>, so the caption on <html> can never be matched or clicked.
   const root = page.locator('body');
@@ -495,7 +499,9 @@ export async function play(file, { headed = false, force = false, env = process.
   return { code: bad ? 1 : 0, manifest };
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// npx runs a bin through a symlink in node_modules/.bin: compare real paths, or the command silently does nothing
+const realOf = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+const isMain = !!process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url));
 if (isMain) {
   const args = process.argv.slice(2);
   if (args.includes('--help') || args.includes('-h')) {

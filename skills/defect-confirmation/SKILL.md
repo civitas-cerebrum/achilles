@@ -48,13 +48,13 @@ with what is missing. Do not fill the gap from the suite.
    a reader can reach: log in, open, upload. Either way capture what you see: screenshots, the
    network request and response, the downloaded file.
 5. **Record the reproduction when the verdict is `bug`**, whatever the surface (no other verdict
-   gets a recording), as a captioned MP4 played by `npx achilles-video` (format, quality bar and the
+   gets a recording), as a captioned MP4 played by `npx --no-install achilles-video` (format, quality bar and the
    opt-out:
    [`../evidence-capture/references/evidence-video.md`](../evidence-capture/references/evidence-video.md)).
    Write `<run dir>/<defect-id>.video.json`: an off-camera login, one captioned step per reproduction
    step (the same steps as your return), an evidence page with the decisive text highlighted, and the
    expected and actual result. Record it, then check the manifest (`status: "ok"`, the expectations,
-   `decoded: true`), run `npx achilles-video --verify <run dir>/<defect-id>.mp4` and watch it once.
+   `decoded: true`), run `npx --no-install achilles-video --verify <run dir>/<defect-id>.mp4` and watch it once.
    Without the player, record with `playwright-cli` at 1920x1080, logging in first, outside the
    recording, and encode the `.webm` to H.264 MP4 before you cite it (`ffmpeg -i <in>.webm -c:v libx264
    -crf 18 -pix_fmt yuv420p -movflags +faststart <defect-id>.mp4`, then `--verify`). Then:

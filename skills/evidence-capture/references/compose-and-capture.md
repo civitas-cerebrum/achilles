@@ -52,7 +52,7 @@ Required capture flags:
 |---|---|---|
 | Per-step screenshots | `steps.screenshot()` calls in the spec | `<bundle>/screenshots/` |
 | Run recording (forensic) | `test.use({ video: { mode: 'on', size } })` in the spec | `<bundle>/run-output/.../video.webm` (move to `<bundle>/run-video.webm`) |
-| Captioned evidence MP4 | a storyboard of the spec's steps played by `npx achilles-video`, checked with `--verify` (skipped only under the opt-out) | `<bundle>/video.mp4` |
+| Captioned evidence MP4 | a storyboard of the spec's steps played by `npx --no-install achilles-video`, checked with `--verify` (skipped only under the opt-out) | `<bundle>/video.mp4` |
 | Playwright trace | `--trace=on` | `<bundle>/run-output/.../trace.zip` (move to `<bundle>/trace.zip`) |
 | HAR (network) | Configure `recordHar` in test fixture context | `<bundle>/network.har` |
 | Console output | Listen on `page.on('console', …)` from a `before` hook in the spec | `<bundle>/console.log` |

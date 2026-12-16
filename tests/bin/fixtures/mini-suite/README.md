@@ -26,8 +26,8 @@ checked. The refusals that depend on the command line (unreadable commits, commi
     mkdir /tmp/mini && node tests/bin/mini-suite.build.mjs /tmp/mini   # writes the project and commits it
     cd /tmp/mini && npm install && npm install --no-save @civitas-cerebrum/achilles && npx playwright install chromium
     npx playwright test                                # 4 green against the app the config starts
-    npx achilles-spec-lint                             # 17 blocking findings in the two legacy specs
-    npx achilles-spec-lint --staged                    # after staging an edit: only the touched tests are charged
+    npx --no-install achilles-spec-lint                             # 17 blocking findings in the two legacy specs
+    npx --no-install achilles-spec-lint --staged                    # after staging an edit: only the touched tests are charged
 
 The live sessions recorded in the pull request that added this fixture (an orchestrator composing a scenario and
 refactoring `tasks-complete.spec.ts`, the compliance review, the commit gate's refusals) ran on a copy of this

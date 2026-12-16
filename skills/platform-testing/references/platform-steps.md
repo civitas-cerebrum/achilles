@@ -81,6 +81,28 @@ export const test = baseFixture(base, 'tests/platform/page-repository.json', {
 export { expect };
 ```
 
+An Android device with a screen-lock PIN adds one hook. It runs once when the session is up; the relaunch before each
+test then brings the app forward. The unlock is Achilles' `achilles-device-unlock`: it reads the PIN from the
+variable the app context names (default `ANDROID_UNLOCK_PIN`, from the environment or the git-ignored `.env`) and
+types it over adb, so the PIN is never in the capabilities file, the fixture, a WebDriver request or the Appium log:
+
+```ts
+import { execFileSync } from 'node:child_process';
+
+export const test = baseFixture(base, 'tests/platform/page-repository.json', {
+  session: {
+    onSessionStarted: async () => {
+      const serial = process.env.ANDROID_SERIAL;
+      // --no-ui-dump: the session's UiAutomator2 holds the device's one UiAutomation connection; a dump would take it
+      execFileSync('npx', ['--no-install', 'achilles-device-unlock', '--no-ui-dump', ...(serial ? ['--serial', serial] : [])], { stdio: 'inherit' });
+    },
+  },
+});
+```
+
+The unlock variable is the project's own and is read by that command, not by the library: it does not select a
+platform, device or server, so the list below stays complete.
+
 A project that already has `tests/e2e/page-repository.json` passes that path instead; there is one page repository per project. The fixture carries no capability, no server URL and no app id.
 
 ## Environment variables
@@ -248,6 +270,71 @@ rawText(): Promise<string>;                               // the text without tr
 - Platform `first()` / `nth(i)` index for real; `filter()` throws `PlatformNotSupportedError` when it cannot be honoured.
 - Text on ios reads `label`, then `value` (`value` first for a text input); `textContent()`, the `text` selector strategy and text lookups follow the same rule.
 - `ElementChain` gains `scrollIntoView(options?)`, `swipe(direction, options?)` and the four gestures as chain steps.
+
+## Captioned recording
+
+The screen recording of a device test is captioned from the steps' start times
+([`../../evidence-capture/references/evidence-video.md`](../../evidence-capture/references/evidence-video.md)
+§"Device recordings"). A fixture extension records each test, gives it a `caption(text)` to call at the start
+of every ticket step, and attaches the recording and its captioned copy. It extends the scaffolded platform fixture
+(`tests/platform/fixtures/base.ts`, whose `test` carries the `driver` fixture), for example as
+`tests/platform/fixtures/captioned.ts` that the specs import `test` from:
+
+```ts
+// tests/platform/fixtures/captioned.ts
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test as base } from './base';
+export { expect } from './base';
+
+type Recorder = { startRecordingScreen(o: { timeLimit: number }): Promise<unknown>; stopRecordingScreen(): Promise<string> };
+
+export const test = base.extend<{ caption: (text: string) => void }>({
+  caption: [async ({ driver }, use, testInfo) => {
+    const rec = driver as unknown as Recorder;
+    await rec.startRecordingScreen({ timeLimit: 1800 });
+    const t0 = Date.now();
+    const steps: { caption: string; atMs: number }[] = [];
+    await use((text) => { steps.push({ caption: text, atMs: Date.now() - t0 }); });
+    // 4 s of the final screen for Expected / Actual, so the closing never covers the last step
+    if (steps.length) await new Promise((r) => setTimeout(r, 4000));
+    const dir = mkdtempSync(join(tmpdir(), 'rec-'));
+    const mp4 = join(dir, 'recording.mp4');
+    writeFileSync(mp4, Buffer.from(await rec.stopRecordingScreen(), 'base64'));
+    await testInfo.attach('recording', { path: mp4, contentType: 'video/mp4' });
+    if (!steps.length) return;
+    const ann = (type: string) => testInfo.annotations.find((a) => a.type === type)?.description;
+    // the error's first non-empty line (achilles-caption strips its colour codes)
+    const failure = (testInfo.error?.message ?? '').split('\n').find((l) => l.trim()) ?? 'failed';
+    const actual = testInfo.status === 'passed' ? (ann('actual') ?? 'as expected') : testInfo.status === 'skipped' ? 'skipped' : failure;
+    writeFileSync(join(dir, 'captions.json'), JSON.stringify({
+      title: testInfo.title, steps,
+      closing: { expected: ann('expected') ?? 'see the test title', actual },
+    }));
+    try {
+      execFileSync('npx', ['--no-install', 'achilles-caption', mp4, join(dir, 'captions.json')], { stdio: 'pipe' });
+    } catch (e) {
+      // exit 1: written, but a check failed (a step with no time on screen, footage changed); exit 2: nothing written.
+      // The test's own result stands; the evidence problem is noted, and whatever was written is still attached.
+      const stderr = String((e as { stderr?: Buffer }).stderr ?? '').trim();
+      testInfo.annotations.push({ type: 'caption-warning', description: stderr.slice(0, 500) || 'achilles-caption failed' });
+    }
+    for (const [name, file, contentType] of [['recording-captioned', 'recording.captioned.mp4', 'video/mp4'], ['recording-captions', 'recording.vtt', 'text/vtt'], ['recording-captions-manifest', 'recording.captions.json', 'application/json']]) {
+      if (existsSync(join(dir, file))) await testInfo.attach(name, { path: join(dir, file), contentType });
+    }
+  }, { auto: true }],
+});
+```
+
+In the spec, `caption('Step 2: open the basket and tap Checkout')` comes right before that step's actions,
+in the ticket's words. The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
+4 s past the last step so the closing caption has the final screen to itself. Android's `screenrecord` adds
+empty metadata streams and a variable frame rate; `achilles-caption` copies only the video and audio, and its
+decode check accepts warnings the original recording already has. A captioning problem never fails the test
+itself: it is a `caption-warning` annotation, and the manifest (`recording-captions-manifest`) says which check
+failed; cite the captioned copy only when its `status` is `ok`.
 
 ## Failure evidence
 

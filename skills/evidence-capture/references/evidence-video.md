@@ -4,11 +4,11 @@ An evidence video shows a reader with no context what was done, what happened an
 have happened, at a pace they can follow. One storyboard file describes it, and one command plays it:
 
 ```
-npx achilles-video <storyboard.json>            # record: <name>.mp4, <name>.webm, <name>.json
-npx achilles-video <storyboard.json> --check    # validate only
-npx achilles-video <storyboard.json> --headed   # watch it while it records
-npx achilles-video --verify <name>.mp4          # H.264, at least 1280x720, decodes (exit 1 otherwise)
-npx achilles-video --policy                     # "on" (the default) or "off" (opted out)
+npx --no-install achilles-video <storyboard.json>            # record: <name>.mp4, <name>.webm, <name>.json
+npx --no-install achilles-video <storyboard.json> --check    # validate only
+npx --no-install achilles-video <storyboard.json> --headed   # watch it while it records
+npx --no-install achilles-video --verify <name>.mp4          # H.264, at least 1280x720, decodes (exit 1 otherwise)
+npx --no-install achilles-video --policy                     # "on" (the default) or "off" (opted out)
 ```
 
 The format is [`schemas/evidence-video.schema.json`](../../../schemas/evidence-video.schema.json); an
@@ -27,17 +27,16 @@ Every evidence verdict carries a captioned MP4. It is part of the evidence, not 
 - a "show me" run whose reader wants to watch the flow.
 
 The file is an H.264 `.mp4` at Full HD by default, never below 1280x720 (a phone-size reproduction
-excepted), one caption per step, recorded by `npx achilles-video`. `--verify` is the check before the
+excepted), one caption per step, recorded by `npx --no-install achilles-video`. `--verify` is the check before the
 file is cited: codec, size and a clean decode. A `.webm` alone is not the evidence video. On a native
-app (iOS, Android) there is no browser to play a storyboard in: the device screen recording the
-`driver` fixture makes around the scenario (`recording.mp4`, H.264, checked with `--verify --phone`
-when it is phone-size) is the evidence video, and `summary.md` lists its steps with their times
-([`../SKILL.md`](../SKILL.md) §"Platform targets (iOS, Android)").
+app (iOS, Android) there is no browser to play a storyboard in: the device screen recording, given
+its caption track by `achilles-caption` (§"Device recordings" below), is the evidence video
+(`recording.captioned.mp4`, checked with `--verify`, `--phone` when it is phone-size).
 
 **The opt-out.** Anyone may switch the videos off for a run, for example on a developer's machine
 where screenshots are enough. There are two ways, and either one is enough:
 
-- `ACHILLES_EVIDENCE_VIDEO=off` in the environment the run starts from (`npx achilles-video --policy`
+- `ACHILLES_EVIDENCE_VIDEO=off` in the environment the run starts from (`npx --no-install achilles-video --policy`
   prints `off`);
 - the line `Evidence video: off (<reason>)` in the task or context the run is handed. The orchestrator
   copies the line, as written, into every expert brief of the run.
@@ -97,6 +96,44 @@ These are what made the first reproduction videos readable. Keep them.
 - **Wait on conditions.** Use `waitFor` (text, element, URL or a capture), never a fixed pause, for
   anything the application does; `pause` is for letting the viewer read.
 
+## Device recordings: a caption track, `achilles-caption`
+
+A native app has no browser to draw captions in: the device records its own screen (Appium
+`startRecordingScreen`), and the footage may not be edited afterwards. Its captions travel as a caption
+track instead, with the same parts as a storyboard video: the title, one "Step N:" caption per ticket
+step, and Expected and Actual at the end.
+
+```
+npx --no-install achilles-caption <recording.mp4> <captions.json>    # <name>.vtt, <name>.captioned.mp4, <name>.captions.json
+npx --no-install achilles-caption <captions.json> --check            # validate only
+```
+
+- **The captions file** ([`schemas/caption-track.schema.json`](../../../schemas/caption-track.schema.json)):
+  `title`, `steps` (`caption` and `atMs`, the step's start in ms from the start of the recording),
+  `closing` (`expected`, `actual`), and `label: "discovery"` for a discovery walk, which is never
+  presented as the run.
+- **Where the times come from:** the fixture notes the time it starts the recording; the spec notes each
+  step's caption as it starts it (recipe:
+  [`../../platform-testing/references/platform-steps.md`](../../platform-testing/references/platform-steps.md)
+  §"Captioned recording").
+- **What it writes:** a `.vtt` sidecar, and a `.captioned.mp4` that copies the recording's video and audio (not its data streams) and adds
+  a default caption track. Players and trackers that show caption tracks show them; the `.vtt` is for
+  the rest.
+- **Footage unchanged, checked:** the manifest's `checks.footageUnchanged` compares a hash of the video
+  stream in both files. Cite the captioned file only when `status` is `ok`.
+- **Caption text checked:** `checks.captionText` reads the mp4's track back and compares it with the cues. In
+  the track only, `{`, `}` and `\` are look-alikes (`｛`, `｝`, `⧵`), because ffmpeg's subtitle path would
+  otherwise keep escapes in the text; the `.vtt` keeps the text as written.
+- **Every step on screen, checked:** a step that starts after the recording ends, or so late that the
+  closing caption already covers it (or leaves it under half a second), has no readable time of its own. It is never dropped silently: the manifest
+  lists it under `warnings`, `checks.everyStepShown` is false, the status is `failed` and the command
+  exits 1. Stop the recording later (the recipe waits 4 s after the last step), or fix the step times.
+  Steps noted at the same moment share one cue, each on its own line.
+- The caption rules above apply as written: the ticket's steps and words, numbered from 1, up to about
+  30 words, never a `${env:…}` value (refused in the title, every caption and the closing). ANSI colour
+  codes, such as those in a Playwright error message, are stripped, and blank lines are collapsed so a
+  caption stays one cue.
+
 ## Routes: a stand-in for a service
 
 `routes` names a module (a path relative to the storyboard, `.mjs` or `.js`) that sets up the recorded
@@ -142,7 +179,7 @@ An existing recording of the same name is never replaced without `--force`. Trea
 failed step as a failed reproduction, not as evidence of the defect. Before citing a video:
 
 - confirm `status: "ok"`, the expectations you rely on, and `decoded: true`;
-- run `npx achilles-video --verify <name>.mp4` (the manifest's `video.mp4` carries the same codec,
+- run `npx --no-install achilles-video --verify <name>.mp4` (the manifest's `video.mp4` carries the same codec,
   size and decode result, and its `problems` when it falls short);
 - watch it once end to end.
 

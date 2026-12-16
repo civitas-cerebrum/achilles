@@ -2,7 +2,7 @@
 
 A scenario exists in a suite that has opted into the `specs.shape` factory rule only as a linted block in a scenario document. The spec is derived from the block, never invented; every test title carries its block's id; the block's Status records what verification proved. A block may be short; it may not be skipped, and it is written before the spec, so it describes the requirement rather than the spec.
 
-- **Lint:** `npx achilles-scenario-lint [files…] [--id <ID>] [--quiet] [--json]` (`cli/scenario-lint.mjs`). Files default to `specs.shape.scenarioDocs`; exit 0 when every selected block passes, 1 when a block is rejected or `--id` matched nothing, 2 for usage or configuration errors. `--json` prints `{ ok, blocks: [{ id, title, line, file, fields, errors }], skipped }`.
+- **Lint:** `npx --no-install achilles-scenario-lint [files…] [--id <ID>] [--quiet] [--json]` (`cli/scenario-lint.mjs`). Files default to `specs.shape.scenarioDocs`; exit 0 when every selected block passes, 1 when a block is rejected or `--id` matched nothing, 2 for usage or configuration errors. `--json` prints `{ ok, blocks: [{ id, title, line, file, fields, errors }], skipped }`.
 - **Proposing:** add the block with `Status: proposed`, lint green, name contexts and the expected oracle, keep Steps free of selectors, open a pull request.
 - **Deriving the spec:** read the block, [`spec-shape.md`](spec-shape.md) and the API reference; put the test in its family's spec file; preconditions become a `Requirements` value the data engine resolves (`test-data-conventions`); new elements go through live inspection and selector evidence.
 - **After verification:** Status becomes `green N× (<date>)`, `green 1× (<date>, confirming run)`, `red-by-design (<reason>)` or `blocked (<reason>)` from the verify note ([`verification-record.md`](verification-record.md)); a `Corrected (<date>)` bullet records a live contradiction while keeping the old claim visible; `omitted-by-ruling (<date>, <reason>)` keeps the heading with only Contexts, Purpose and Status.
@@ -10,7 +10,7 @@ A scenario exists in a suite that has opted into the `specs.shape` factory rule 
 ## Template and field contract
 
 Copy the block below into a scenario document listed in `specs.shape.scenarioDocs`, fill every field, then run the
-lint (`npx achilles-scenario-lint`, or the `specs.shape.lint` command of the project). The lint checks the field
+lint (`npx --no-install achilles-scenario-lint`, or the `specs.shape.lint` command of the project). The lint checks the field
 names, the `- **Field**: ` bullet shape and the enum word at the start of a value. Free text may follow an enum
 value. The test that implements the block is titled `'<ID> · <title>'` ([TB-I3](test-baseline.md#tb-i3)).
 

@@ -2,11 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { checkStoryboard, ffmpegBinary, isPhoneSize, pick, substituter, videoPolicy, videoProblems } from '../../cli/evidence-video.mjs';
+import { checkStoryboard, ffmpegBinary, isPhoneSize, matcher, pick, substituter, videoPolicy, videoProblems } from '../../cli/evidence-video.mjs';
 
 const CLI = new URL('../../cli/evidence-video.mjs', import.meta.url).pathname;
 const base = { name: 'demo', title: 'Demo', baseURL: 'http://127.0.0.1:1', steps: [{ caption: 'Open the page', goto: '/' }], closing: { expected: 'e', actual: 'a' } };
@@ -36,6 +36,23 @@ test('${env:…} values are substituted and masked; ${run} is replaced; pick wal
   assert.equal(pick({ response: { meta: { m: 'x' } }, list: [{ a: 1 }] }, 'response.meta.m'), 'x')
   assert.equal(pick({ list: [{ a: 1 }] }, 'list.0.a'), 1)
 })
+
+test('a page-repository pattern { regex, flags } becomes a RegExp; plain values pass through', () => {
+  const m = matcher({ regex: 'Search for location|Zoek', flags: 'i' });
+  assert.ok(m instanceof RegExp);
+  assert.ok(m.test('zoek een adres'));
+  assert.equal(matcher('Save'), 'Save');
+  assert.equal(matcher(undefined), undefined);
+});
+
+test('run through a symlink (as npx runs node_modules/.bin), the command still runs', () => {
+  const d = mkdtempSync(join(tmpdir(), 'ev-link-'));
+  const link = join(d, 'achilles-video');
+  symlinkSync(CLI, link);
+  const r = spawnSync(process.execPath, [link, '--help'], { encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.match(r.stdout + r.stderr, /storyboard/);
+});
 
 test('--check validates without a browser; --help exits 0', () => {
   const d = mkdtempSync(join(tmpdir(), 'ev-'))
