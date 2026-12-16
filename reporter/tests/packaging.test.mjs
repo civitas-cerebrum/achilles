@@ -41,7 +41,7 @@ function pack() {
 test('the reporter is in the published tarball', () => {
   const { pkg } = pack();
   for (const file of ['reporter/index.js', 'reporter/lib/archive.js', 'reporter/lib/classify.js',
-    'reporter/lib/format.js', 'reporter/lib/history.js', 'reporter/lib/paths.js', 'reporter/lib/safe.js']) {
+    'reporter/lib/format.js', 'reporter/lib/history.js', 'reporter/lib/paths.js', 'reporter/lib/safe.js', 'reporter/lib/settings.js']) {
     assert.ok(fs.existsSync(path.join(pkg, file)), `${file} missing from the tarball`);
   }
 });

@@ -4,8 +4,9 @@
 // already claimed exactly this candidate set. Copies only; never deletes a consumer's file.
 //
 // Usage: node archive-run.mjs <projectRoot> [--output <dir>] [--html <dir>] [--json <file>] [--trigger <label>]
-// Env:   ACHILLES_ARTIFACT_RETAIN (default 5; 0 disables), ACHILLES_ARTIFACT_MAX_MB (default 512:
-//        above it, traces and videos are skipped and named)
+// Env:   ACHILLES_ARTIFACT_RETAIN (default 5; 0 disables), ACHILLES_ARTIFACT_MAX_MB (default 512: the run's
+//        traces and videos past that total are skipped and named), read as the reporter reads them
+//        (reporter/lib/settings.js): a value that does not read falls back to the default with a note.
 // Prints {"archived":false,"why":"…"} or {"archived":true,"runId","files","skipped":[…],"pruned":[…],"incomplete":bool}.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -14,16 +15,18 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const { allocateRunId, claimFile, pruneRuns, runsDir, updateLatest } = require('../../reporter/lib/archive.js');
 const { statCandidates } = require('../../reporter/lib/paths.js');
+const { setting } = require('../../reporter/lib/settings.js');
 
 const args = process.argv.slice(2);
 const root = path.resolve(args[0] ?? '.');
 const opt = (name) => { const i = args.indexOf(name); return i > 0 ? args[i + 1] : undefined; };
-const say = (o) => { process.stdout.write(JSON.stringify(o)); process.exit(0); };
-const intEnv = (name, d) => { const v = Number.parseInt(process.env[name] ?? '', 10); return Number.isFinite(v) && v >= 0 ? v : d; };
+const notes = [];
+const say = (o) => { process.stdout.write(JSON.stringify(notes.length ? { ...o, notes } : o)); process.exit(0); };
+const env = (name) => { const { value, note } = setting(name, undefined, process.env); if (note) notes.push(note); return value; };
 
-const retain = intEnv('ACHILLES_ARTIFACT_RETAIN', 5);
+const retain = env('retain');
 if (retain === 0) say({ archived: false, why: 'ACHILLES_ARTIFACT_RETAIN=0' });
-const maxBytes = intEnv('ACHILLES_ARTIFACT_MAX_MB', 512) * 1024 * 1024;
+const maxBytes = env('maxMb') * 1024 * 1024;
 
 // Candidates: --output, else the config's outputDir, else test-results; --html (the run's PLAYWRIGHT_HTML_REPORT),
 // else the config's html outputFolder, else playwright-report; a json report. A path outside the project is not
