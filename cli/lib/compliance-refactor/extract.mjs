@@ -858,7 +858,8 @@ export class Extractor {
   /**
    * The seed of a check on a text or value whose expected value is written as an expression the reader cannot resolve
    * (a name read at run time): a string no real value equals, so the check fails where it runs. A literal or a resolved
-   * constant keeps its own seed; an object, an array or a function is left unseeded.
+   * constant keeps its own seed; an object, an array or a function written as such, or resolved by the reader, is left
+   * unseeded (one the reader cannot see, such as an object read at run time, is seeded and fails as an assertion).
    */
   textSeed(cx, argNode) {
     const m = this.mutation(cx, argNode);
@@ -867,7 +868,10 @@ export class Extractor {
     if (!n || ['ObjectExpression', 'ArrayExpression', 'ArrowFunctionExpression', 'FunctionExpression', 'SpreadElement', 'RegExpLiteral'].includes(n.type)) return null;
     const v = this.ev(n, { ...cx, record: false });
     if (v && (isStatic(v) || ['fn', 'loc', 'obj', 'arr', 'page', 'steps', 'stepsEl'].includes(v.t))) return null;
-    return { start: n.start, end: n.end, text: JSON.stringify('\u0000 seeded wrong expectation'), what: 'the expected expression replaced by a text no real value equals' };
+    // a list of texts read at run time is compared as a list: the seed is a list too, so a check of several elements
+    // fails as an assertion, not as a strict-mode error on a text
+    const text = v && v.t === 'read' && v.family === 'texts' ? JSON.stringify(['\u0000 seeded wrong expectation']) : JSON.stringify('\u0000 seeded wrong expectation');
+    return { start: n.start, end: n.end, text, what: 'the expected expression replaced by a text no real value equals' };
   }
 
   swap(nameNode, to, what) { return nameNode ? { start: nameNode.start, end: nameNode.end, text: to, what } : null; }

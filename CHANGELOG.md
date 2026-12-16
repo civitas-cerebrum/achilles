@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **`compliance-refactor prove` seeds a check whose expected value is known only at run time.** A check of a text or value against an expression the reader cannot resolve (`toHaveText(name)`, `verifyText(el, page, name)`, `steps.expect(el, page).text.toBe(name)`, `expect(read).toBe(name)`) was recorded but never seeded, so a test made of such checks needed an `unseeded` claim. It is now seeded with a text no real value equals, so it fails where it runs. A literal or a resolved constant keeps its own seed; a bound known only at run time, an object, an array, a function, a count and a negated retrying check stay unseeded, as before.
+- **`compliance-refactor prove` seeds a check whose expected value is known only at run time.** A check of a text or value against an expression the reader cannot resolve (`toHaveText(name)`, `verifyText(el, page, name)`, `steps.expect(el, page).text.toBe(name)`, `expect(read).toBe(name)`) was recorded but never seeded, so a test made of such checks needed an `unseeded` claim. It is now seeded with a text no real value equals, so it fails where it runs. A literal or a resolved constant keeps its own seed; a bound known only at run time, an object, an array or a function written as such or resolved by the reader, a `toHaveCount`, and a negated retrying check stay unseeded, as before. One the reader cannot see (an object or a count read at run time) is seeded too and fails as an assertion. An expected value read from the same subject the check reads is seeded like any other: such a circular check is the reviewer's to catch.
 
 ## 0.2.9 — 2026-12-15
 

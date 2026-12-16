@@ -24,7 +24,7 @@ const CASES = [
   ['a raw text', "await expect(page.locator('#t')).toHaveText(expected);"],
   ['a raw attribute', "await expect(page.locator('#t')).toHaveAttribute('data-state', expected);"],
   ['a read text', "expect(await page.locator('#t').textContent()).toBe(expected);"],
-  ['a value', 'expect(String(expected.length)).toBe(String(expected.length));'],
+  ['a value', "expect((await page.locator('#t').getAttribute('data-state')) ?? '').toBe(expected);"],
   ['a Steps text', "await steps.verifyText('title', 'P', expected);"],
   ['a Steps input value', "await steps.verifyInputValue('name', 'P', expected);"],
   ['a Steps matcher text', "await steps.expect('title', 'P').text.toBe(expected);"],
@@ -56,6 +56,7 @@ test('EXPR-0101 · literal', async ({ page }) => { await expect(page.locator('#t
 test('EXPR-0102 · bound', async ({ page }) => { const n = (await page.locator('#t').count()) - 1; expect(await page.locator('#t').count()).toBeGreaterThan(n); });
 test('EXPR-0103 · object', async ({ page }) => { const o = { a: (await page.locator('#t').textContent()) }; expect(o).toEqual({ a: o.a }); });
 test('EXPR-0104 · negated', async ({ page }) => { const x = (await page.locator('#src').textContent()) ?? ''; await expect(page.locator('#t')).not.toHaveText(x + '!'); });
+test('EXPR-0105 · a list of texts', async ({ page }) => { const names = await page.locator('li').allTextContents(); await expect(page.locator('li')).toHaveText(names); });
 `);
     try {
       const o = recordOf(other).tests.map((t) => checkOf(t));
@@ -63,6 +64,8 @@ test('EXPR-0104 · negated', async ({ page }) => { const x = (await page.locator
       assert.equal(o[1].bite, undefined);
       assert.equal(o[2].bite, undefined);
       assert.equal(o[3].bite, undefined);
+      // a list read at run time is seeded as a list, so several elements fail as an assertion
+      assert.equal(o[4].bite.text, JSON.stringify(['\u0000 seeded wrong expectation']));
     } finally { rmSync(other, { recursive: true, force: true }); }
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
