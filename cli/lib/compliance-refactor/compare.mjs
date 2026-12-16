@@ -360,6 +360,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       if (how === 'stronger' || (x.guards.length && !a.guards.length)) out.strengthened.push(`${x.text}  →  ${a.text}`);
       else out.matched.push(x.text);
     };
+    const claimTaken = new Set();
     for (const x of bChecks) {
       const same = (a) => a.family === x.family && a.target === x.target;
       let a = pick(x, free((y) => same(y) && y.negated === x.negated && y.expected === x.expected && y.strength >= x.strength, sameKey(x)));
@@ -368,8 +369,11 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       if (a) { used.add(a); out.softened.push(`${x.text}  →  ${a.text}`); problem('check-softened', x.text, `the check after the edit is weaker: ${a.text}`); continue; }
       a = free((y) => y.target === x.target && y.family === 'presence' && y.expected === '"visible"' && isValueFamily(x.family) && !x.negated)[0];
       if (a && !free((y) => same(y)).length) { used.add(a); out.softened.push(`${x.text}  →  ${a.text}`); problem('check-softened', x.text, `a specific check became a presence check: ${a.text}`); continue; }
-      const claim = (claims.checks || []).find((c) => (c.test === key || c.test === b.id || !c.test) && c.before === x.text);
+      // each claim answers for one old check: two identical old checks take two claims (a claim may name the old
+      // check's line to say which)
+      const claim = (claims.checks || []).find((c) => !claimTaken.has(c) && (c.test === key || c.test === b.id || !c.test) && c.before === x.text && (c.line == null || Number(c.line) === x.line));
       if (claim) {
+        claimTaken.add(claim);
         const afters = (claim.after || []).map((t) => aChecks.find((y) => !used.has(y) && y.text === t));
         if (!afters.length || afters.some((y) => !y)) problem('claim-refused', x.text, `the claim names a check that is not in the record after the edit: ${(claim.after || []).join(' | ')}`);
         else if (!BLIND(x)) problem('claim-refused', x.text, 'the check before the edit is readable from the code, so the comparison decides, not a claim: write its counterpart with a literal or an exported constant the comparison can read');

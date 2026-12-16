@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor compare` takes one claim per old check.** Where a test had two identical old checks (the same unreadable check after each of two steps), both took the first `checks` claim that named them: the second found its claimed counterparts already used and was refused. Each claim now answers for one old check, so two identical old checks take two claims, and a claim may name the old check's `line` to say which.
+
 ## 0.2.9 — 2026-12-15
 
 ### Fixed

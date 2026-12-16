@@ -584,3 +584,21 @@ test('plan: every spec with a finding is in a stage of at most five, with the li
   assert.deepEqual(found(set(1, (x) => ({ ...x, waiver: waiver('the orchestrator') }))), ['waiver-not-person']);
   assert.deepEqual(found(set(1, (x) => ({ ...x, waiver: waiver('reviewer') }))), ['waiver-not-person']);
 });
+
+test('compare: two identical old checks take two claims, one each; a claim may name the old check\'s line', () => {
+  const old = T("  const name = process.env.N;\n  await steps.click('pay', 'CartPage');\n  await expect(page.locator('[data-testid=\"total\"]')).toHaveText(name);\n  await steps.click('pay', 'CartPage');\n  await expect(page.locator('[data-testid=\"total\"]')).toHaveText(name);");
+  const neu = T("  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '24.00');");
+  const before = record(old).tests[0].entries.filter((e) => e.type === 'check');
+  assert.equal(before.length, 2);
+  assert.equal(before[0].text, before[1].text);
+  const after = record(neu).tests[0].entries.filter((e) => e.type === 'check').map((c) => c.text);
+  const claim = (to, extra = {}) => ({ test: 'CRT-0001', before: before[0].text, after: [to], reason: 'the total after each payment', ...extra });
+  const two = cmp(old, neu, { claims: { checks: [claim(after[0]), claim(after[1])] } });
+  assert.deepEqual(kinds(two), [], JSON.stringify(two.problems));
+  assert.equal(two.claims.used.filter((u) => u.kind === 'check').length, 2);
+  // with lines, each claim answers for its own line, whatever order the claims are written in
+  const lined = cmp(old, neu, { claims: { checks: [claim(after[1], { line: before[1].line }), claim(after[0], { line: before[0].line })] } });
+  assert.deepEqual(kinds(lined), [], JSON.stringify(lined.problems));
+  // one claim still answers for one check only: the other old check meets the other new check unclaimed
+  assert.deepEqual(kinds(cmp(old, neu, { claims: { checks: [claim(after[0])] } })), ['check-changed']);
+});
