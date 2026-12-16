@@ -95,7 +95,18 @@ try {
 } catch (e) {
   say({ archived: false, why: `the archive could not be written (${e.code ?? e.message})` });
 }
-const pruned = pruneRuns(root, retain);
+// The reporter's `retain` option is not in this environment: never prune below the retention an existing run's
+// manifest records (the reporter writes retention.keep), so the backstop cannot delete what the reporter keeps.
+const recordedKeep = () => {
+  let keep = 0;
+  let names = [];
+  try { names = fs.readdirSync(runsDir(root)); } catch { /* none yet */ }
+  for (const n of names) {
+    try { const k = JSON.parse(fs.readFileSync(path.join(runsDir(root), n, 'manifest.json'), 'utf8'))?.retention?.keep; if (Number.isInteger(k) && k > keep) keep = k; } catch { /* not a run, or no manifest */ }
+  }
+  return keep;
+};
+const pruned = pruneRuns(root, Math.max(retain, recordedKeep()));
 updateLatest(root, runId);
 if (copied === expected) {
   fs.writeFileSync(claimFile(root), `${JSON.stringify({ fingerprint: `hook:${runId}`, runId, claimedBy: 'hook', complete: true, candidates: { paths: candidates.map((c) => c.path), ...stats } }, null, 2)}\n`);
