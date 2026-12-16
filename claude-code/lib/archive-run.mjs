@@ -4,8 +4,8 @@
 // already claimed exactly this candidate set. Copies only; never deletes a consumer's file.
 //
 // Usage: node archive-run.mjs <projectRoot> [--output <dir>] [--html <dir>] [--json <file>] [--trigger <label>]
-// Env:   ACHILLES_ARTIFACT_RETAIN (default 5; 0 disables), ACHILLES_ARTIFACT_MAX_MB (default 512: the run's
-//        traces and videos past that total are skipped and named), read as the reporter reads them
+// Env:   ACHILLES_ARTIFACT_RETAIN (default 5; 0 disables), ACHILLES_ARTIFACT_MAX_MB (default 512: when the run's
+//        candidate files together exceed it, every trace and video is skipped and named), read as the reporter reads them
 //        (reporter/lib/settings.js): a value that does not read falls back to the default with a note.
 // Prints {"archived":false,"why":"…"} or {"archived":true,"runId","files","skipped":[…],"pruned":[…],"incomplete":bool}.
 import { createRequire } from 'node:module';
