@@ -605,3 +605,34 @@ test('the note about a bad option is printed in the summary', () => {
   r.onEnd({ status: 'passed' });
   assert.match(out, /maxMb/);
 });
+
+// A body attachment is a blob (trace or video, under the maxMb budget) by its content type as well as its name: a
+// recording named 'recording.bin' or typed 'video/webm; codecs=vp8' used to slip past the budget.
+test('a video or zip body counts against the maxMb budget whatever its name or content-type parameters', () => {
+  const cases = [
+    { name: 'recording.bin', contentType: 'video/mp4' },
+    { name: 'rec.v2', contentType: 'video/mp4' },
+    { name: 'screen', contentType: 'video/webm; codecs=vp8' },
+    { name: 'trace', contentType: 'application/zip' },
+    { name: 'clip.mp4', contentType: 'application/octet-stream' },
+  ];
+  for (const attachment of cases) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ach-budget-'));
+    const archive = new RunArchive(root, { runId: '20261216T000000Z', maxBytes: 4 });
+    const f = archive.recordBody({ testId: 't', attempt: 0 }, { ...attachment, body: Buffer.from('more than four bytes') });
+    assert.equal(f, null, `${JSON.stringify(attachment)} is skipped over the budget`);
+    assert.equal(archive.skipped[0]?.reason, 'maxBytes', JSON.stringify(attachment));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  // a text body is not a blob: kept whatever the budget
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ach-budget-'));
+  const archive = new RunArchive(root, { runId: '20261216T000000Z', maxBytes: 4 });
+  assert.ok(archive.recordBody({ testId: 't', attempt: 0 }, { name: 'log', contentType: 'text/plain', body: Buffer.from('more than four bytes') }));
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('an option value that cannot even be shown (a null-prototype object) still falls back, never throws', () => {
+  const r = new AchillesReporter({ stream: { write: () => {} }, env: {}, maxMb: Object.create(null) });
+  assert.equal(r.maxBytes, 512 * 1024 * 1024);
+  assert.equal(r.notes.length, 1);
+});

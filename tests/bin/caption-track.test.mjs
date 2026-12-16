@@ -144,3 +144,63 @@ test('ANSI colour codes (a Playwright error message) are stripped from every cap
   assert.match(text, /^ABC-1\n/);
   assert.match(text, /Step 1: open the app/);
 });
+
+// In WebVTT cue text '<' opens a tag and '&' an entity: unescaped, "tap <Pay> & confirm" lost its words in every player.
+test('toVtt escapes <, > and & so caption text reaches the player as written', () => {
+  const cues = buildCues({ ...base, steps: [{ caption: 'tap <Pay> & confirm', atMs: 0 }, { caption: 'total < 100 and a<b --> c', atMs: 4000 }], closing: { expected: 'Received: <div class=x>', actual: 'Fish &amp; chips' } }, 20000);
+  const vtt = toVtt(cues);
+  assert.match(vtt, /Step 1: tap &lt;Pay&gt; &amp; confirm\n/);
+  assert.match(vtt, /Step 2: total &lt; 100 and a&lt;b --&gt; c\n/);
+  assert.match(vtt, /Expected: Received: &lt;div class=x&gt;\nActual: Fish &amp;amp; chips\n/);
+  // the only '-->' left is the timing line's
+  assert.equal(vtt.match(/-->/g).length, cues.length);
+});
+
+test('the text in the captioned mp4 reads back exactly as written', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'cap-esc-'));
+  const rec = join(d, 'recording.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=10:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec], { encoding: 'utf8' }).status, 0);
+  writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, steps: [{ caption: 'tap <Pay> & confirm', atMs: 0 }], closing: { expected: 'price < 10', actual: 'Fish &amp; chips' } }));
+  const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const srt = spawnSync(ffmpeg, ['-v', 'error', '-i', join(d, 'recording.captioned.mp4'), '-map', '0:s:0', '-f', 'srt', '-'], { encoding: 'utf8' }).stdout;
+  assert.match(srt, /Step 1: tap <Pay> & confirm/);
+  assert.match(srt, /Expected: price < 10/);
+  assert.match(srt, /Actual: Fish &amp; chips/);
+});
+
+// A device recording's variable frame rate makes the decoder warn about the original itself: the check fails only on
+// problems the captioned copy adds, and names the inherited ones in decodeNotes.
+test('decoder warnings the original recording already has do not fail the decode check', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'cap-vfr-'));
+  const rec = join(d, 'recording.mp4');
+  const gen = spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=6:size=320x240:rate=30', '-vf', "setpts='if(between(N,60,62),PTS-STARTPTS+40,PTS-STARTPTS)'", '-fps_mode', 'passthrough', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec], { encoding: 'utf8' });
+  assert.equal(gen.status, 0, gen.stderr);
+  const own = spawnSync(ffmpeg, ['-v', 'error', '-i', rec, '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+  assert.ok(own.trim(), 'the original itself makes the decoder warn');
+  writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, steps: [{ caption: 'open the app', atMs: 0 }] }));
+  const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
+  const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
+  assert.equal(m.checks.decoded, true, JSON.stringify(m.decodeNotes));
+  assert.ok(Array.isArray(m.decodeNotes) && m.decodeNotes.length > 0, 'the inherited warnings are named');
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+});
+
+// The closing caption starts at the latest 0.5 s before the end: a last step just before it got a cue of a few ms,
+// shown in no readable way, and counted as shown.
+test('a step the closing caption cuts to less than half a second is reported, not counted as shown', () => {
+  for (const at of [9400, 9499]) {
+    const r = layoutCues({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay', atMs: at }] }, 10000);
+    assert.deepEqual(r.dropped.map((x) => [x.text, x.atMs]), [['Step 2: tap Pay', at]], `step at ${at} ms`);
+  }
+  // quick steps in the middle of a run are fine: the next step, not the closing, ends them
+  const quick = layoutCues({ ...base, steps: [{ caption: 'tap A', atMs: 0 }, { caption: 'tap B', atMs: 3000 }, { caption: 'tap C', atMs: 3200 }] }, 20000);
+  assert.deepEqual(quick.dropped, []);
+});
+
+test('numbering: only "Step <n>" counts as already numbered; a repeat is judged on the cleaned caption', () => {
+  const cues = buildCues({ ...base, steps: [{ caption: 'step back to the home screen', atMs: 0 }, { caption: 'Step 2: open settings', atMs: 4000 }, { caption: '\u001b[1mStep 2: open settings\u001b[22m', atMs: 5000 }] }, 20000);
+  assert.match(cues[0].text, /\nStep 1: step back to the home screen$/);
+  assert.equal(cues[1].text, 'Step 2: open settings');
+  assert.equal(cues.length, 3, 'the repeat, differing only in colour codes, continues its cue');
+});

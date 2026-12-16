@@ -73,7 +73,7 @@ export function registerReporting(on: On) {
     if (!pw || ran.deny !== undefined) return ran
     const argv = ['node', `${$.plugin.root}/claude-code/lib/archive-run.mjs`, root, ...(pw.output ? ['--output', pw.output] : []), ...(pw.html ? ['--html', pw.html] : []), ...(pw.json ? ['--json', pw.json] : []), '--trigger', w.role]
     const r = await run($, argv, { cwd: root, timeoutMs: 8000 })
-    let out: { archived?: boolean; why?: string; runId?: string; skipped?: unknown[]; pruned?: string[]; incomplete?: boolean } = {}
+    let out: { archived?: boolean; why?: string; runId?: string; skipped?: unknown[]; pruned?: string[]; incomplete?: boolean; notes?: string[] } = {}
     try {
       out = r.ok ? JSON.parse(r.stdout) : {}
     } catch {
@@ -86,9 +86,10 @@ export function registerReporting(on: On) {
         out.incomplete ? 'some files could not be copied, so the run is not marked archived and the next run retries' : '',
         (out.skipped ?? []).length > 0 ? `${out.skipped!.length} trace/video file(s) were skipped over ACHILLES_ARTIFACT_MAX_MB` : '',
         (out.pruned ?? []).length > 0 ? `older runs pruned past ACHILLES_ARTIFACT_RETAIN: ${out.pruned!.join(', ')}` : '',
+        ...(out.notes ?? []),
       ].filter(Boolean)
       if (said.length > 0) await note($, e.agentId, `the run's artefacts are archived under .achilles/runs/${out.runId}/; ${said.join('; ')}.`)
-    }
+    } else if ((out.notes ?? []).length > 0) await note($, e.agentId, `archiving the run's artefacts: ${out.notes!.join('; ')}.`)
     return ran
   })
 }

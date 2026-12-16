@@ -14,7 +14,9 @@
 //
 // WHAT IT WRITES (next to the recording, or in --out):
 //   <name>.vtt            the captions as WebVTT, for players and trackers that take a sidecar file;
-//   <name>.captioned.mp4  the recording's streams copied unchanged plus a default caption track (mov_text);
+//   <name>.captioned.mp4  the recording's video and audio copied unchanged (a data stream, such as the metadata
+//                         track Android's screenrecord adds, cannot go into an mp4 and is left out) plus a
+//                         default caption track (mov_text);
 //   <name>.captions.json  the manifest: the cues, the recording's duration, the decode check, and the
 //                         footage check (the video stream of the captioned file hashes the same as the
 //                         original's, so not a frame was changed).
@@ -28,7 +30,8 @@
 // ANSI colour codes (a Playwright error message) are stripped and blank lines collapsed, so a cue is one block.
 //
 // A STEP WITH NO TIME ON SCREEN. A step that starts at or after the closing caption (after the end of the
-// recording, or in its last moments) would have no cue. It is never dropped silently: the manifest lists it in
+// recording, or in its last moments), or that the closing cuts to under half a second, has no readable cue. It is
+// never dropped silently: the manifest lists it in
 // `warnings`, `checks.everyStepShown` is false, and the run fails (exit 1), since the evidence would not show it.
 //
 // Exit 0 written and every check passed; 1 written but a check failed; 2 bad input or no ffmpeg.
@@ -43,6 +46,7 @@ const require = createRequire(import.meta.url);
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'caption-track.schema.json');
 const TITLE_MIN_MS = 2500;
 const STEP_MIN_MS = 1500;
+const READABLE_MS = 500;
 const USAGE = `achilles-caption <recording.mp4> <captions.json> [--out <dir>] [--force]
 achilles-caption <captions.json> --check
 
@@ -81,15 +85,15 @@ export function buildCues(c, durationMs) {
  */
 export function layoutCues(c, durationMs) {
   const closingMs = c.closingMs ?? 4000;
-  // numbering as achilles-video does it: a caption that does not start with "Step" gets the next number
+  // numbering: a caption that does not start with "Step <n>" gets "Step N:", N counting the distinct captions so far
   let n = 0; let prev;
   const steps = [];
   for (const s of c.steps) {
-    if (s.caption === prev) continue; // a repeated caption continues its cue
-    prev = s.caption;
-    n += 1;
     const caption = cleanText(s.caption);
-    const text = /^step\b/i.test(caption) ? caption : `Step ${n}: ${caption}`;
+    if (caption === prev) continue; // a repeated caption continues its cue
+    prev = caption;
+    n += 1;
+    const text = /^step\s+\d+/i.test(caption) ? caption : `Step ${n}: ${caption}`;
     // two steps noted at the same moment share one cue, both shown, rather than the first getting no time at all
     if (steps.length && steps.at(-1).atMs === s.atMs) steps.at(-1).text += `\n${text}`;
     else steps.push({ atMs: s.atMs, text });
@@ -106,8 +110,10 @@ export function layoutCues(c, durationMs) {
   steps.forEach((s, i) => {
     const start = i === 0 && !titleAlone ? 0 : s.atMs;
     const end = Math.min(i + 1 < steps.length ? steps[i + 1].atMs : closingStart, closingStart);
+    // a step the closing caption cuts to less than READABLE_MS is not shown in any readable way: reported, not counted
+    const cutByClosing = end === closingStart && end - start < READABLE_MS;
     if (end > start) cues.push({ startMs: start, endMs: end, text: i === 0 && !titleAlone ? `${head}\n${s.text}` : s.text });
-    else dropped.push({ text: s.text, atMs: s.atMs, closingStartMs: closingStart });
+    if (end <= start || cutByClosing) dropped.push({ text: s.text, atMs: s.atMs, closingStartMs: closingStart });
   });
   cues.push({ startMs: closingStart, endMs: durationMs, text: `Expected: ${cleanText(c.closing.expected)}\nActual: ${cleanText(c.closing.actual)}` });
   return { cues, dropped };
@@ -119,8 +125,10 @@ const stamp = (ms) => {
 };
 /** The cues as a WebVTT document. */
 export function toVtt(cues) {
-  // a blank line ends a cue in WebVTT, so the text never carries one
-  return `WEBVTT\n\n${cues.map((q, i) => `${i + 1}\n${stamp(q.startMs)} --> ${stamp(q.endMs)}\n${cleanText(q.text).replace(/-->/g, '->')}\n`).join('\n')}`;
+  // a blank line ends a cue in WebVTT, so the text never carries one; '<' opens a tag and '&' an entity, so both are
+  // escaped (and '>', which also keeps a '-->' in the text from reading as a timing line)
+  const escape = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `WEBVTT\n\n${cues.map((q, i) => `${i + 1}\n${stamp(q.startMs)} --> ${stamp(q.endMs)}\n${escape(cleanText(q.text))}\n`).join('\n')}`;
 }
 
 function ffmpegBinary() {
@@ -150,8 +158,12 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   // the video (and any audio) only: Android's screenrecord adds empty metadata data streams an mp4 cannot carry over
   const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-i', files.vtt, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text',
     '-metadata:s:s:0', 'language=eng', '-disposition:s:0', 'default', '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
-  const manifest = { recording: resolve(recording), durationMs: dur, title: captions.title, label: captions.label ?? 'run', cues, vtt: files.vtt, mp4: null, checks: {} };
-  if (dropped.length) manifest.warnings = dropped.map((x) => `${x.text.replace(/\n/g, ' / ')} starts at ${x.atMs} ms, at or after the closing caption (${x.closingStartMs} ms): it is not shown`);
+  const manifest = { recording: resolve(recording), durationMs: dur, title: cleanText(captions.title), label: captions.label ?? 'run', cues, vtt: files.vtt, mp4: null, checks: {} };
+  if (dropped.length) {
+    manifest.warnings = dropped.map((x) => (x.atMs >= x.closingStartMs
+      ? `${x.text.replace(/\n/g, ' / ')} starts at ${x.atMs} ms, at or after the closing caption (${x.closingStartMs} ms): it is not shown`
+      : `${x.text.replace(/\n/g, ' / ')} starts at ${x.atMs} ms, less than ${READABLE_MS} ms before the closing caption (${x.closingStartMs} ms): it is not readable`));
+  }
   if (mux.status !== 0) {
     manifest.checks.mux = (mux.stderr ?? '').split('\n')[0];
   } else {
