@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- **`compliance-refactor compare` pairs a check inlined from a helper with the helper's check.** A check inside a helper was recorded with the helper's parameter names (`probe.status` in `expectForbidden(probe)`), so inlining the helper (`res.status` in the test) read as one check dropped and another added. A helper's parameter given an expression is now written as the caller wrote it (parenthesised where it is not a plain name or property chain), so the two are the same check. A literal argument stays a value, and an inner function's own parameter of the same name keeps its name.
+- **`compliance-refactor compare` pairs a check inlined from a helper with the helper's check.** A check inside a helper was recorded with the helper's parameter names (`probe.status` in `expectForbidden(probe)`), so inlining the helper (`res.status` in the test) read as one check dropped and another added. A helper's parameter given a name or a property chain (`res`, `res.body`, `probes.read`) is now written as the caller wrote it, so the two are the same check. Only at a direct call of a helper: a callback the test hands a helper, or one the reader runs itself (`.then(cb)`), keeps its own parameter names; a parameter the helper reassigns, an expression argument (a refactor extracts it into a variable before inlining) and a literal keep theirs; a shorthand property is written out as `key: value`, and a nested function's own parameter is never written over. Records of helpers called with a name now read the caller's name, so the ledger's repeats and the plan check's findings can shift once on upgrading.
 
 ## 0.2.9 — 2026-12-15
 

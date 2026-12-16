@@ -110,19 +110,37 @@ class Scope {
   assign(name, v) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); return; } this.vars.set(name, v); }
   /** The caller's text for a parameter (set when a helper is called with an expression), where `name` is that parameter. */
   alias(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.aliases ? s.aliases.get(name) : undefined; return undefined; }
-  hasAliases() { for (let s = this; s; s = s.parent) if (s.aliases && s.aliases.size) return true; return false; }
+  aliasNames() { const out = []; for (let s = this; s; s = s.parent) if (s.aliases) out.push(...s.aliases.keys()); return out; }
 }
 
-/** The identifiers of an expression that name a variable (not a property name or an object key), with their spans. */
-function variableRefs(node, out = []) {
+/** A plain name or a property chain of names (`res`, `res.body`, `probes.read`, `res?.json`): no call, no computed key. */
+function isChain(n) {
+  if (n.type === 'Identifier') return true;
+  if ((n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') && !n.computed) return isChain(n.object);
+  return false;
+}
+
+/**
+ * The identifiers of an expression that refer to a variable: not a property name, an object key, a binding (a
+ * declared name, a label) or anything inside a nested function (whose own parameters may shadow it). A shorthand
+ * property's value comes with `shorthand` set, so it can be written out as `key: value`.
+ */
+const FUNCTION_NODES = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration', 'ObjectMethod', 'ClassMethod', 'ClassPrivateMethod']);
+function variableRefs(node, out = [], parent = null, key = null) {
   if (!node || typeof node !== 'object') return out;
-  if (Array.isArray(node)) { for (const n of node) variableRefs(n, out); return out; }
-  if (node.type === 'Identifier') { out.push(node); return out; }
+  if (Array.isArray(node)) { for (const n of node) variableRefs(n, out, parent, key); return out; }
+  if (node.type === 'Identifier') {
+    const shorthand = parent && parent.type === 'ObjectProperty' && parent.shorthand && key === 'value';
+    out.push(shorthand ? { node, shorthand: true } : { node });
+    return out;
+  }
+  if (parent && FUNCTION_NODES.has(node.type)) return out;
   for (const [k, v] of Object.entries(node)) {
-    if (k === 'loc' || k === 'start' || k === 'end' || k === 'extra' || k === 'leadingComments' || k === 'trailingComments' || k === 'typeAnnotation' || k === 'returnType' || k === 'typeParameters') continue;
+    if (k === 'loc' || k === 'start' || k === 'end' || k === 'extra' || k === 'leadingComments' || k === 'trailingComments' || k === 'typeAnnotation' || k === 'returnType' || k === 'typeParameters' || k === 'typeArguments' || k === 'label') continue;
     if ((node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression') && k === 'property' && !node.computed) continue;
     if ((node.type === 'ObjectProperty' || node.type === 'ObjectMethod') && k === 'key' && !node.computed) continue;
-    if (v && typeof v === 'object') variableRefs(v, out);
+    if ((node.type === 'VariableDeclarator' && k === 'id') || (node.type === 'CatchClause' && k === 'param') || node.type === 'MetaProperty') continue;
+    if (v && typeof v === 'object') variableRefs(v, out, node, k);
   }
   return out;
 }
@@ -276,12 +294,14 @@ export class Extractor {
    */
   src(cx, node) {
     const text = cx.mod.text.slice(node.start, node.end);
-    if (!cx.scope || !cx.scope.hasAliases()) return text.replace(/\s+/g, ' ');
+    const names = cx.scope ? cx.scope.aliasNames() : [];
+    // most expressions name none of the parameters: no walk
+    if (!names.length || !names.some((n) => text.includes(n))) return text.replace(/\s+/g, ' ');
     let out = ''; let at = node.start;
-    for (const id of variableRefs(node).sort((x, y) => x.start - y.start)) {
+    for (const { node: id, shorthand } of variableRefs(node).sort((x, y) => x.node.start - y.node.start)) {
       const alias = cx.scope.alias(id.name);
       if (alias === undefined || id.start < at) continue;
-      out += cx.mod.text.slice(at, id.start) + alias; at = id.end;
+      out += cx.mod.text.slice(at, id.start) + (shorthand ? `${id.name}: ${alias}` : alias); at = id.end;
     }
     return (out + cx.mod.text.slice(at, node.end)).replace(/\s+/g, ' ');
   }
@@ -503,14 +523,17 @@ export class Extractor {
     const scope = new Scope(f.scope);
     const sub = { ...cx, mod: f.mod, scope, thisVal: self ?? f.thisVal, frame: { ret: undefined, base: cx.guards.length }, isAsync: !!f.node.async };
     f.node.params.forEach((p, i) => this.bind(p, args[i], sub, i, args));
-    // a parameter given an expression the reader cannot resolve is written as the caller wrote it
+    // a helper's parameter given a name or a property chain the reader cannot resolve is written as the caller wrote
+    // it. Only at a direct call of a helper: not a callback the reader runs itself (`.then(cb)`, an unrolled `map`), nor
+    // one the caller handed in (whose parameters are the helper's own values); not a parameter the helper reassigns;
+    // and an expression argument keeps the parameter's name (a refactor extracts it into a variable first)
     const argNodes = node && node.arguments ? node.arguments : [];
-    f.node.params.forEach((p, i) => {
-      const v = args[i]; const an = argNodes[i];
-      if (p.type !== 'Identifier' || !an || an.type === 'SpreadElement' || !v || isStatic(v) || ['fn', 'loc', 'page', 'steps', 'stepsEl', 'inst', 'cls'].includes(v.t)) return;
+    const handedIn = argNodes.includes(f.node) || cx.cbs.flat().includes(f.node);
+    if (!handedIn) f.node.params.forEach((p, i) => {
+      const v = args[i]; const an = unwrap(argNodes[i]);
+      if (p.type !== 'Identifier' || !an || !isChain(an) || f.mod.assigned.has(p.name) || !v || isStatic(v) || ['fn', 'loc', 'page', 'steps', 'stepsEl', 'inst', 'cls'].includes(v.t)) return;
       const text = this.src(cx, an);
-      // an argument that is not a plain name or property chain is parenthesised, as one inlined would be
-      (scope.aliases || (scope.aliases = new Map())).set(p.name, /^[\w$]+(\??\.[\w$]+|\[[^\]]*\])*$/.test(text) ? text : `(${text})`);
+      if (text !== p.name) (scope.aliases || (scope.aliases = new Map())).set(p.name, text);
     });
     cx.stack.push(f.node); cx.cbs.push((args || []).filter((v) => v && v.t === 'fn').map((v) => v.node));
     if (label) { cx.via.push(label); if (cx.record) this.helperHomes.set(label, f.mod.rel); }

@@ -14,9 +14,13 @@ export function expectForbidden(probe, what = 'refused') {
 }
 export function expectStatus(res, code) { expect(res.status).toBe(code); }
 export function shadow(probe) { const inner = (probe) => expect(probe.ok).toBe(true); inner({ ok: true }); }
+export function reassign(res) { res = res.body; expect(res.status).toBe(200); }
+export function shorthand(probe) { expect({ probe }).toEqual({ probe }); }
+export function nested(name) { expect([1].map((name) => name + 1)).toEqual([2]); expect(name.length).toBe(3); }
+export async function withApi(api, body) { const client = { token: api.token }; return body(client); }
 `;
 const rec = (body) => {
-  const files = { 'tests/e2e/fixtures/base.ts': FIX, 'tests/e2e/fixtures/h.ts': HELP, 'tests/e2e/page-repository.json': '{"pages":[]}', 'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectForbidden, expectStatus, shadow } from './fixtures/h';\ntest('A-0001 · t', async ({ api }) => {\n  const res = await api.get('/x');\n${body}\n});\n` };
+  const files = { 'tests/e2e/fixtures/base.ts': FIX, 'tests/e2e/fixtures/h.ts': HELP, 'tests/e2e/page-repository.json': '{"pages":[]}', 'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectForbidden, expectStatus, shadow, reassign, shorthand, nested, withApi } from './fixtures/h';\ntest('A-0001 · t', async ({ api }) => {\n  const res = await api.get('/x');\n${body}\n});\n` };
   return new Extractor({ root: '/tmp', read: (p) => files[p] ?? null }).record('tests/e2e/a.spec.ts');
 };
 const checks = (r) => r.tests[0].entries.filter((e) => e.type === 'check').map((c) => c.text);
@@ -28,9 +32,20 @@ test('a helper parameter given an expression reads as the caller wrote it', () =
   assert.deepEqual(checks(helped), ['expect== expr:res.status toBe(403)', 'expect== expr:res.json?.meta.status_message toBe("Forbidden")']);
   // inlining the helper is no drop and no add
   assert.deepEqual(compareRecords(helped, inline, {}).problems, []);
-  // a whole expression as the argument is written in place, parenthesised as the caller wrote it
-  assert.deepEqual(checks(rec("  expectForbidden(await api.get('/y'));")).slice(0, 1), ["expect== expr:(await api.get('/y')).status toBe(403)"]);
+  // a property chain is written in place; an expression argument keeps the parameter's name (a refactor extracts it
+  // into a variable before inlining)
+  assert.deepEqual(checks(rec('  expectForbidden(res.body);')).slice(0, 1), ['expect== expr:res.body.status toBe(403)']);
+  assert.deepEqual(checks(rec("  expectForbidden(await api.get('/y'));")).slice(0, 1), ['expect== expr:probe.status toBe(403)']);
   // a literal argument is a value, not an alias; a shadowing parameter of an inner function keeps its own name
   assert.deepEqual(checks(rec('  expectStatus(res, 200);')), ['expect== expr:res.status toBe(200)']);
   assert.deepEqual(checks(rec('  shadow(res);')), ['expect== true toBe(true)']);
+  // a reassigned parameter keeps its name; a shorthand property keeps its key; a nested function's own parameter is not
+  // written over
+  assert.deepEqual(checks(rec('  reassign(res);')), ['expect== expr:res.status toBe(200)'].map((t) => t.replace('res.status', 'res.status')));
+  assert.match(checks(rec('  shorthand(res);'))[0], /\{ probe: res \}/);
+  assert.deepEqual(checks(rec('  nested(res);')), ['expect== [2] toEqual([2])', 'expect== expr:res.length toBe(3)']);
+  // a callback the test hands a helper keeps its own parameter names, and a callback the reader runs itself is not
+  // written as its own source
+  assert.deepEqual(checks(rec('  await withApi(api, async (c) => { expect(c.token).toBe(1); });')), ['expect== expr:c.token toBe(1)']);
+  assert.deepEqual(checks(rec("  await api.get('/z').then((r) => expect(r.status).toBe(200));")), ['expect== expr:r.status toBe(200)']);
 });
