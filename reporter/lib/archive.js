@@ -15,7 +15,14 @@ const path = require('node:path');
 
 const BLOB = new Set(['.zip', '.webm', '.mp4']);
 const BODY_EXT = { 'video/mp4': '.mp4', 'video/webm': '.webm', 'image/png': '.png', 'image/jpeg': '.jpg', 'application/zip': '.zip', 'text/plain': '.txt', 'text/xml': '.xml', 'application/json': '.json', 'text/markdown': '.md', 'text/vtt': '.vtt' };
-const safeName = (s) => String(s || 'attachment').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'attachment';
+// One path segment from a test id or attachment name: never empty and never dots only, so '.' and '..' cannot
+// climb to the run directory or above it.
+const safeName = (s, fallback = 'attachment') => {
+  const name = String(s || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80);
+  return name && !/^\.+$/.test(name) ? name : fallback;
+};
+// True when `dest` lies strictly inside `dir`.
+const inside = (dir, dest) => { const rel = path.relative(dir, dest); return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel); };
 
 function runsDir(root) { return path.join(root, '.achilles', 'runs'); }
 function claimFile(root) { return path.join(runsDir(root), '.last-archive.json'); }
@@ -123,8 +130,14 @@ class RunArchive {
   recordBody(entry, attachment) {
     const body = Buffer.isBuffer(attachment.body) ? attachment.body : Buffer.from(attachment.body);
     const ext = BODY_EXT[attachment.contentType] || '';
-    const name = `${safeName(attachment.name)}${path.extname(attachment.name || '') ? '' : ext}`;
-    const rel = `_bodies/${safeName(entry.testId)}/${name}`;
+    const base = safeName(attachment.name);
+    const name = `${base}${path.extname(base) ? '' : ext}`;
+    const rel = `_bodies/${safeName(entry.testId, 'test')}/${name}`;
+    const bodies = path.join(this.dir, 'artifacts', '_bodies');
+    if (!inside(bodies, path.dirname(path.join(this.dir, 'artifacts', rel)))) {
+      this.skipped.push({ path: rel, bytes: body.length, reason: 'unsafeName' });
+      return null;
+    }
     if (BLOB.has(path.extname(name).toLowerCase()) && this.maxBytes >= 0 && this.bytes + body.length > this.maxBytes) {
       this.skipped.push({ path: rel, bytes: body.length, reason: 'maxBytes' });
       return null;
@@ -261,4 +274,4 @@ function stampClaim(root, runId, stats, candidates) {
   return claim;
 }
 
-module.exports = { RunArchive, allocateRunId, isRunId, pruneRuns, updateLatest, stampClaim, runsDir, claimFile, uniqueDest };
+module.exports = { safeName, RunArchive, allocateRunId, isRunId, pruneRuns, updateLatest, stampClaim, runsDir, claimFile, uniqueDest };
