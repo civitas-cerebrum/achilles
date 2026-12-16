@@ -930,7 +930,7 @@ export class Extractor {
       if (pr.type !== 'ObjectProperty' || !(k === 'exactly' || lower || upper)) continue;
       const pv = this.ev(pr.value, { ...cx, record: false });
       if (pv.t !== 'lit' || typeof pv.v !== 'number') continue;
-      const t = k === 'exactly' ? String(pv.v + 1) : lower ? String(pv.v + 100000) : count && k === 'lessThan' ? '1' : '0';
+      const t = k === 'exactly' ? (count && pv.v === 0 ? 'Number.MAX_SAFE_INTEGER' : String(pv.v + 1)) : lower ? String(pv.v + 100000) : count && k === 'lessThan' ? '1' : '0';
       if (count && Number(t) === pv.v) return null; // already the least bound a count takes: no seed changes it
       const what = k === 'exactly' || lower ? `${k} ${pv.v} raised` : `${k} ${pv.v} lowered to ${t}`;
       return pr.shorthand ? { start: pr.start, end: pr.end, text: `${k}: ${t}`, what } : { start: pr.value.start, end: pr.value.end, text: t, what };
@@ -956,6 +956,15 @@ export class Extractor {
     const text = lower ? (stepsCount ? 'Number.MAX_SAFE_INTEGER' : 'Infinity') : stepsCount ? (matcher === 'toBeLessThan' ? '1' : '0') : '-Infinity';
     if (stepsCount && String(v.v) === text) return { bite: null, reason: LEAST_BOUND }; // already the least bound a count takes
     return { start: n.start, end: n.end, text, what: `the ${lower ? 'lower' : 'upper'} bound moved out of reach (${text})` };
+  }
+
+  /**
+   * The seed of a retrying check that a count is 0 (a dialog that closes): a count nothing reaches. One more (1) passes
+   * at once while the dialog is still closing, so the check would survive; no count is ever that large.
+   */
+  zeroCountSeed(argNode) {
+    const n = unwrap(argNode);
+    return n ? { start: n.start, end: n.end, text: 'Number.MAX_SAFE_INTEGER', what: 'the count of 0 changed to one nothing reaches (a closing element still counts 1 for a while)' } : null;
   }
 
   swap(nameNode, to, what) { return nameNode ? { start: nameNode.start, end: nameNode.end, text: to, what } : null; }
@@ -1053,7 +1062,7 @@ export class Extractor {
         case 'toBeVisible': presence(t, true, 'toBeHidden'); return L(undefined);
         case 'toBeHidden': presence(t, false, 'toBeVisible'); return L(undefined);
         case 'toBeAttached': this.check(cx, node, { family: 'presence', target: t, expected: e.not ? '"detached"' : '"attached"', strength: 1, guards }, null); return L(undefined);
-        case 'toHaveCount': count(t, '==', litv ?? exp()); return L(undefined);
+        case 'toHaveCount': if (litv === 0) { this.check(cx, node, { family: 'count', target: t, expected: '0', strength: 3, negated: e.not, guards }, this.zeroCountSeed(node.arguments[0])); return L(undefined); } count(t, '==', litv ?? exp()); return L(undefined);
         case 'toHaveValue': this.check(cx, node, { family: 'value', target: t, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined);
         case 'toHaveAttribute': this.check(cx, node, { family: `attribute:${litv ?? '?'}`, target: t, expected: a.length > 1 ? exp(1) : '*', strength: a.length > 1 ? 3 : 1, negated: e.not, guards }, this.mutation(cx, node.arguments[1])); return L(undefined);
         case 'toHaveClass': this.check(cx, node, { family: 'attribute:class', target: t, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined);
@@ -1079,6 +1088,8 @@ export class Extractor {
       }
       if (fam === 'count' || (fam === 'texts' && matcher === 'toHaveLength')) {
         const ops = { toBe: '==', toEqual: '==', toStrictEqual: '==', toHaveLength: '==', toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' };
+        // a polled count of 0 retries too: a closing element still counts 1 for a while
+        if (e.poll && ops[matcher] === '==' && litv === 0) { this.check(cx, node, { family: 'count', target: t, expected: '0', strength: 3, negated: e.not, guards, ref: s.ref }, this.zeroCountSeed(node.arguments[0])); return L(undefined); }
         if (ops[matcher] && typeof litv === 'number') { count(t, ops[matcher], litv, s.ref); return L(undefined); }
       }
       if (fam.startsWith('state:') && (exact || matcher === 'toBeTruthy' || matcher === 'toBeFalsy')) {
@@ -1263,12 +1274,13 @@ export class Extractor {
     if (fam === 'count' && !exact && a[0] && a[0].t === 'lit') { const op = { toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' }[p]; if (op) expected = `${op}${a[0].v}`; }
     if (hasKey) { expected = '*'; strength = 1; }
     else if (!exact && !['toContain', 'toMatch', 'toBeGreaterThan', 'toBeGreaterThanOrEqual', 'toBeLessThan', 'toBeLessThanOrEqual'].includes(p)) { expected = `${p}(${N.map((n, i) => expectedText(a[i], n, src)).join(', ')})`; strength = 3; }
+    const zero = fam === 'count' && exact && a[0] && a[0].t === 'lit' && a[0].v === 0 ? this.zeroCountSeed(N[0]) : null;
     const bound = fam === 'count' ? this.boundSeed(cx, p, N[0], true) : null;
     // no seed (a negated matcher may be a wait; a least bound has none): the reason rides on the check as noSeed
     const none = o.not ? { bite: null, reason: WAITS } : bound && bound.reason ? bound : null;
     // a key's seed is a key the element does not have
     const keySeed = hasKey ? (() => { const m = this.mutation(cx, N[0]); return m ? { ...m, what: 'the attribute looked for changed to one the element does not have' } : null; })() : null;
-    this.withNegation(cx, none, () => this.check(cx, node, { family: fam, target: o.target, ref: o.ref, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, keySeed || (bound && !bound.reason ? bound : null) || this.mutation(cx, N[0])));
+    this.withNegation(cx, none, () => this.check(cx, node, { family: fam, target: o.target, ref: o.ref, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, keySeed || zero || (bound && !bound.reason ? bound : null) || this.mutation(cx, N[0])));
     // the matcher returns the element's builder: a chain goes on (`.visible.toBeTrue().attributes.toHaveKey('href')`)
     return o.el ? { ...o.el, not: false } : L(undefined);
   }
