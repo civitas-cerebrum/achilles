@@ -137,7 +137,8 @@ function declaredNames(fnNode) {
     if (n.type === 'VariableDeclarator') patternNames(n.id).forEach((x) => out.add(x));
     if (n.type === 'CatchClause' && n.param) patternNames(n.param).forEach((x) => out.add(x));
     if ((n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') && n.id) out.add(n.id.name);
-    if (FUNCTION_NODES.has(n.type) && n !== fnNode) n.params.forEach((p) => patternNames(p).forEach((x) => out.add(x)));
+    // a nested function's names are its own: no reference to them is read there (variableRefs stops at it)
+    if (FUNCTION_NODES.has(n.type) && n !== fnNode) return;
     for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') walk(v);
   };
   walk(fnNode.body);
@@ -169,7 +170,7 @@ function variableRefs(node, out = [], parent = null, key = null) {
   if (parent && FUNCTION_NODES.has(node.type)) return out;
   // a function given whole: its own parameters are bindings, and a name they shadow is theirs inside it
   if (!parent && FUNCTION_NODES.has(node.type)) {
-    const own = new Set([...node.params.flatMap((p) => patternNames(p)), ...declaredNames(node)]);
+    const own = new Set([...node.params.flatMap((p) => patternNames(p)), ...declaredNames(node), ...(node.id ? [node.id.name] : [])]);
     return variableRefs(node.body, [], node, 'body').filter((r) => !own.has(r.node.name));
   }
   for (const [k, v] of Object.entries(node)) {

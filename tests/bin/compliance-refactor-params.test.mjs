@@ -14,7 +14,10 @@ export function expectForbidden(probe, what = 'refused') {
 }
 export function expectStatus(res, code) { expect(res.status).toBe(code); }
 export function shadow(probe) { const inner = (probe) => expect(probe.ok).toBe(true); inner({ ok: true }); }
-export function reassign(res) { res = res.body; expect(res.status).toBe(200); }
+export function reassign(probe) { probe = probe.body; expect(probe.status).toBe(200); }
+export function reassignFor(probe) { for (probe in {}) {} expect(probe.status).toBe(200); }
+export function pollNested(probe) { return expect.poll(() => [1].filter((probe) => probe).length + probe.status).toBe(1); }
+export function pollNamed(probe) { return expect.poll(function probe() { return probe.name; }).toBe('probe'); }
 export function shorthand(probe) { expect({ probe }).toEqual({ probe }); }
 export function nested(name) { expect([1].map((name) => name + 1)).toEqual([2]); expect(name.length).toBe(3); }
 export async function withApi(api, body) { const client = { token: api.token }; return body(client); }
@@ -24,7 +27,7 @@ export function destructure(probe) { [probe] = [probe.body]; expect(probe.status
 export function pollLocal(probe) { return expect.poll(() => { const probe = mk(); return probe.status; }).toBe(1); }
 `;
 const rec = (body) => {
-  const files = { 'tests/e2e/fixtures/base.ts': FIX, 'tests/e2e/fixtures/h.ts': HELP, 'tests/e2e/page-repository.json': '{"pages":[]}', 'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectForbidden, expectStatus, shadow, reassign, shorthand, nested, withApi, spreadh, pollh, destructure, pollLocal } from './fixtures/h';\ntest('A-0001 · t', async ({ api }) => {\n  const res = await api.get('/x');\n${body}\n});\n` };
+  const files = { 'tests/e2e/fixtures/base.ts': FIX, 'tests/e2e/fixtures/h.ts': HELP, 'tests/e2e/page-repository.json': '{"pages":[]}', 'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectForbidden, expectStatus, shadow, reassign, reassignFor, pollNested, pollNamed, shorthand, nested, withApi, spreadh, pollh, destructure, pollLocal } from './fixtures/h';\ntest('A-0001 · t', async ({ api }) => {\n  const res = await api.get('/x');\n${body}\n});\n` };
   return new Extractor({ root: '/tmp', read: (p) => files[p] ?? null }).record('tests/e2e/a.spec.ts');
 };
 const checks = (r) => r.tests[0].entries.filter((e) => e.type === 'check').map((c) => c.text);
@@ -45,7 +48,8 @@ test('a helper parameter given an expression reads as the caller wrote it', () =
   assert.deepEqual(checks(rec('  shadow(res);')), ['expect== true toBe(true)']);
   // a reassigned parameter keeps its name; a shorthand property keeps its key; a nested function's own parameter is not
   // written over
-  assert.deepEqual(checks(rec('  reassign(res);')), ['expect== expr:res.status toBe(200)'].map((t) => t.replace('res.status', 'res.status')));
+  assert.deepEqual(checks(rec('  reassign(res);')), ['expect== expr:probe.status toBe(200)']);
+  assert.deepEqual(checks(rec('  reassignFor(res);')), ['expect== expr:probe.status toBe(200)']);
   assert.match(checks(rec('  shorthand(res);'))[0], /\{ probe: res \}/);
   assert.deepEqual(checks(rec('  nested(res);')), ['expect== [2] toEqual([2])', 'expect== expr:res.length toBe(3)']);
   // a callback the test hands a helper keeps its own parameter names, and a callback the reader runs itself is not
@@ -62,4 +66,7 @@ test('a helper parameter given an expression reads as the caller wrote it', () =
   // a parameter reassigned through a pattern keeps its name; a name a whole function declares for itself is its own
   assert.deepEqual(checks(rec('  destructure(res);')), ['expect== expr:probe.status toBe(204)']);
   assert.match(checks(rec('  pollLocal(res);'))[0], /const probe = mk\(\); return probe\.status;/);
+  // a nested function's own parameter does not hide the outer name, and a named function expression owns its name
+  assert.match(checks(rec('  pollNested(res);'))[0], /\+ res\.status/);
+  assert.match(checks(rec('  pollNamed(res);'))[0], /return probe\.name;/);
 });
