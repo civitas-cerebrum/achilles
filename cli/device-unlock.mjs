@@ -84,7 +84,9 @@ function adbPath(env) {
 export function lockedFrom(dumpsys) {
   const flags = [...String(dumpsys).matchAll(/\b(isKeyguardShowing|mDreamingLockscreen|mKeyguardShowing|mShowingLockscreen)=(true|false)\b/g)];
   if (!flags.length) return null;
-  return flags.some((m) => m[2] === 'true');
+  if (flags.some((m) => m[2] === 'true')) return true;
+  // mDreamingLockscreen=false only says the device is not dreaming, nothing about the keyguard: unknown, not unlocked
+  return flags.some((m) => m[1] !== 'mDreamingLockscreen') ? false : null;
 }
 
 export function deviceUnlock({ argv = [], env = process.env, root = projectRoot(), run = spawnSync } = {}) {
@@ -137,6 +139,7 @@ export function deviceUnlock({ argv = [], env = process.env, root = projectRoot(
     if (!o.uiDump) break;
     // best effort: AOSP keyguard ids; an OEM pad, an animating screen or a failed dump reads as not-shown or unknown
     pad = pinPadShowing(adbRun(['-s', serial, 'shell', 'uiautomator', 'dump', '/dev/tty']));
+    if (pad === null && wait < 2000) sleep(2000 - wait); // the screen cannot be read: give the pad the longer wait
     if (pad !== false) break; // the pad is up, or the screen cannot be read: type once
   }
   if (state() === false) return unlocked(`${serial} unlocked (no PIN needed).`);

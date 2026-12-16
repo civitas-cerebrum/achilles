@@ -35,6 +35,7 @@ if (args.includes('uiautomator')) {
   process.stdout.write('<?xml version="1.0"?><hierarchy rotation="0">' + pad + '</hierarchy>UI hierchary dumped to: /dev/tty\\n'); process.exit(0);
 }
 if (args.at(-1) === 'shell') {
+  if (e.FAKE_ADB_SWIPE_FAIL && input.includes('input swipe')) { process.stderr.write('error: closed while typing ' + e.FAKE_ADB_PIN + '\\n'); process.exit(1); }
   for (const line of input.split('\\n')) {
     if (line.startsWith('input swipe') && now() === 'locked') {
       const n = Number(fs.existsSync(state + '.swipes') ? fs.readFileSync(state + '.swipes', 'utf8') : 0) + 1;
@@ -252,4 +253,21 @@ test('an exported but empty ANDROID_SERIAL is ignored, like an empty PIN variabl
 test('every documented call of an Achilles command runs the local one (npx --no-install)', () => {
   const r = spawnSync('git', ['grep', '-nE', String.raw`npx (achilles-|compliance-refactor)|'npx', \['(achilles-|compliance-refactor)`, '--', '*.md', '*.html', 'agents', 'skills', 'docs', ':!CHANGELOG.md'], { cwd: path.resolve(path.dirname(CLI), '..'), encoding: 'utf8' });
   assert.equal(r.stdout, '', `bare npx calls:\n${r.stdout}`);
+});
+
+test('a failed swipe is an environment failure: exit 3, no PIN typed, the PIN masked in what adb said', posix, () => {
+  const t = setup();
+  try {
+    const r = t.run([], { FAKE_ADB_SWIPE_FAIL: '1' });
+    assert.equal(r.status, 3, r.stderr);
+    assert.equal(t.entries(), 0);
+    assert.match(r.stderr, /Swiping to the PIN pad/);
+    assert(!r.stderr.includes(PIN), 'the PIN is masked');
+  } finally { t.done(); }
+});
+
+test('lock state: only a dreaming flag that is false says nothing about the keyguard (unknown, not unlocked)', () => {
+  assert.equal(lockedFrom('mDreamingLockscreen=false'), null);
+  assert.equal(lockedFrom('mDreamingLockscreen=true'), true);
+  assert.equal(lockedFrom('isKeyguardShowing=false mDreamingLockscreen=false'), false);
 });
