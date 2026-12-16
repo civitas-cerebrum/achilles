@@ -11,6 +11,8 @@
     "run-id": { "type": "string", "minLength": 1 },
     "ledger": { "type": "string", "minLength": 1, "description": "the ledger the plan was made from" },
     "stageSize": { "type": "integer", "minimum": 1, "maximum": 8, "description": "the most specs a stage holds (default 5)" },
+    "runTimeout": { "type": "integer", "minimum": 1, "description": "seconds a live run (pin, prove, each seeded run) may take before it is stopped gracefully (default 540); a spec's own runTimeout and the --run-timeout flag win over it" },
+    "runGrace": { "type": "integer", "minimum": 0, "description": "seconds a stopped run gets for its teardown before it is killed (default 120); a spec's own runGrace and the --run-grace flag win over it" },
     "shared": { "type": "array", "items": { "$ref": "#/$defs/shared" } },
     "specs": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/spec" } },
     "nearDuplicates": {
@@ -86,6 +88,8 @@
         "stage": { "type": "integer", "minimum": 1, "description": "the stage the spec is refactored in; stage 0 is the shared layer" },
         "area": { "type": "string", "minLength": 1, "description": "the app area (a feature or a folder) a stage groups" },
         "findings": { "type": "object", "propertyNames": { "pattern": "^TB-[A-Z][0-9]+[a-z]?$" }, "additionalProperties": { "type": "integer", "minimum": 0 }, "description": "the spec's blocking findings by rule, as `achilles-spec-lint --json` counts them" },
+        "runTimeout": { "type": "integer", "minimum": 1, "description": "seconds a live run of this spec may take (a paced spec needs more); wins over the plan's runTimeout" },
+        "runGrace": { "type": "integer", "minimum": 0, "description": "seconds a stopped run of this spec gets for its teardown; wins over the plan's runGrace" },
         "uses": { "type": "array", "items": { "type": "string" } },
         "blocking": { "type": "integer", "minimum": 0 },
         "note": { "type": "string" },

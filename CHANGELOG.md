@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor` gives a long run the time it needs and stops it gracefully.** Every live run (pin, the proof's run, each seeded run) was killed with SIGKILL after 540 s, and nothing could change that: a paced spec (one held under a service's rate limit, which can take hours) could never be pinned or proved, and the kill skipped the test's teardown, so what the test had opened stayed open and the rerun sent it again. The limit is now `--run-timeout <seconds>` on pin and prove, or `runTimeout` in the plan, for the spec or for the whole plan (the flag wins, then the spec's value, then the plan's; pin takes `--plan` for it), and it stays 540 s by default. A run that reaches it is stopped as Ctrl+C stops it: SIGINT to its whole process group, so Playwright stops its tests and runs their teardown and fixture cleanup, then a grace period (`--run-grace` / `runGrace`, default 120 s) and SIGKILL only for a run still going after it. A timed-out run is reported as timed out, never as a failed one: pin refuses with the limit to raise, the proof names the timed-out live run or seeded runs (and whether a run had to be killed, so its teardown may not have finished), and a seeded run that timed out counts against the proof and is not run again. The proof records the limits it ran with in `flags`. On Windows, which has no process groups, a run that reaches the limit is ended without the graceful stop.
+
 ## 0.2.10 — 2026-12-16
 
 ### Fixed

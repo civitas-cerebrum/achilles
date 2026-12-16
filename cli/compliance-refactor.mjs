@@ -10,7 +10,8 @@
 //       collects every verb, no page object, near-duplicates reported) and against the lint (every spec with a
 //       blocking finding in a stage of at most five, with its findings by rule; every waiver the person's);
 //       --tree also checks the shared layer as built, --final the use each piece ended with
-//   compliance-refactor pin <spec> --out <pin.json> [--runner "<cmd>"] [--no-run]
+//   compliance-refactor pin <spec> --out <pin.json> [--runner "<cmd>"] [--no-run] [--plan <f>]
+//                              [--run-timeout <s>] [--run-grace <s>]
 //       the assertion record of a spec before any edit (refused when the file differs from HEAD), with each
 //       test's result on the live application
 //   compliance-refactor compare <spec> --base <ref> [--was <old path>] [--claims <f>] [--plan <f>]
@@ -18,9 +19,13 @@
 //       or merged
 //   compliance-refactor prove <spec> --pin <pin.json> --out <proof.json> [--claims <f>] [--plan <f>]
 //                                  [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>]
+//                                  [--run-timeout <s>] [--run-grace <s>]
 //       the whole proof of one refactored spec: the lint (no blocking finding in the file), the comparison, the
 //       live run against the pinned results, and one seeded wrong expectation per check that must turn the
 //       test red; a green test none of whose checks could be seeded is not proved unless the claims say why
+//   Every live run (pin, prove, each seeded run) is stopped after --run-timeout seconds (default 540): SIGINT to
+//   its process group, so its teardown runs, then SIGKILL if it is still running after --run-grace seconds
+//   (default 120). The flags win over the plan's runTimeout / runGrace for the spec, then for the whole plan.
 //   compliance-refactor restore <spec> --pin <pin.json>
 //       a spec given up after the round limit, put back: the spec as the pin recorded it, and everything else
 //       the rounds left in the tree (changed files restored, new files removed)
@@ -55,11 +60,11 @@ import { Extractor, RECORD_VERSION } from './lib/compliance-refactor/extract.mjs
 import { compareRecords, renderComparison } from './lib/compliance-refactor/compare.mjs';
 import { buildLedger } from './lib/compliance-refactor/ledger.mjs';
 import { checkPlan, renderPlan, NOT_A_PERSON, STAGE_SIZE, byRule } from './lib/compliance-refactor/plan.mjs';
-import { runSpec, standings, biteCheck, transientClaims, DEFAULT_RUNNER } from './lib/compliance-refactor/live.mjs';
+import { runSpec, standings, biteCheck, transientClaims, DEFAULT_RUNNER, DEFAULT_RUN_TIMEOUT_MS, DEFAULT_RUN_GRACE_MS } from './lib/compliance-refactor/live.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DOC = 'skills/achilles-orchestrator/workflows/refactor-suite.md';
-const USAGE = 'compliance-refactor ledger [specs…] [--out <f>] | plan <plan.json> --ledger <f> [--tree [--final]] [--render <f>] | pin <spec> --out <f> [--runner "<cmd>"] [--no-run] | compare <spec> --base <ref> [--was <path>] [--claims <f>] [--plan <f>] | prove <spec> --pin <f> --out <f> [--claims <f>] [--plan <f>] [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>] | restore <spec> --pin <f> | carry <spec> --plan <f> --state <f> [--to <n>] [--ruling "<words>"] | waive <spec> --plan <f> --by "<person>" --ruling "<words>" --reason "<why>" [--lift] | withdraw <spec> --plan <f> --by "<person>" --ruling "<words>" | stage <state.json> <n> | audit <state.json>   (each takes --json)';
+const USAGE = 'compliance-refactor ledger [specs…] [--out <f>] | plan <plan.json> --ledger <f> [--tree [--final]] [--render <f>] | pin <spec> --out <f> [--runner "<cmd>"] [--no-run] [--plan <f>] [--run-timeout <s>] [--run-grace <s>] | compare <spec> --base <ref> [--was <path>] [--claims <f>] [--plan <f>] | prove <spec> --pin <f> --out <f> [--claims <f>] [--plan <f>] [--runner "<cmd>"] [--repeat <n>] [--no-seed] [--seed-max <n>] [--run-timeout <s>] [--run-grace <s>] | restore <spec> --pin <f> | carry <spec> --plan <f> --state <f> [--to <n>] [--ruling "<words>"] | waive <spec> --plan <f> --by "<person>" --ruling "<words>" --reason "<why>" [--lift] | withdraw <spec> --plan <f> --by "<person>" --ruling "<words>" | stage <state.json> <n> | audit <state.json>   (each takes --json)';
 const SPEC_FILE = /\.(spec|test)\.[cm]?[jt]sx?$/;
 const KNOWN_ISSUES = 'tests/e2e/docs/known-issues.md';
 const SKIP_DIRS = new Set(['node_modules', '.git', 'evidence', 'inspect', 'perf', 'test-results', 'playwright-report', '.achilles']);
@@ -72,7 +77,8 @@ const fail = (code, what, todo) => { process.stderr.write(`[compliance-refactor]
 
 function parse(argv) {
   const a = { _: [], json: false, tree: false, final: false, run: true, seed: true, repeat: 3, seedMax: 0, lift: false };
-  const VALUE = { '--out': 'out', '--ledger': 'ledger', '--render': 'render', '--runner': 'runner', '--base': 'base', '--was': 'was', '--claims': 'claims', '--plan': 'plan', '--pin': 'pin', '--repeat': 'repeat', '--seed-max': 'seedMax', '--after': 'after', '--state': 'state', '--to': 'to', '--ruling': 'ruling', '--by': 'by', '--reason': 'reason' };
+  const VALUE = { '--out': 'out', '--ledger': 'ledger', '--render': 'render', '--runner': 'runner', '--base': 'base', '--was': 'was', '--claims': 'claims', '--plan': 'plan', '--pin': 'pin', '--repeat': 'repeat', '--seed-max': 'seedMax', '--after': 'after', '--state': 'state', '--to': 'to', '--ruling': 'ruling', '--by': 'by', '--reason': 'reason', '--run-timeout': 'runTimeout', '--run-grace': 'runGrace' };
+  const WHOLE = ['repeat', 'seedMax', 'to', 'runTimeout', 'runGrace'];
   for (let i = 0; i < argv.length; i++) {
     const x = argv[i];
     const eq = x.startsWith('--') && x.includes('=') ? x.indexOf('=') : -1;
@@ -86,9 +92,11 @@ function parse(argv) {
     else if (VALUE[flag]) {
       const v = eq > 0 ? x.slice(eq + 1) : argv[++i];
       if (v === undefined || v === '') throw new Usage(`${flag} needs a value`);
-      a[VALUE[flag]] = ['repeat', 'seedMax', 'to'].includes(VALUE[flag]) ? Number(v) : v;
+      a[VALUE[flag]] = WHOLE.includes(VALUE[flag]) ? Number(v) : v;
       if (VALUE[flag] === 'repeat') a.repeatGiven = true;
-      if (['repeat', 'seedMax', 'to'].includes(VALUE[flag]) && !Number.isInteger(a[VALUE[flag]])) throw new Usage(`${flag} needs a whole number`);
+      if (WHOLE.includes(VALUE[flag]) && !Number.isInteger(a[VALUE[flag]])) throw new Usage(`${flag} needs a whole number`);
+      if (VALUE[flag] === 'runTimeout' && a.runTimeout < 1) throw new Usage(`${flag} needs a number of seconds of 1 or more`);
+      if (VALUE[flag] === 'runGrace' && a.runGrace < 0) throw new Usage(`${flag} needs a number of seconds of 0 or more`);
     } else if (x.startsWith('-')) throw new Usage(`unknown option ${x}`);
     else a._.push(x);
   }
@@ -229,6 +237,17 @@ function planCmd(root, a) {
 
 // ── pin ──
 
+/**
+ * How long a live run of `rel` may take and how long a stopped one gets for its teardown, in ms: the flag, else the
+ * plan's value for the spec, else the plan's value, else the default (540 s, 120 s).
+ */
+function runLimits(a, plan, ...rels) {
+  const sp = plan ? (plan.specs || []).find((x) => rels.includes(x.path)) : null;
+  const pick = (k, dflt) => a[k] ?? (sp && sp[k]) ?? (plan && plan[k]) ?? dflt;
+  return { timeoutMs: pick('runTimeout', DEFAULT_RUN_TIMEOUT_MS / 1000) * 1000, graceMs: pick('runGrace', DEFAULT_RUN_GRACE_MS / 1000) * 1000 };
+}
+const TIMEOUT_HINT = 'raise the limit for this spec (--run-timeout <seconds>, or runTimeout for the spec in the plan) and run it again';
+
 function pinCmd(root, a) {
   if (a._.length !== 1 || !a.out) throw new Usage('pin needs one spec file and --out <pin.json>');
   const rel = relOf(root, a._[0]);
@@ -242,7 +261,9 @@ function pinCmd(root, a) {
   if (record.problems.length) return fail(1, record.problems.map((p) => p.text).join('; '), 'a spec that cannot be read cannot be pinned: report the file as not refactorable with this reason');
   let live = null; let run = null;
   if (a.run) {
-    run = runSpec({ root, runner: a.runner || DEFAULT_RUNNER, target: rel, repeat: a.repeatGiven ? a.repeat : 1 });
+    const plan = a.plan ? readJson(path.resolve(root, a.plan), 'the plan') : null;
+    run = runSpec({ root, runner: a.runner || DEFAULT_RUNNER, target: rel, repeat: a.repeatGiven ? a.repeat : 1, ...runLimits(a, plan, rel) });
+    if (run.timedOut) return fail(2, `the spec could not be pinned: ${run.error}`, TIMEOUT_HINT);
     if (run.error) return fail(2, `the spec could not be run: ${run.error}`, 'make the suite runnable (the survey names the command); a spec that cannot be run is not refactored: set it skipped with this reason');
     live = standings(record, run);
   }
@@ -360,7 +381,8 @@ function proveCmd(root, a) {
   const { after, result } = comparison(root, rel, { beforeRef: pin.commit, was, claims, plan });
   if (!result.ok) failures.push(`the assertion record is weaker after the edit: ${result.problems.map((p) => `${p.kind} ${p.text}`).slice(0, 6).join('; ')}`);
 
-  const run = runSpec({ root, runner, target: rel, repeat: a.repeat });
+  const limits = runLimits(a, plan, rel, was);
+  const run = runSpec({ root, runner, target: rel, repeat: a.repeat, ...limits });
   const afterLive = run.error ? [] : standings(after, run);
   const liveRows = [];
   const green = new Set();
@@ -381,11 +403,13 @@ function proveCmd(root, a) {
       liveRows.push(row);
     }
   }
-  if (run.error) failures.push(`the spec could not be run: ${run.error}`);
+  if (run.timedOut) failures.push(`the live run did not finish: ${run.error}; ${TIMEOUT_HINT}`);
+  else if (run.error) failures.push(`the spec could not be run: ${run.error}`);
 
   let seeded = null;
   if (a.seed && !run.error) {
-    seeded = biteCheck({ root, rel, record: after, green, runner, backupDir, max: a.seedMax });
+    seeded = biteCheck({ root, rel, record: after, green, runner, backupDir, max: a.seedMax, ...limits });
+    if (seeded.summary.timedOut) failures.push(`${seeded.summary.timedOut} seeded run(s) timed out, so they show nothing about their check; ${TIMEOUT_HINT}`);
     // a green test none of whose checks was shown to fail is not proved, unless the claims say why no failure can be induced
     for (const k of seeded.summary.notShown) {
       if (!green.has(k)) continue;
@@ -401,14 +425,15 @@ function proveCmd(root, a) {
     if (found.length) notes.push(`${found.length} presence check(s) were proved by changing the text or attribute value they find the element by, which holds only where the action brings that element up: ${found.join('; ')}`);
     const unseeded = seeded.tests.flatMap((t) => (green.has(t.key) ? t.checks.filter((c) => c.result === 'not-seeded').map((c) => `${t.key}: ${c.text} (${c.what})`) : []));
     if (unseeded.length) notes.push(`${unseeded.length} check(s) were not seeded and are the reviewer's to judge: ${unseeded.slice(0, 8).join('; ')}`);
-    if (!seeded.ok) failures.push(`a seeded wrong expectation did not turn its test red at the check: ${seeded.tests.flatMap((t) => t.checks.filter((c) => ['survives', 'red-elsewhere', 'no-result'].includes(c.result)).map((c) => `${t.key} ${c.result} (${c.text})`)).slice(0, 6).join('; ')}`);
+    const notRed = seeded.tests.flatMap((t) => t.checks.filter((c) => ['survives', 'red-elsewhere', 'no-result'].includes(c.result)).map((c) => `${t.key} ${c.result} (${c.text})`));
+    if (notRed.length) failures.push(`a seeded wrong expectation did not turn its test red at the check: ${notRed.slice(0, 6).join('; ')}`);
   }
   const proof = {
     'refactor-proof-version': 1, otherChanges: others, file: rel, was: was === rel ? null : was, base: pin.commit, objectId: git(root, 'hash-object', '--', path.join(root, rel)), provedAt: new Date().toISOString(),
     lint, comparison: result,
-    live: { runner, command: run.command, repeat: a.repeat, tests: liveRows, ok: !run.error && liveRows.every((r) => r.ok) },
-    seeded: seeded ? { ...seeded, ran: true } : { ran: false, ok: null, reason: a.seed ? 'the spec could not be run' : 'not run (--no-seed)', tests: [], summary: null },
-    flags: { repeat: a.repeat, seed: a.seed, seedMax: a.seedMax }, notes,
+    live: { runner, command: run.command, repeat: a.repeat, tests: liveRows, ok: !run.error && liveRows.every((r) => r.ok), ...(run.timedOut ? { timedOut: true, killed: !!run.killed } : {}) },
+    seeded: seeded ? { ...seeded, ran: true } : { ran: false, ok: null, reason: a.seed ? (run.timedOut ? 'the live run timed out' : 'the spec could not be run') : 'not run (--no-seed)', tests: [], summary: null },
+    flags: { repeat: a.repeat, seed: a.seed, seedMax: a.seedMax, runTimeout: limits.timeoutMs / 1000, runGrace: limits.graceMs / 1000 }, notes,
     failures, ok: failures.length === 0,
   };
   writeJson(path.resolve(root, a.out), proof);
