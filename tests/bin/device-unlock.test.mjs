@@ -29,6 +29,7 @@ if (args[0] === 'devices') { process.stdout.write('List of devices attached\\n' 
 if (args.includes('wm') && args.includes('size')) { process.stdout.write('Physical size: 1080x2400\\n'); process.exit(0); }
 if (args.includes('dumpsys')) { const locked = now() !== 'unlocked'; process.stdout.write('  isKeyguardShowing=' + locked + ' mDreamingLockscreen=false\\n'); process.exit(0); }
 if (args.includes('uiautomator')) {
+  fs.writeFileSync(state + '.uia', 'the UiAutomator2 session lost its UiAutomation connection');
   if (e.FAKE_ADB_NO_UIA) { process.stderr.write('ERROR: could not get idle state.\\n'); process.exit(1); }
   const pad = now() === 'pad' ? '<node resource-id="com.android.systemui:id/pinEntry" /><node resource-id="com.android.systemui:id/key1" text="1" />' : '<node resource-id="com.android.systemui:id/keyguard_clock_container" />';
   process.stdout.write('<?xml version="1.0"?><hierarchy rotation="0">' + pad + '</hierarchy>UI hierchary dumped to: /dev/tty\\n'); process.exit(0);
@@ -208,9 +209,44 @@ test('the documented onSessionStarted recipe runs: --no-install, and --serial on
     const [{ file, args }] = calls;
     assert.equal(file, 'npx');
     assert.deepEqual(args.slice(0, 2), ['--no-install', 'achilles-device-unlock']);
+    assert(args.includes('--no-ui-dump'), 'the hook runs during the session: no uiautomator dump');
     const o = parseArgs(args.slice(2)); // throws on a bare --serial, as the command would exit 2
     assert.equal(o.serial, serial ? serial : null, `ANDROID_SERIAL=${serial}`);
+    // the hook runs while the Appium session holds the device's one UiAutomation connection: the recipe's call must
+    // not run uiautomator, which would take that connection from UiAutomator2
+    const t = setup();
+    try {
+      const r = t.run(args.slice(2), serial === undefined ? {} : { ANDROID_SERIAL: serial });
+      assert.equal(r.status, 0, r.stderr);
+      assert(!fs.existsSync(path.join(t.root, 'state.uia')), 'no uiautomator dump during the session');
+      assert.equal(t.entries(), 1, 'one PIN entry');
+    } finally { t.done(); }
   }
+});
+
+test('--no-ui-dump: one swipe, no uiautomator, the PIN typed once; a swipe-unlock still types nothing', posix, () => {
+  let t = setup({ envFile: 'ANDROID_UNLOCK_PIN=111111\n' });
+  try {
+    const r = t.run(['--no-ui-dump']);
+    assert.equal(r.status, 1);
+    assert.equal(t.entries(), 1);
+    assert.equal(t.calls().filter((c) => /input swipe /.test(c.input)).length, 1, 'one swipe');
+    assert(!t.calls().some((c) => c.args.includes('uiautomator')), 'no uiautomator call');
+  } finally { t.done(); }
+  t = setup();
+  try {
+    const r = t.run(['--no-ui-dump'], { FAKE_ADB_SWIPE_UNLOCKS: '1' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(t.entries(), 0);
+  } finally { t.done(); }
+});
+
+test('an exported but empty ANDROID_SERIAL is ignored, like an empty PIN variable', posix, () => {
+  const t = setup();
+  try {
+    const r = t.run([], { ANDROID_SERIAL: '' });
+    assert.equal(r.status, 0, r.stderr);
+  } finally { t.done(); }
 });
 
 test('every documented call of an Achilles command runs the local one (npx --no-install)', () => {

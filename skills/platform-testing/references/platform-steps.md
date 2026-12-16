@@ -93,7 +93,8 @@ export const test = baseFixture(base, 'tests/platform/page-repository.json', {
   session: {
     onSessionStarted: async () => {
       const serial = process.env.ANDROID_SERIAL;
-      execFileSync('npx', ['--no-install', 'achilles-device-unlock', ...(serial ? ['--serial', serial] : [])], { stdio: 'inherit' });
+      // --no-ui-dump: the session's UiAutomator2 holds the device's one UiAutomation connection; a dump would take it
+      execFileSync('npx', ['--no-install', 'achilles-device-unlock', '--no-ui-dump', ...(serial ? ['--serial', serial] : [])], { stdio: 'inherit' });
     },
   },
 });

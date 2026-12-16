@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // device-unlock.mjs — unlock a locked Android test device with the PIN from the project's .env.
 //
-//   npx --no-install achilles-device-unlock [--serial <id>] [--var <ENV_NAME>] [--env-file <path>] [--check] [--json]
+//   npx --no-install achilles-device-unlock [--serial <id>] [--var <ENV_NAME>] [--env-file <path>] [--no-ui-dump] [--check] [--json]
+//
+// --no-ui-dump: never run `uiautomator dump` to look for the PIN pad. Use it while an Appium session is up (the
+// fixture's onSessionStarted): Android allows one UiAutomation client, and a dump can take it from UiAutomator2.
 //
 // A real phone locks itself when idle, and a locked phone blocks every platform run and inspection. This talks to
 // the device over adb, not through Appium, so the PIN never passes through a WebDriver request (Appium logs request
@@ -18,7 +21,7 @@
 // $ANDROID_HOME/platform-tools/adb (or $ANDROID_SDK_ROOT, or the SDK's default folder), else adb on PATH.
 //
 // Exit codes: 0 unlocked (or was not locked) · 1 still locked after entering the PIN · 2 usage error ·
-// 3 missing adb, device or PIN. --check only reports the lock state (0 unlocked, 1 locked) and needs no PIN.
+// 3 missing adb, device or PIN (or adb could not swipe). --check only reports the lock state (0 unlocked, 1 locked) and needs no PIN.
 // iOS passcodes cannot be entered by automation; this is Android only.
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -26,10 +29,10 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { projectRoot } from './lib/project-root.mjs';
 
-const USAGE = 'usage: achilles-device-unlock [--serial <id>] [--var <ENV_NAME>] [--env-file <path>] [--check] [--json]';
+const USAGE = 'usage: achilles-device-unlock [--serial <id>] [--var <ENV_NAME>] [--env-file <path>] [--no-ui-dump] [--check] [--json]';
 
 export function parseArgs(argv) {
-  const o = { serial: null, varName: 'ANDROID_UNLOCK_PIN', envFile: null, check: false, json: false };
+  const o = { serial: null, varName: 'ANDROID_UNLOCK_PIN', envFile: null, check: false, json: false, uiDump: true };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     const val = () => { const v = argv[++i]; if (v === undefined || v.startsWith('--')) throw new UsageError(`${a} needs a value`); return v; };
@@ -37,6 +40,7 @@ export function parseArgs(argv) {
     else if (a === '--var') { o.varName = val(); if (!/^[A-Z][A-Z0-9_]*$/.test(o.varName)) throw new UsageError(`--var takes an UPPER_CASE variable name, not "${o.varName}"`); }
     else if (a === '--env-file') o.envFile = val();
     else if (a === '--check') o.check = true;
+    else if (a === '--no-ui-dump') o.uiDump = false;
     else if (a === '--json') o.json = true;
     else if (a === '-h' || a === '--help') o.help = true;
     else throw new UsageError(`unknown argument ${a}`);
@@ -92,7 +96,8 @@ export function deviceUnlock({ argv = [], env = process.env, root = projectRoot(
   const listed = adbRun(['devices']);
   if (listed.error || listed.status !== 0) return fail(3, `adb is not available (${listed.error?.code ?? `exit ${listed.status}`}); set ANDROID_HOME or ADB.`);
   const attached = String(listed.stdout).split('\n').slice(1).map((l) => l.trim().split(/\s+/)).filter((p) => p[1] === 'device').map((p) => p[0]);
-  const serial = o.serial ?? env.ANDROID_SERIAL ?? (attached.length === 1 ? attached[0] : null);
+  // an exported but empty ANDROID_SERIAL counts as unset
+  const serial = o.serial || env.ANDROID_SERIAL || (attached.length === 1 ? attached[0] : null);
   if (!serial) return fail(3, attached.length ? `${attached.length} devices are connected; name one with --serial or ANDROID_SERIAL.` : 'No Android device is connected.');
   if (!attached.includes(serial)) return fail(3, `Device ${serial} is not connected (or not authorised for adb).`);
 
@@ -121,13 +126,16 @@ export function deviceUnlock({ argv = [], env = process.env, root = projectRoot(
 
   // The swipe is retried when the pad did not come up (nothing typed yet, so nothing lost). The PIN is typed at most
   // once: a second entry of a wrong PIN is a second failed attempt toward the device's lockout.
+  // Without the pad probe (--no-ui-dump) there is one swipe with the longer wait, then the PIN once.
   let pad = null;
-  for (const wait of [1000, 2000]) {
+  for (const wait of o.uiDump ? [1000, 2000] : [2000]) {
     const swiped = shell(`input keyevent KEYCODE_WAKEUP\nsleep 0.6\ninput swipe ${x} ${from} ${x} ${to} 250\nexit\n`);
-    if (swiped.status !== 0) return fail(1, `Swiping to the PIN pad on ${serial} failed: ${mask(swiped.stderr).trim().slice(0, 200)}`, { serial, locked: true });
+    if (swiped.status !== 0) return fail(3, `Swiping to the PIN pad on ${serial} failed: ${mask(swiped.stderr).trim().slice(0, 200)}`, { serial, locked: true });
     // the swipe alone may unlock (no secure lock, a trusted place or face): then no PIN is typed, so none can go
     // into the launcher
     if (!lockedAfter(wait)) return unlocked(`${serial} unlocked (no PIN needed).`);
+    if (!o.uiDump) break;
+    // best effort: AOSP keyguard ids; an OEM pad, an animating screen or a failed dump reads as not-shown or unknown
     pad = pinPadShowing(adbRun(['-s', serial, 'shell', 'uiautomator', 'dump', '/dev/tty']));
     if (pad !== false) break; // the pad is up, or the screen cannot be read: type once
   }

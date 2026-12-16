@@ -95,7 +95,7 @@ npx --no-install achilles-device-unlock --serial <udid> [--var <UNLOCK_VAR>]
 - It reads the PIN from the environment, else the project's `.env`, and types it on the device over adb (on adb's
   stdin, never on a command line). The PIN never goes through Appium, so no WebDriver request or server log carries
   it, and the expert never sees, types or writes it.
-- Exit `0`: unlocked, or was not locked. Exit `1`: still locked (a wrong PIN). Exit `3`: no adb, no device, or no PIN.
+- Exit `0`: unlocked, or was not locked. Exit `1`: still locked (a wrong PIN). Exit `3`: no adb, no device, no PIN, or adb could not swipe.
   Anything but `0` is an environment state: hand back `BLOCKED` with the output (§9), never a retry loop.
   `--check` reports the state without unlocking.
 - The `<udid>` is the capabilities file's `appium:udid`.
