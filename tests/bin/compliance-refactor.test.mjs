@@ -599,6 +599,17 @@ test('compare: two identical old checks take two claims, one each; a claim may n
   // with lines, each claim answers for its own line, whatever order the claims are written in
   const lined = cmp(old, neu, { claims: { checks: [claim(after[1], { line: before[1].line }), claim(after[0], { line: before[0].line })] } });
   assert.deepEqual(kinds(lined), [], JSON.stringify(lined.problems));
-  // one claim still answers for one check only: the other old check meets the other new check unclaimed
-  assert.deepEqual(kinds(cmp(old, neu, { claims: { checks: [claim(after[0])] } })), ['check-changed']);
+  // one claim still answers for one check only: the other old check is told it needs its own
+  assert.deepEqual(kinds(cmp(old, neu, { claims: { checks: [claim(after[0])] } })), ['claim-refused']);
+  // where the new checks are identical too, the second old check is told it needs its own claim
+  const same = T("  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');\n  await steps.click('pay', 'CartPage');\n  await steps.verifyText('total', 'CartPage', '12.00');");
+  const sameAfter = record(same).tests[0].entries.filter((e) => e.type === 'check').map((c) => c.text);
+  const one = cmp(old, same, { claims: { checks: [claim(sameAfter[0])] } });
+  assert.deepEqual(kinds(one), ['claim-refused']);
+  assert.match(one.problems[0].detail, /needs its own claim/);
+  // an extra claim, or one with a wrong line, answers no old check and is reported unused
+  const extra = cmp(old, neu, { claims: { checks: [claim(after[0]), claim(after[1]), claim(after[1], { line: 999 })] } });
+  assert.deepEqual(kinds(extra), [], JSON.stringify(extra.problems));
+  assert.equal(extra.claims.unused.length, 1, JSON.stringify(extra.claims.unused));
+  assert.match(extra.claims.unused[0], /line 999/);
 });
