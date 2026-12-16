@@ -93,8 +93,15 @@ npx achilles-caption <captions.json> --check            # validate only
   the rest.
 - **Footage unchanged, checked:** the manifest's `checks.footageUnchanged` compares a hash of the video
   stream in both files. Cite the captioned file only when `status` is `ok`.
+- **Every step on screen, checked:** a step that starts after the recording ends, or so late that the
+  closing caption already covers it (or at the same time as the next step), has no time of its own. It is
+  never dropped silently: the manifest lists it under `warnings`, `checks.everyStepShown` is false, the
+  status is `failed` and the command exits 1. Stop the recording later (the recipe waits 4 s after the last
+  step), or fix the step times.
 - The caption rules above apply as written: the ticket's steps and words, numbered from 1, up to about
-  30 words, never a `${env:…}` value.
+  30 words, never a `${env:…}` value (refused in the title, every caption and the closing). ANSI colour
+  codes, such as those in a Playwright error message, are stripped, and blank lines are collapsed so a
+  caption stays one cue.
 
 ## Routes: a stand-in for a service
 

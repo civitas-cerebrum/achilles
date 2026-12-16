@@ -24,9 +24,14 @@
 // each step until the next one; Expected and Actual over the last `closingMs` (default 4 s) of the
 // recording, never before the last step has had 1.5 s. Captions are numbered "Step N:" unless they already
 // start with "Step"; a caption repeated from the step before continues its cue. A ${env:NAME} placeholder in
-// a caption is refused: a caption is read by people the run's secrets are not for.
+// the title, a caption or the closing is refused: a caption is read by people the run's secrets are not for.
+// ANSI colour codes (a Playwright error message) are stripped and blank lines collapsed, so a cue is one block.
 //
-// Exit 0 written and both checks passed; 1 written but a check failed; 2 bad input or no ffmpeg.
+// A STEP WITH NO TIME ON SCREEN. A step that starts at or after the closing caption (after the end of the
+// recording, or in its last moments) would have no cue. It is never dropped silently: the manifest lists it in
+// `warnings`, `checks.everyStepShown` is false, and the run fails (exit 1), since the evidence would not show it.
+//
+// Exit 0 written and every check passed; 1 written but a check failed; 2 bad input or no ffmpeg.
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -55,12 +60,26 @@ export function checkCaptions(c) {
     if (i && s.atMs < c.steps[i - 1].atMs) out.push(`/steps/${i}/atMs is earlier than the step before`);
     if (/\$\{env:/.test(s.caption)) out.push(`/steps/${i}/caption uses \${env:…}: a caption never carries a secret`);
   });
-  for (const k of ['title']) if (/\$\{env:/.test(c[k])) out.push(`/${k} uses \${env:…}`);
+  if (/\$\{env:/.test(c.title)) out.push('/title uses ${env:…}: a caption never carries a secret');
+  for (const k of ['expected', 'actual']) if (/\$\{env:/.test(c.closing[k])) out.push(`/closing/${k} uses \${env:…}: a caption never carries a secret`);
   return out;
 }
 
+// ANSI escape sequences (colour, cursor, OSC links), as a Playwright error message carries them.
+const ANSI = /\u001b(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[@-Z\\-_])/g;
+/** Caption text as it is shown: no ANSI codes, CR and CRLF as LF, no blank or whitespace-only line. */
+export const cleanText = (t) => String(t).replace(ANSI, '').replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim()).join('\n');
+
 /** Builds the cues (ms) for a recording of `durationMs`. */
 export function buildCues(c, durationMs) {
+  return layoutCues(c, durationMs).cues;
+}
+
+/**
+ * The cues (ms) for a recording of `durationMs`, and the steps that got none: a step starting at or after the
+ * closing caption (after the end of the recording, or in its last moments) has no time on screen.
+ */
+export function layoutCues(c, durationMs) {
   const closingMs = c.closingMs ?? 4000;
   // numbering as achilles-video does it: a caption that does not start with "Step" gets the next number
   let n = 0; let prev;
@@ -69,23 +88,26 @@ export function buildCues(c, durationMs) {
     if (s.caption === prev) continue; // a repeated caption continues its cue
     prev = s.caption;
     n += 1;
-    steps.push({ atMs: s.atMs, text: /^step\b/i.test(s.caption) ? s.caption : `Step ${n}: ${s.caption}` });
+    const caption = cleanText(s.caption);
+    steps.push({ atMs: s.atMs, text: /^step\b/i.test(caption) ? caption : `Step ${n}: ${caption}` });
   }
   const label = c.label === 'discovery' ? 'Discovery walk (not the run)' : 'Recording of the run';
   // The title has the screen to itself when step 1 starts at least TITLE_MIN_MS in; otherwise it heads step 1's cue, so
   // no step is delayed or shortened for it (footage is never paused or cut to make room).
   const titleAlone = steps[0].atMs >= TITLE_MIN_MS;
-  const head = `${c.title}\n${label}`;
+  const head = `${cleanText(c.title)}\n${label}`;
   const last = steps.at(-1);
   const closingStart = Math.min(Math.max(durationMs - closingMs, last.atMs + STEP_MIN_MS), Math.max(durationMs - 500, 0));
-  const cues = titleAlone ? [{ startMs: 0, endMs: steps[0].atMs, text: head }] : [];
+  const cues = titleAlone && closingStart > 0 ? [{ startMs: 0, endMs: Math.min(steps[0].atMs, closingStart), text: head }] : [];
+  const dropped = [];
   steps.forEach((s, i) => {
     const start = i === 0 && !titleAlone ? 0 : s.atMs;
     const end = Math.min(i + 1 < steps.length ? steps[i + 1].atMs : closingStart, closingStart);
     if (end > start) cues.push({ startMs: start, endMs: end, text: i === 0 && !titleAlone ? `${head}\n${s.text}` : s.text });
+    else dropped.push({ text: s.text, atMs: s.atMs, closingStartMs: closingStart, ...(s.atMs < closingStart && { sameTimeAsNext: true }) });
   });
-  cues.push({ startMs: closingStart, endMs: durationMs, text: `Expected: ${c.closing.expected}\nActual: ${c.closing.actual}` });
-  return cues;
+  cues.push({ startMs: closingStart, endMs: durationMs, text: `Expected: ${cleanText(c.closing.expected)}\nActual: ${cleanText(c.closing.actual)}` });
+  return { cues, dropped };
 }
 
 const stamp = (ms) => {
@@ -94,7 +116,8 @@ const stamp = (ms) => {
 };
 /** The cues as a WebVTT document. */
 export function toVtt(cues) {
-  return `WEBVTT\n\n${cues.map((q, i) => `${i + 1}\n${stamp(q.startMs)} --> ${stamp(q.endMs)}\n${q.text.replace(/-->/g, '->')}\n`).join('\n')}`;
+  // a blank line ends a cue in WebVTT, so the text never carries one
+  return `WEBVTT\n\n${cues.map((q, i) => `${i + 1}\n${stamp(q.startMs)} --> ${stamp(q.endMs)}\n${cleanText(q.text).replace(/-->/g, '->')}\n`).join('\n')}`;
 }
 
 function ffmpegBinary() {
@@ -119,12 +142,17 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   const dur = durationMs(ffmpeg, recording);
   if (!dur) throw Object.assign(new Error(`${recording} is not a readable video`), { exit: 2 });
   mkdirSync(dir, { recursive: true });
-  const cues = buildCues(captions, dur);
+  const { cues, dropped } = layoutCues(captions, dur);
   writeFileSync(files.vtt, toVtt(cues));
   // the video (and any audio) only: Android's screenrecord adds empty metadata data streams an mp4 cannot carry over
   const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-i', files.vtt, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text',
-    '-metadata:s:s:0', 'language=eng', '-disposition:s:0', 'default', '-metadata', `title=${captions.title}`, files.mp4]);
+    '-metadata:s:s:0', 'language=eng', '-disposition:s:0', 'default', '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
   const manifest = { recording: resolve(recording), durationMs: dur, title: captions.title, label: captions.label ?? 'run', cues, vtt: files.vtt, mp4: null, checks: {} };
+  if (dropped.length) {
+    manifest.warnings = dropped.map((x) => (x.sameTimeAsNext
+      ? `${x.text} starts at ${x.atMs} ms, the same time as the step after it: it is not shown`
+      : `${x.text} starts at ${x.atMs} ms, at or after the closing caption (${x.closingStartMs} ms): it is not shown`));
+  }
   if (mux.status !== 0) {
     manifest.checks.mux = (mux.stderr ?? '').split('\n')[0];
   } else {
@@ -143,7 +171,8 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     const streams = run(ffmpeg, ['-hide_banner', '-i', files.mp4]).stderr ?? '';
     manifest.checks.captionTrack = /Subtitle: mov_text.*\(default\)/.test(streams);
   }
-  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageUnchanged && manifest.checks.captionTrack ? 'ok' : 'failed';
+  manifest.checks.everyStepShown = dropped.length === 0;
+  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageUnchanged && manifest.checks.captionTrack && manifest.checks.everyStepShown ? 'ok' : 'failed';
   writeFileSync(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
@@ -164,7 +193,8 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
   try {
     const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force') });
-    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage unchanged: ${m.checks.footageUnchanged}, decoded: ${m.checks.decoded}, caption track: ${m.checks.captionTrack}`);
+    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage unchanged: ${m.checks.footageUnchanged}, decoded: ${m.checks.decoded}, caption track: ${m.checks.captionTrack}, every step shown: ${m.checks.everyStepShown}`);
+    for (const w of m.warnings ?? []) err(`warning: ${w}`);
     return m.status === 'ok' ? 0 : 1;
   } catch (e) { err(e.message); return e.exit ?? 2; }
 }
