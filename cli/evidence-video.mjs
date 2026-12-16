@@ -31,7 +31,7 @@
 // check of each video file. Exit 0 when every step ran and every expectation was evaluated; 1 when a
 // step failed (the video is still finished, ending on the failure); 2 for a storyboard that does not
 // validate or an unusable environment.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -113,6 +113,9 @@ function repository(file) {
   return map;
 }
 
+// A page-repository entry may match a name or text by pattern: { "regex": "...", "flags": "i" }.
+export const matcher = v => (v && typeof v === 'object' && typeof v.regex === 'string' ? new RegExp(v.regex, v.flags ?? '') : v);
+
 function locate(page, target, repo, sub = v => v) {
   let t = Object.fromEntries(Object.entries(target).map(([k, v]) => [k, typeof v === 'string' ? sub(v) : v]));
   if (t.page !== undefined) {
@@ -122,6 +125,7 @@ function locate(page, target, repo, sub = v => v) {
     if (t.exact === undefined && target.exact !== undefined) t.exact = target.exact;
   }
   const exact = t.exact === true || t.exact === 'true';
+  for (const k of ['name', 'text', 'label', 'placeholder']) if (t[k] !== undefined) t[k] = matcher(t[k]);
   let loc;
   // Targets are looked up inside <body>, so the caption on <html> can never be matched or clicked.
   const root = page.locator('body');
@@ -441,7 +445,9 @@ export async function play(file, { headed = false, force = false, env = process.
   return { code: bad ? 1 : 0, manifest };
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+// npx runs a bin through a symlink in node_modules/.bin: compare real paths, or the command silently does nothing
+const realOf = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+const isMain = !!process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url));
 if (isMain) {
   const args = process.argv.slice(2);
   if (args.includes('--help') || args.includes('-h')) {

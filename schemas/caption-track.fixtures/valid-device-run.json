@@ -1,0 +1,9 @@
+{
+  "title": "ABC-512: PayPal is offered at checkout on Android",
+  "steps": [
+    { "caption": "Step 1: open the app signed in as the test account", "atMs": 0 },
+    { "caption": "Step 2: open the basket and tap Checkout", "atMs": 4200 },
+    { "caption": "Step 3: open payment methods; PayPal is listed under Cards", "atMs": 9100 }
+  ],
+  "closing": { "expected": "PayPal is offered as a payment method.", "actual": "PayPal is listed and selectable." }
+}

@@ -34,15 +34,46 @@ class AchillesReporter {
     this.stream = this.options.stream || process.stdout;
     this.guard = createGuard(this.options.write);
     this.enabled = this.env.ACHILLES_REPORTER !== 'off';
-    this.retain = intFromEnv(this.env, 'ACHILLES_ARTIFACT_RETAIN', 5);
-    this.maxBytes = intFromEnv(this.env, 'ACHILLES_ARTIFACT_MAX_MB', 512) * 1024 * 1024;
+    this.notes = [];
+    // Config options first (reporter: [['@civitas-cerebrum/achilles/reporter', { archive: 'all', retain: 30 }]]),
+    // then the environment, then the defaults. A value that does not read falls back to the default with a note
+    // in the summary, never to something that switches a safeguard off (maxMb: 'x' once disabled the budget).
+    this.retain = this.setting('retain', 'ACHILLES_ARTIFACT_RETAIN', 5, 'a whole number of runs, 0 or more', (v) => {
+      const n = typeof v === 'string' && /^\d+$/.test(v.trim()) ? Number(v) : v;
+      return Number.isInteger(n) && n >= 0 ? n : undefined;
+    });
+    this.maxBytes = this.setting('maxMb', 'ACHILLES_ARTIFACT_MAX_MB', 512, 'a number of megabytes, 0 or more', (v) => {
+      const n = typeof v === 'string' && /^\d+(\.\d+)?$/.test(v.trim()) ? Number(v) : v;
+      return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : undefined;
+    }) * 1024 * 1024;
+    // 'failures' (default): the attempts that did not end as expected. 'all': every attempt that ran, so the
+    // videos and traces of passing tests survive Playwright clearing test-results/ and the HTML report.
+    this.archiveAll = this.setting('archive', 'ACHILLES_ARCHIVE', 'failures', "'failures' or 'all'", (v) => {
+      const m = typeof v === 'string' ? v.trim().toLowerCase() : undefined;
+      return m === 'failures' || m === 'all' ? m : undefined;
+    }) === 'all';
     this.slowestCount = this.options.slowest !== undefined ? this.options.slowest : intFromEnv(this.env, 'ACHILLES_REPORTER_SLOWEST', 3);
     // Naming the three slowest tests in a suite where the slowest takes 5ms is
     // noise; the section earns its place only once a test is actually slow.
     this.slowMs = this.options.slowMs !== undefined ? this.options.slowMs : intFromEnv(this.env, 'ACHILLES_REPORTER_SLOW_MS', 1000);
     this.tests = new Map();
     this.archive = null;
-    this.notes = [];
+  }
+
+  /**
+   * One archive setting: the reporter option, else the environment variable, else the default. A value given
+   * but not readable by `parse` (which returns undefined for it) falls back to the default and leaves a note.
+   */
+  setting(option, envName, fallback, expected, parse) {
+    const fromOption = this.options[option] !== undefined;
+    const fromEnv = !fromOption && this.env[envName] !== undefined && this.env[envName] !== '';
+    if (!fromOption && !fromEnv) return fallback;
+    const raw = fromOption ? this.options[option] : this.env[envName];
+    const value = parse(raw);
+    if (value !== undefined) return value;
+    const shown = typeof raw === 'string' ? JSON.stringify(raw.slice(0, 40)) : String(raw);
+    this.notes.push(`${fromOption ? `reporter option ${option}` : envName} ${shown} is not ${expected}; using the default (${fallback})`);
+    return fallback;
   }
 
   // Honest: the summary is the only thing written, and only when enabled.
@@ -58,7 +89,7 @@ class AchillesReporter {
       this.root = projectRoot(config, process.cwd());
       this.totalTests = suite && typeof suite.allTests === 'function' ? suite.allTests().length : 0;
       if (this.retain > 0) {
-        this.archive = new RunArchive(this.root, { maxBytes: this.maxBytes });
+        this.archive = new RunArchive(this.root, { maxBytes: this.maxBytes, mode: this.archiveAll ? 'all-evidence' : 'failure-evidence' });
       }
       const priors = history.read(this.root);
       this.priors = history.byTest(priors.entries);
@@ -94,7 +125,7 @@ class AchillesReporter {
 
       // Copy now — before the next attempt reuses the directory, before the
       // run ends, and regardless of how Playwright was invoked.
-      if (this.archive && isEvidenceWorthy(result, test.expectedStatus)) {
+      if (this.archive && (this.archiveAll ? result.status !== 'skipped' : isEvidenceWorthy(result, test.expectedStatus))) {
         this.archive.recordAttempt({
           testId: key,
           title: entry.title,
