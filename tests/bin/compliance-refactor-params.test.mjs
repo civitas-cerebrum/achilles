@@ -20,9 +20,11 @@ export function nested(name) { expect([1].map((name) => name + 1)).toEqual([2]);
 export async function withApi(api, body) { const client = { token: api.token }; return body(client); }
 export function spreadh(x, y) { expect(y.status).toBe(201); }
 export function pollh(r) { return expect.poll((r) => r.status).toBe(200); }
+export function destructure(probe) { [probe] = [probe.body]; expect(probe.status).toBe(204); }
+export function pollLocal(probe) { return expect.poll(() => { const probe = mk(); return probe.status; }).toBe(1); }
 `;
 const rec = (body) => {
-  const files = { 'tests/e2e/fixtures/base.ts': FIX, 'tests/e2e/fixtures/h.ts': HELP, 'tests/e2e/page-repository.json': '{"pages":[]}', 'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectForbidden, expectStatus, shadow, reassign, shorthand, nested, withApi, spreadh, pollh } from './fixtures/h';\ntest('A-0001 · t', async ({ api }) => {\n  const res = await api.get('/x');\n${body}\n});\n` };
+  const files = { 'tests/e2e/fixtures/base.ts': FIX, 'tests/e2e/fixtures/h.ts': HELP, 'tests/e2e/page-repository.json': '{"pages":[]}', 'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectForbidden, expectStatus, shadow, reassign, shorthand, nested, withApi, spreadh, pollh, destructure, pollLocal } from './fixtures/h';\ntest('A-0001 · t', async ({ api }) => {\n  const res = await api.get('/x');\n${body}\n});\n` };
   return new Extractor({ root: '/tmp', read: (p) => files[p] ?? null }).record('tests/e2e/a.spec.ts');
 };
 const checks = (r) => r.tests[0].entries.filter((e) => e.type === 'check').map((c) => c.text);
@@ -57,4 +59,7 @@ test('a helper parameter given an expression reads as the caller wrote it', () =
   assert.deepEqual(checks(rec('  const xs = [res, res];\n  spreadh(...xs, res.body);')), ['expect== expr:y.status toBe(201)']);
   // a function given whole keeps its own parameter's name
   assert.match(checks(rec('  pollh(res);'))[0], /\(r\) => r\.status/);
+  // a parameter reassigned through a pattern keeps its name; a name a whole function declares for itself is its own
+  assert.deepEqual(checks(rec('  destructure(res);')), ['expect== expr:probe.status toBe(204)']);
+  assert.match(checks(rec('  pollLocal(res);'))[0], /const probe = mk\(\); return probe\.status;/);
 });

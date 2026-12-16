@@ -119,17 +119,30 @@ class Scope {
   }
 }
 
-/** Whether the function assigns to the name (`name = …`, `name++`) in its own body. */
+/** Whether the function assigns to the name in its own body (any form: `=`, a pattern, `for … in`); read once per function. */
+const ASSIGNED = new WeakMap();
 function reassigns(fnNode, name) {
-  let found = false;
+  if (!ASSIGNED.has(fnNode)) ASSIGNED.set(fnNode, assignedNames({ type: 'File', program: fnNode.body }));
+  return ASSIGNED.get(fnNode).has(name);
+}
+
+/** The names a function's body declares for itself (variables, catch parameters, loop heads, functions, classes). */
+const DECLARED = new WeakMap();
+function declaredNames(fnNode) {
+  if (DECLARED.has(fnNode)) return DECLARED.get(fnNode);
+  const out = new Set();
   const walk = (n) => {
-    if (found || !n || typeof n !== 'object') return;
+    if (!n || typeof n !== 'object') return;
     if (Array.isArray(n)) { n.forEach(walk); return; }
-    if ((n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === name) || (n.type === 'UpdateExpression' && n.argument.type === 'Identifier' && n.argument.name === name)) { found = true; return; }
+    if (n.type === 'VariableDeclarator') patternNames(n.id).forEach((x) => out.add(x));
+    if (n.type === 'CatchClause' && n.param) patternNames(n.param).forEach((x) => out.add(x));
+    if ((n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') && n.id) out.add(n.id.name);
+    if (FUNCTION_NODES.has(n.type) && n !== fnNode) n.params.forEach((p) => patternNames(p).forEach((x) => out.add(x)));
     for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') walk(v);
   };
   walk(fnNode.body);
-  return found;
+  DECLARED.set(fnNode, out);
+  return out;
 }
 
 /** A plain name or a property chain of names (`res`, `res.body`, `probes.read`, `res?.json`): no call, no computed key. */
@@ -156,7 +169,7 @@ function variableRefs(node, out = [], parent = null, key = null) {
   if (parent && FUNCTION_NODES.has(node.type)) return out;
   // a function given whole: its own parameters are bindings, and a name they shadow is theirs inside it
   if (!parent && FUNCTION_NODES.has(node.type)) {
-    const own = new Set(node.params.flatMap((p) => patternNames(p)));
+    const own = new Set([...node.params.flatMap((p) => patternNames(p)), ...declaredNames(node)]);
     return variableRefs(node.body, [], node, 'body').filter((r) => !own.has(r.node.name));
   }
   for (const [k, v] of Object.entries(node)) {
@@ -558,7 +571,7 @@ export class Extractor {
       const v = args[i]; const an = unwrap(argNodes[i]);
       // after a spread the arguments no longer line up with the parameters
       if (spreadAt >= 0 && spreadAt <= i) return;
-      if (p.type !== 'Identifier' || !an || !isChain(an) || reassigns(f.node, p.name) || !v || isStatic(v) || ['fn', 'loc', 'page', 'steps', 'stepsEl', 'inst', 'cls'].includes(v.t)) return;
+      if (p.type !== 'Identifier' || !an || !isChain(an) || !v || isStatic(v) || ['fn', 'loc', 'page', 'steps', 'stepsEl', 'inst', 'cls'].includes(v.t) || reassigns(f.node, p.name)) return;
       const text = this.src(cx, an);
       if (text !== p.name) (scope.aliases || (scope.aliases = new Map())).set(p.name, text);
     });
