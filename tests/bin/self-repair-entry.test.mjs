@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,10 +14,12 @@ const CLI = fileURLToPath(new URL('../../cli/self-repair.mjs', import.meta.url))
 test('run through a symlink (as npx runs node_modules/.bin), --help prints the usage', () => {
   const d = mkdtempSync(join(tmpdir(), 'sr-link-'));
   const link = join(d, 'achilles-self-repair');
-  symlinkSync(CLI, link);
-  const r = spawnSync(process.execPath, [link, '--help'], { encoding: 'utf8', timeout: 30000 });
-  assert.equal(r.status, 0);
-  assert.match(r.stdout + r.stderr, /--baseline-runs/);
+  try {
+    symlinkSync(CLI, link);
+    const r = spawnSync(process.execPath, [link, '--help'], { encoding: 'utf8', timeout: 30000 });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout + r.stderr, /--baseline-runs/);
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
 test('run directly, --help prints the usage', () => {

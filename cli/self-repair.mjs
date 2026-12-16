@@ -1004,7 +1004,8 @@ export { collectResults, classify, redFiles, isKnownDefect, buildReport, renderM
 
 // Only drive the pipeline when invoked as the bin — importing this module
 // (tests, tooling) must not start a suite run.
-// npx runs a bin through a symlink in node_modules/.bin: compare real paths, or the command silently does nothing.
+// npx runs a bin through a symlink in node_modules/.bin: compare real paths (as compliance-refactor and spec-lint do),
+// or the command silently does nothing.
 const realOf = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
 const invokedAsBin = !!process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url));
 if (invokedAsBin) main().catch((err) => fail(err.stack ?? String(err)));
