@@ -109,8 +109,81 @@ class Scope {
   has(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return true; return false; }
   set(name, v) { this.vars.set(name, v); }
   assign(name, v) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); return; } this.vars.set(name, v); }
+  /** The caller's text for a parameter (set when a helper is called with an expression), where `name` is that parameter. */
+  alias(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.aliases ? s.aliases.get(name) : undefined; return undefined; }
+  aliasNames() {
+    if (this.names !== undefined && this.namesAt === (this.aliases ? this.aliases.size : 0)) return this.names;
+    const out = this.parent ? [...this.parent.aliasNames()] : [];
+    if (this.aliases) out.push(...this.aliases.keys());
+    this.namesAt = this.aliases ? this.aliases.size : 0;
+    return (this.names = out);
+  }
   /** The element read a variable was declared from (`const v = (await el.textContent()) ?? ''`), where `name` is it. */
   origin(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.origins ? s.origins.get(name) : undefined; return undefined; }
+}
+
+/** Whether the function assigns to the name in its own body (any form: `=`, a pattern, `for … in`); read once per function. */
+const ASSIGNED = new WeakMap();
+function reassigns(fnNode, name) {
+  if (!ASSIGNED.has(fnNode)) ASSIGNED.set(fnNode, assignedNames({ type: 'File', program: fnNode.body }));
+  return ASSIGNED.get(fnNode).has(name);
+}
+
+/** The names a function's body declares for itself (variables, catch parameters, loop heads, functions, classes). */
+const DECLARED = new WeakMap();
+function declaredNames(fnNode) {
+  if (DECLARED.has(fnNode)) return DECLARED.get(fnNode);
+  const out = new Set();
+  const walk = (n) => {
+    if (!n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if (n.type === 'VariableDeclarator') patternNames(n.id).forEach((x) => out.add(x));
+    if (n.type === 'CatchClause' && n.param) patternNames(n.param).forEach((x) => out.add(x));
+    if ((n.type === 'FunctionDeclaration' || n.type === 'ClassDeclaration') && n.id) out.add(n.id.name);
+    // a nested function's names are its own: no reference to them is read there (variableRefs stops at it)
+    if (FUNCTION_NODES.has(n.type) && n !== fnNode) return;
+    for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') walk(v);
+  };
+  walk(fnNode.body);
+  DECLARED.set(fnNode, out);
+  return out;
+}
+
+/** A plain name or a property chain of names (`res`, `res.body`, `probes.read`, `res?.json`): no call, no computed key. */
+function isChain(n) {
+  if (n.type === 'Identifier') return true;
+  if ((n.type === 'MemberExpression' || n.type === 'OptionalMemberExpression') && !n.computed) return isChain(n.object);
+  return false;
+}
+
+/**
+ * The identifiers of an expression that refer to a variable: not a property name, an object key, a binding (a
+ * declared name, a label) or anything inside a nested function (whose own parameters may shadow it). A shorthand
+ * property's value comes with `shorthand` set, so it can be written out as `key: value`.
+ */
+const FUNCTION_NODES = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration', 'ObjectMethod', 'ClassMethod', 'ClassPrivateMethod']);
+function variableRefs(node, out = [], parent = null, key = null) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const n of node) variableRefs(n, out, parent, key); return out; }
+  if (node.type === 'Identifier') {
+    const shorthand = parent && parent.type === 'ObjectProperty' && parent.shorthand && key === 'value';
+    out.push(shorthand ? { node, shorthand: true } : { node });
+    return out;
+  }
+  if (parent && FUNCTION_NODES.has(node.type)) return out;
+  // a function given whole: its own parameters are bindings, and a name they shadow is theirs inside it
+  if (!parent && FUNCTION_NODES.has(node.type)) {
+    const own = new Set([...node.params.flatMap((p) => patternNames(p)), ...declaredNames(node), ...(node.id ? [node.id.name] : [])]);
+    return variableRefs(node.body, [], node, 'body').filter((r) => !own.has(r.node.name));
+  }
+  for (const [k, v] of Object.entries(node)) {
+    if (k === 'loc' || k === 'start' || k === 'end' || k === 'extra' || k === 'leadingComments' || k === 'trailingComments' || k === 'typeAnnotation' || k === 'returnType' || k === 'typeParameters' || k === 'typeArguments' || k === 'label') continue;
+    if ((node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression') && k === 'property' && !node.computed) continue;
+    if ((node.type === 'ObjectProperty' || node.type === 'ObjectMethod') && k === 'key' && !node.computed) continue;
+    if ((node.type === 'VariableDeclarator' && k === 'id') || (node.type === 'CatchClause' && k === 'param') || node.type === 'MetaProperty') continue;
+    if (v && typeof v === 'object') variableRefs(v, out, node, k);
+  }
+  return out;
 }
 
 /**
@@ -256,7 +329,23 @@ export class Extractor {
     return { mod, scope, record, out: [], guards: [], via: [], stack: [], cbs: [], pos: { site: null }, spec: mod.rel, thisVal: undefined, repoPath, modifiers: [] };
   }
 
-  src(cx, node) { return cx.mod.text.slice(node.start, node.end).replace(/\s+/g, ' '); }
+  /**
+   * The source of an expression, with a helper's parameters written as the caller's arguments: `probe.status` in
+   * `expectForbidden(probe)` called as `expectForbidden(res)` reads `res.status`, the same check as one written inline.
+   */
+  src(cx, node) {
+    const text = cx.mod.text.slice(node.start, node.end);
+    const names = cx.scope ? cx.scope.aliasNames() : [];
+    // most expressions name none of the parameters: no walk
+    if (!names.length || !names.some((n) => text.includes(n))) return text.replace(/\s+/g, ' ');
+    let out = ''; let at = node.start;
+    for (const { node: id, shorthand } of variableRefs(node).sort((x, y) => x.node.start - y.node.start)) {
+      const alias = cx.scope.alias(id.name);
+      if (alias === undefined || id.start < at) continue;
+      out += cx.mod.text.slice(at, id.start) + (shorthand ? `${id.name}: ${alias}` : alias); at = id.end;
+    }
+    return (out + cx.mod.text.slice(at, node.end)).replace(/\s+/g, ' ');
+  }
 
   // ── recording ──
 
@@ -457,7 +546,7 @@ export class Extractor {
   }
 
   /** Runs a function value inline. `label` names it on the entries it records (null for transparent calls). */
-  invoke(f, args, cx, label, node, self) {
+  invoke(f, args, cx, label, node, self, direct = false) {
     // a function already running is recursion, unless the call hands it a callback not yet running (a helper that wraps
     // a callback, nested: `withAppApi(…, async () => { await withAppApi(…, async () => { … }) })`)
     const again = cx.stack.filter((n) => n === f.node).length;
@@ -475,6 +564,21 @@ export class Extractor {
     const scope = new Scope(f.scope);
     const sub = { ...cx, mod: f.mod, scope, thisVal: self ?? f.thisVal, frame: { ret: undefined, base: cx.guards.length }, isAsync: !!f.node.async };
     f.node.params.forEach((p, i) => this.bind(p, args[i], sub, i, args));
+    // a helper's parameter given a name or a property chain the reader cannot resolve is written as the caller wrote
+    // it. Only at a direct call of a helper: not a callback the reader runs itself (`.then(cb)`, an unrolled `map`), nor
+    // one the caller handed in (whose parameters are the helper's own values); not a parameter the helper reassigns;
+    // and an expression argument keeps the parameter's name (a refactor extracts it into a variable first)
+    const argNodes = node && node.arguments ? node.arguments : [];
+    const handedIn = !direct || cx.cbs.flat().includes(f.node);
+    const spreadAt = argNodes.findIndex((n) => n && n.type === 'SpreadElement');
+    if (!handedIn) f.node.params.forEach((p, i) => {
+      const v = args[i]; const an = unwrap(argNodes[i]);
+      // after a spread the arguments no longer line up with the parameters
+      if (spreadAt >= 0 && spreadAt <= i) return;
+      if (p.type !== 'Identifier' || !an || !isChain(an) || !v || isStatic(v) || ['fn', 'loc', 'page', 'steps', 'stepsEl', 'inst', 'cls'].includes(v.t) || reassigns(f.node, p.name)) return;
+      const text = this.src(cx, an);
+      if (text !== p.name) (scope.aliases || (scope.aliases = new Map())).set(p.name, text);
+    });
     cx.stack.push(f.node); cx.cbs.push((args || []).filter((v) => v && v.t === 'fn').map((v) => v.node));
     if (label) { cx.via.push(label); if (cx.record) this.helperHomes.set(label, f.mod.rel); }
     const sited = cx.pos.site === null && label !== null && node && cx.mod.rel === cx.spec ? node.loc.start.line : null;
@@ -598,8 +702,8 @@ export class Extractor {
     if (/^Promise\.(allSettled|race|any)$/.test(calleeText)) { this.guarded(cx, calleeText === 'Promise.allSettled' ? 'settled' : 'race', () => args()); return U(calleeText); }
     const f = this.ev(callee, cx);
     switch (f.t) {
-      case 'fn': return this.invoke(f, args(), cx, labelOf(f, callee), node);
-      case 'bound': return this.invoke(f.fn, args(), cx, `${f.self.owner || f.self.cls.name || 'object'}.${f.fn.name}`, node, f.self);
+      case 'fn': return this.invoke(f, args(), cx, labelOf(f, callee), node, undefined, true);
+      case 'bound': return this.invoke(f.fn, args(), cx, `${f.self.owner || f.self.cls.name || 'object'}.${f.fn.name}`, node, f.self, true);
       case 'expect': { const a = args(); return { t: 'expectation', subject: a[0] ?? U('?'), node: node.arguments[0], not: false, soft: false, message: node.arguments[1] }; }
       case 'baseFixture': { const a = args(); return { t: 'test', fixtures: new Map(), auto: [], repoPath: a[1] && a[1].t === 'lit' && typeof a[1].v === 'string' ? a[1].v : null }; }
       case 'mergeTests': { const out = { t: 'test', fixtures: new Map(), auto: [], repoPath: null }; for (const a of args()) if (a.t === 'test') { for (const [k, v] of a.fixtures) out.fixtures.set(k, v); out.auto.push(...a.auto); out.repoPath ??= a.repoPath; } return out; }
