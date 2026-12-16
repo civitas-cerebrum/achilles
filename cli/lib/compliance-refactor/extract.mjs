@@ -108,6 +108,23 @@ class Scope {
   has(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return true; return false; }
   set(name, v) { this.vars.set(name, v); }
   assign(name, v) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); return; } this.vars.set(name, v); }
+  /** The caller's text for a parameter (set when a helper is called with an expression), where `name` is that parameter. */
+  alias(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.aliases ? s.aliases.get(name) : undefined; return undefined; }
+  hasAliases() { for (let s = this; s; s = s.parent) if (s.aliases && s.aliases.size) return true; return false; }
+}
+
+/** The identifiers of an expression that name a variable (not a property name or an object key), with their spans. */
+function variableRefs(node, out = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const n of node) variableRefs(n, out); return out; }
+  if (node.type === 'Identifier') { out.push(node); return out; }
+  for (const [k, v] of Object.entries(node)) {
+    if (k === 'loc' || k === 'start' || k === 'end' || k === 'extra' || k === 'leadingComments' || k === 'trailingComments' || k === 'typeAnnotation' || k === 'returnType' || k === 'typeParameters') continue;
+    if ((node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression') && k === 'property' && !node.computed) continue;
+    if ((node.type === 'ObjectProperty' || node.type === 'ObjectMethod') && k === 'key' && !node.computed) continue;
+    if (v && typeof v === 'object') variableRefs(v, out);
+  }
+  return out;
 }
 
 /**
@@ -253,7 +270,21 @@ export class Extractor {
     return { mod, scope, record, out: [], guards: [], via: [], stack: [], cbs: [], pos: { site: null }, spec: mod.rel, thisVal: undefined, repoPath, modifiers: [] };
   }
 
-  src(cx, node) { return cx.mod.text.slice(node.start, node.end).replace(/\s+/g, ' '); }
+  /**
+   * The source of an expression, with a helper's parameters written as the caller's arguments: `probe.status` in
+   * `expectForbidden(probe)` called as `expectForbidden(res)` reads `res.status`, the same check as one written inline.
+   */
+  src(cx, node) {
+    const text = cx.mod.text.slice(node.start, node.end);
+    if (!cx.scope || !cx.scope.hasAliases()) return text.replace(/\s+/g, ' ');
+    let out = ''; let at = node.start;
+    for (const id of variableRefs(node).sort((x, y) => x.start - y.start)) {
+      const alias = cx.scope.alias(id.name);
+      if (alias === undefined || id.start < at) continue;
+      out += cx.mod.text.slice(at, id.start) + alias; at = id.end;
+    }
+    return (out + cx.mod.text.slice(at, node.end)).replace(/\s+/g, ' ');
+  }
 
   // ── recording ──
 
@@ -472,6 +503,15 @@ export class Extractor {
     const scope = new Scope(f.scope);
     const sub = { ...cx, mod: f.mod, scope, thisVal: self ?? f.thisVal, frame: { ret: undefined, base: cx.guards.length }, isAsync: !!f.node.async };
     f.node.params.forEach((p, i) => this.bind(p, args[i], sub, i, args));
+    // a parameter given an expression the reader cannot resolve is written as the caller wrote it
+    const argNodes = node && node.arguments ? node.arguments : [];
+    f.node.params.forEach((p, i) => {
+      const v = args[i]; const an = argNodes[i];
+      if (p.type !== 'Identifier' || !an || an.type === 'SpreadElement' || !v || isStatic(v) || ['fn', 'loc', 'page', 'steps', 'stepsEl', 'inst', 'cls'].includes(v.t)) return;
+      const text = this.src(cx, an);
+      // an argument that is not a plain name or property chain is parenthesised, as one inlined would be
+      (scope.aliases || (scope.aliases = new Map())).set(p.name, /^[\w$]+(\??\.[\w$]+|\[[^\]]*\])*$/.test(text) ? text : `(${text})`);
+    });
     cx.stack.push(f.node); cx.cbs.push((args || []).filter((v) => v && v.t === 'fn').map((v) => v.node));
     if (label) { cx.via.push(label); if (cx.record) this.helperHomes.set(label, f.mod.rel); }
     const sited = cx.pos.site === null && label !== null && node && cx.mod.rel === cx.spec ? node.loc.start.line : null;

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor compare` pairs a check inlined from a helper with the helper's check.** A check inside a helper was recorded with the helper's parameter names (`probe.status` in `expectForbidden(probe)`), so inlining the helper (`res.status` in the test) read as one check dropped and another added. A helper's parameter given an expression is now written as the caller wrote it (parenthesised where it is not a plain name or property chain), so the two are the same check. A literal argument stays a value, and an inner function's own parameter of the same name keeps its name.
+
 ## 0.2.9 — 2026-12-15
 
 ### Fixed
