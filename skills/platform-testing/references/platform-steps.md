@@ -258,7 +258,7 @@ of every ticket step, and attaches the recording and its captioned copy:
 
 ```ts
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -283,9 +283,17 @@ export const test = base.extend<{ caption: (text: string) => void }>({
       title: testInfo.title, steps,
       closing: { expected: ann('expected') ?? 'see the test title', actual: testInfo.status === 'passed' ? (ann('actual') ?? 'as expected') : (testInfo.error?.message ?? 'failed').split('\n')[0] },
     }));
-    execFileSync('npx', ['--no-install', 'achilles-caption', mp4, join(dir, 'captions.json')], { stdio: 'pipe' });
-    await testInfo.attach('recording-captioned', { path: join(dir, 'recording.captioned.mp4'), contentType: 'video/mp4' });
-    await testInfo.attach('recording-captions', { path: join(dir, 'recording.vtt'), contentType: 'text/vtt' });
+    try {
+      execFileSync('npx', ['--no-install', 'achilles-caption', mp4, join(dir, 'captions.json')], { stdio: 'pipe' });
+    } catch (e) {
+      // exit 1: written, but a check failed (a step with no time on screen, footage changed); exit 2: nothing written.
+      // The test's own result stands; the evidence problem is noted, and whatever was written is still attached.
+      const stderr = String((e as { stderr?: Buffer }).stderr ?? '').trim();
+      testInfo.annotations.push({ type: 'caption-warning', description: stderr.slice(0, 500) || 'achilles-caption failed' });
+    }
+    for (const [name, file, contentType] of [['recording-captioned', 'recording.captioned.mp4', 'video/mp4'], ['recording-captions', 'recording.vtt', 'text/vtt'], ['recording-captions-manifest', 'recording.captions.json', 'application/json']]) {
+      if (existsSync(join(dir, file))) await testInfo.attach(name, { path: join(dir, file), contentType });
+    }
   }, { auto: true }],
 });
 ```
@@ -294,7 +302,9 @@ In the spec, `caption('Step 2: open the basket and tap Checkout')` comes right b
 in the ticket's words. The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
 4 s past the last step so the closing caption has the final screen to itself. Android's `screenrecord` adds
 empty metadata streams and a variable frame rate; `achilles-caption` copies only the video and audio, and its
-decode check accepts warnings the original recording already has.
+decode check accepts warnings the original recording already has. A captioning problem never fails the test
+itself: it is a `caption-warning` annotation, and the manifest (`recording-captions-manifest`) says which check
+failed; cite the captioned copy only when its `status` is `ok`.
 
 ## Failure evidence
 

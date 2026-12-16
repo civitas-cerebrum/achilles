@@ -110,9 +110,10 @@ test('a step at 20 s in a 10 s recording, or inside the closing window, is repor
   // the last step 0.2 s before the end: the closing starts 0.5 s before the end, so the step has no time of its own
   const closing = layoutCues({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay', atMs: 9800 }] }, 10000);
   assert.deepEqual(closing.dropped.map((x) => x.text), ['Step 2: tap Pay']);
-  // two different steps at the same time: the first has no time of its own, and says so
+  // two different steps noted at the same moment share one cue, both shown
   const same = layoutCues({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay', atMs: 3000 }, { caption: 'confirm', atMs: 3000 }] }, 20000);
-  assert.deepEqual(same.dropped, [{ text: 'Step 2: tap Pay', atMs: 3000, closingStartMs: 16000, sameTimeAsNext: true }]);
+  assert.deepEqual(same.dropped, []);
+  assert.deepEqual(same.cues.find((c) => c.startMs === 3000), { startMs: 3000, endMs: 16000, text: 'Step 2: tap Pay\nStep 3: confirm' });
   // every step in time: nothing dropped, and buildCues gives the same cues
   assert.deepEqual(layoutCues(base, 20000).dropped, []);
   assert.deepEqual(layoutCues(base, 20000).cues, buildCues(base, 20000));

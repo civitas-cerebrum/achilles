@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // caption-track.mjs — add captions to a device recording without touching its footage.
 //
-//   npx achilles-caption <recording.mp4> <captions.json>            writes <name>.vtt and <name>.captioned.mp4
-//   npx achilles-caption <recording.mp4> <captions.json> --force    replace an earlier result
-//   npx achilles-caption <captions.json> --check                    validate the captions only
-//   npx achilles-caption --help
+//   npx --no-install achilles-caption <recording.mp4> <captions.json>            writes <name>.vtt and <name>.captioned.mp4
+//   npx --no-install achilles-caption <recording.mp4> <captions.json> --force    replace an earlier result
+//   npx --no-install achilles-caption <captions.json> --check                    validate the captions only
+//   npx --no-install achilles-caption --help
 //
 // WHY. A web reproduction is played by achilles-video, which shows its captions while it records. A native
 // app is recorded by the device (Appium startRecordingScreen) and nothing can be drawn on the phone's
@@ -89,7 +89,10 @@ export function layoutCues(c, durationMs) {
     prev = s.caption;
     n += 1;
     const caption = cleanText(s.caption);
-    steps.push({ atMs: s.atMs, text: /^step\b/i.test(caption) ? caption : `Step ${n}: ${caption}` });
+    const text = /^step\b/i.test(caption) ? caption : `Step ${n}: ${caption}`;
+    // two steps noted at the same moment share one cue, both shown, rather than the first getting no time at all
+    if (steps.length && steps.at(-1).atMs === s.atMs) steps.at(-1).text += `\n${text}`;
+    else steps.push({ atMs: s.atMs, text });
   }
   const label = c.label === 'discovery' ? 'Discovery walk (not the run)' : 'Recording of the run';
   // The title has the screen to itself when step 1 starts at least TITLE_MIN_MS in; otherwise it heads step 1's cue, so
@@ -104,7 +107,7 @@ export function layoutCues(c, durationMs) {
     const start = i === 0 && !titleAlone ? 0 : s.atMs;
     const end = Math.min(i + 1 < steps.length ? steps[i + 1].atMs : closingStart, closingStart);
     if (end > start) cues.push({ startMs: start, endMs: end, text: i === 0 && !titleAlone ? `${head}\n${s.text}` : s.text });
-    else dropped.push({ text: s.text, atMs: s.atMs, closingStartMs: closingStart, ...(s.atMs < closingStart && { sameTimeAsNext: true }) });
+    else dropped.push({ text: s.text, atMs: s.atMs, closingStartMs: closingStart });
   });
   cues.push({ startMs: closingStart, endMs: durationMs, text: `Expected: ${cleanText(c.closing.expected)}\nActual: ${cleanText(c.closing.actual)}` });
   return { cues, dropped };
@@ -148,11 +151,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-i', files.vtt, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text',
     '-metadata:s:s:0', 'language=eng', '-disposition:s:0', 'default', '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
   const manifest = { recording: resolve(recording), durationMs: dur, title: captions.title, label: captions.label ?? 'run', cues, vtt: files.vtt, mp4: null, checks: {} };
-  if (dropped.length) {
-    manifest.warnings = dropped.map((x) => (x.sameTimeAsNext
-      ? `${x.text} starts at ${x.atMs} ms, the same time as the step after it: it is not shown`
-      : `${x.text} starts at ${x.atMs} ms, at or after the closing caption (${x.closingStartMs} ms): it is not shown`));
-  }
+  if (dropped.length) manifest.warnings = dropped.map((x) => `${x.text.replace(/\n/g, ' / ')} starts at ${x.atMs} ms, at or after the closing caption (${x.closingStartMs} ms): it is not shown`);
   if (mux.status !== 0) {
     manifest.checks.mux = (mux.stderr ?? '').split('\n')[0];
   } else {
