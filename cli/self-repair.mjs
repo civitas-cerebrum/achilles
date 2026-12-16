@@ -24,9 +24,10 @@ import {
   appendFileSync,
   existsSync,
   rmSync,
+  realpathSync,
 } from 'node:fs';
 import { join, dirname, resolve, relative } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const PKG_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -1003,6 +1004,8 @@ export { collectResults, classify, redFiles, isKnownDefect, buildReport, renderM
 
 // Only drive the pipeline when invoked as the bin — importing this module
 // (tests, tooling) must not start a suite run.
-const invokedAsBin =
-  process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
+// npx runs a bin through a symlink in node_modules/.bin: compare real paths (as compliance-refactor and spec-lint do),
+// or the command silently does nothing.
+const realOf = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+const invokedAsBin = !!process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url));
 if (invokedAsBin) main().catch((err) => fail(err.stack ?? String(err)));
