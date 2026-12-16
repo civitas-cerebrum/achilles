@@ -185,3 +185,22 @@ test('decoder warnings the original recording already has do not fail the decode
   assert.ok(Array.isArray(m.decodeNotes) && m.decodeNotes.length > 0, 'the inherited warnings are named');
   assert.equal(r.status, 0, r.stderr + r.stdout);
 });
+
+// The closing caption starts at the latest 0.5 s before the end: a last step just before it got a cue of a few ms,
+// shown in no readable way, and counted as shown.
+test('a step the closing caption cuts to less than half a second is reported, not counted as shown', () => {
+  for (const at of [9400, 9499]) {
+    const r = layoutCues({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay', atMs: at }] }, 10000);
+    assert.deepEqual(r.dropped.map((x) => [x.text, x.atMs]), [['Step 2: tap Pay', at]], `step at ${at} ms`);
+  }
+  // quick steps in the middle of a run are fine: the next step, not the closing, ends them
+  const quick = layoutCues({ ...base, steps: [{ caption: 'tap A', atMs: 0 }, { caption: 'tap B', atMs: 3000 }, { caption: 'tap C', atMs: 3200 }] }, 20000);
+  assert.deepEqual(quick.dropped, []);
+});
+
+test('numbering: only "Step <n>" counts as already numbered; a repeat is judged on the cleaned caption', () => {
+  const cues = buildCues({ ...base, steps: [{ caption: 'step back to the home screen', atMs: 0 }, { caption: 'Step 2: open settings', atMs: 4000 }, { caption: '\u001b[1mStep 2: open settings\u001b[22m', atMs: 5000 }] }, 20000);
+  assert.match(cues[0].text, /\nStep 1: step back to the home screen$/);
+  assert.equal(cues[1].text, 'Step 2: open settings');
+  assert.equal(cues.length, 3, 'the repeat, differing only in colour codes, continues its cue');
+});

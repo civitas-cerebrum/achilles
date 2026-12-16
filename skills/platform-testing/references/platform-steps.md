@@ -254,13 +254,18 @@ rawText(): Promise<string>;                               // the text without tr
 The screen recording of a device test is captioned from the steps' start times
 ([`../../evidence-capture/references/evidence-video.md`](../../evidence-capture/references/evidence-video.md)
 §"Device recordings"). A fixture extension records each test, gives it a `caption(text)` to call at the start
-of every ticket step, and attaches the recording and its captioned copy:
+of every ticket step, and attaches the recording and its captioned copy. It extends the scaffolded platform fixture
+(`tests/platform/fixtures/base.ts`, whose `test` carries the `driver` fixture), for example as
+`tests/platform/fixtures/captioned.ts` that the specs import `test` from:
 
 ```ts
+// tests/platform/fixtures/captioned.ts
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { test as base } from './base';
+export { expect } from './base';
 
 type Recorder = { startRecordingScreen(o: { timeLimit: number }): Promise<unknown>; stopRecordingScreen(): Promise<string> };
 

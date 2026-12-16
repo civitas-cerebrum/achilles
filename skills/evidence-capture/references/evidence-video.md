@@ -94,7 +94,7 @@ npx --no-install achilles-caption <captions.json> --check            # validate 
 - **Footage unchanged, checked:** the manifest's `checks.footageUnchanged` compares a hash of the video
   stream in both files. Cite the captioned file only when `status` is `ok`.
 - **Every step on screen, checked:** a step that starts after the recording ends, or so late that the
-  closing caption already covers it, has no time of its own. It is never dropped silently: the manifest
+  closing caption already covers it (or leaves it under half a second), has no readable time of its own. It is never dropped silently: the manifest
   lists it under `warnings`, `checks.everyStepShown` is false, the status is `failed` and the command
   exits 1. Stop the recording later (the recipe waits 4 s after the last step), or fix the step times.
   Steps noted at the same moment share one cue, each on its own line.
