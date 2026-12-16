@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor prove` seeds a check whose expected value is known only at run time.** A check of a text or value against an expression the reader cannot resolve (`toHaveText(name)`, `verifyText(el, page, name)`, `steps.expect(el, page).text.toBe(name)`, `expect(read).toBe(name)`) was recorded but never seeded, so a test made of such checks needed an `unseeded` claim. It is now seeded with a text no real value equals, so it fails where it runs. A literal or a resolved constant keeps its own seed; a bound known only at run time, an object, an array, a function, a count and a negated retrying check stay unseeded, as before.
+
 ## 0.2.9 — 2026-12-15
 
 ### Fixed
