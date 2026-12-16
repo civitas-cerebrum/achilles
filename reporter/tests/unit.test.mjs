@@ -470,3 +470,49 @@ test('reporter prints no warning block for a clean untagged run', () => {
   ]);
   assert.ok(!out.includes('⚠'), out);
 });
+
+// archive: 'all' keeps the evidence of passing tests too (videos, traces, body attachments), so it survives
+// Playwright clearing test-results/ and the HTML report on the next run.
+function archiveRun(opts, env = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ach-arch-'));
+  fs.mkdirSync(path.join(root, '.git'));
+  fs.mkdirSync(path.join(root, 'test-results', 'a'), { recursive: true });
+  const video = path.join(root, 'test-results', 'a', 'video.webm');
+  const trace = path.join(root, 'test-results', 'a', 'trace.zip');
+  fs.writeFileSync(video, 'v'); fs.writeFileSync(trace, 't');
+  const stream = { write: () => {}, isTTY: false, columns: 72 };
+  const reporter = new AchillesReporter({ stream, env, ...opts });
+  reporter.onBegin({ configFile: path.join(root, 'playwright.config.js') }, { allTests: () => [] });
+  const t = { id: 'a::pass', titlePath: () => ['p', 'a.spec.ts', 'pass'], location: { file: path.join(root, 'a.spec.ts') }, parent: null, expectedStatus: 'passed' };
+  reporter.onTestEnd(t, { retry: 0, status: 'passed', duration: 5, attachments: [
+    { name: 'video', contentType: 'video/webm', path: video },
+    { name: 'trace', contentType: 'application/zip', path: trace },
+    { name: 'recording', contentType: 'video/mp4', body: Buffer.from('mp4') },
+  ] });
+  reporter.onEnd({ status: 'passed' });
+  const runs = fs.existsSync(path.join(root, '.achilles', 'runs')) ? fs.readdirSync(path.join(root, '.achilles', 'runs')).filter((n) => /^\d{8}T/.test(n)) : [];
+  const manifest = runs.length ? JSON.parse(fs.readFileSync(path.join(root, '.achilles', 'runs', runs[0], 'manifest.json'), 'utf8')) : null;
+  const bodies = runs.length ? path.join(root, '.achilles', 'runs', runs[0], 'artifacts', '_bodies') : null;
+  const out = { manifest, bodyKept: !!bodies && fs.existsSync(bodies) && fs.readdirSync(bodies).length > 0 };
+  fs.rmSync(root, { recursive: true, force: true });
+  return out;
+}
+
+test('by default a passing test is not archived', () => {
+  assert.equal(archiveRun({}).manifest, null);
+});
+
+test("archive: 'all' archives a passing test's video, trace and body attachment", () => {
+  for (const r of [archiveRun({ archive: 'all' }), archiveRun({}, { ACHILLES_ARCHIVE: 'all' })]) {
+    assert.equal(r.manifest.mode, 'all-evidence');
+    assert.equal(r.manifest.counts.videos, 2, 'the webm and the body mp4');
+    assert.equal(r.manifest.counts.traces, 1);
+    assert.ok(r.bodyKept, 'the body attachment is written under _bodies/');
+  }
+});
+
+test('config options win over the environment for retain and maxMb', () => {
+  const r = new AchillesReporter({ stream: { write: () => {} }, env: { ACHILLES_ARTIFACT_RETAIN: '2', ACHILLES_ARTIFACT_MAX_MB: '1' }, retain: 30, maxMb: 2048 });
+  assert.equal(r.retain, 30);
+  assert.equal(r.maxBytes, 2048 * 1024 * 1024);
+});

@@ -117,7 +117,8 @@ Switches the shipped code reads (the `opt-in-surfaces` lint compares this table 
 | `FACTORY_RULES=<path>` | alternative location of `achilles-factory-rules.json` for the CLIs and the factory content rules |
 | `CIVITAS_TEST_ID_PATTERN` | overrides the test-id shape the spec-hygiene scanner and `achilles-self-repair` use |
 | `ACHILLES_REPORTER=off` | disables the Achilles Playwright reporter (`@civitas-cerebrum/achilles/reporter`) |
-| `ACHILLES_ARTIFACT_RETAIN`, `ACHILLES_ARTIFACT_MAX_MB` | runs the reporter keeps under `.achilles/runs/` (default 5) and the trace/video size above which blobs are skipped (default 512) |
+| `ACHILLES_ARTIFACT_RETAIN`, `ACHILLES_ARTIFACT_MAX_MB` | runs the reporter keeps under `.achilles/runs/` (default 5) and the trace/video size above which blobs are skipped (default 512); the reporter options `retain` and `maxMb` take precedence |
+| `ACHILLES_ARCHIVE` | which attempts the reporter archives: `failures` (default: attempts that did not end as expected) or `all` (every attempt that ran, so passing tests' videos and traces survive Playwright clearing `test-results/`); the reporter option `archive` takes precedence |
 | `ACHILLES_REPORTER_SLOWEST`, `ACHILLES_REPORTER_SLOW_MS` | how many slowest tests the reporter lists (default 3) and the slow threshold (default 1000 ms) |
 | `ACHILLES_HISTORY_RUNS`, `ACHILLES_HISTORY_DAYS`, `ACHILLES_HISTORY_MAX_ENTRIES` | the reporter's cross-run flakiness history retention |
 | `achilles-factory-rules.json` at the project root | opts the project into the factory content rules (`selectors.no-inline`, `selectors.evidence`, `specs.shape`, `secrets.none`, `spend.opt-in`, `process.evidence`, `process.state`); no file, no rule |

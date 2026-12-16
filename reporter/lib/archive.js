@@ -14,6 +14,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const BLOB = new Set(['.zip', '.webm', '.mp4']);
+const BODY_EXT = { 'video/mp4': '.mp4', 'video/webm': '.webm', 'image/png': '.png', 'image/jpeg': '.jpg', 'application/zip': '.zip', 'text/plain': '.txt', 'text/xml': '.xml', 'application/json': '.json', 'text/markdown': '.md', 'text/vtt': '.vtt' };
+const safeName = (s) => String(s || 'attachment').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || 'attachment';
 
 function runsDir(root) { return path.join(root, '.achilles', 'runs'); }
 function claimFile(root) { return path.join(runsDir(root), '.last-archive.json'); }
@@ -54,6 +56,7 @@ class RunArchive {
     this.runId = (opts && opts.runId) || allocateRunId(root, opts && opts.now);
     this.dir = path.join(runsDir(root), this.runId);
     this.maxBytes = (opts && opts.maxBytes) !== undefined ? opts.maxBytes : 512 * 1024 * 1024;
+    this.mode = (opts && opts.mode) || 'failure-evidence';
     this.attempts = [];
     this.skipped = [];
     this.bytes = 0;
@@ -78,6 +81,7 @@ class RunArchive {
     const copied = [];
     for (const attachment of entry.attachments || []) {
       const src = attachment.path;
+      if (!src && attachment.body) { const f = this.recordBody(entry, attachment); if (f) copied.push(f); continue; }
       if (!src) continue;
       let st;
       try { st = fs.statSync(src); } catch { continue; }
@@ -112,6 +116,33 @@ class RunArchive {
     return copied;
   }
 
+  /**
+   * An attachment given as a body (testInfo.attach(name, { body })) has no file of its own, and the HTML report
+   * keeps it only until the next run: write it to `artifacts/_bodies/<test>/<name>` under the same size budget.
+   */
+  recordBody(entry, attachment) {
+    const body = Buffer.isBuffer(attachment.body) ? attachment.body : Buffer.from(attachment.body);
+    const ext = BODY_EXT[attachment.contentType] || '';
+    const name = `${safeName(attachment.name)}${path.extname(attachment.name || '') ? '' : ext}`;
+    const rel = `_bodies/${safeName(entry.testId)}/${name}`;
+    if (BLOB.has(path.extname(name).toLowerCase()) && this.maxBytes >= 0 && this.bytes + body.length > this.maxBytes) {
+      this.skipped.push({ path: rel, bytes: body.length, reason: 'maxBytes' });
+      return null;
+    }
+    const dest = uniqueDest(path.join(this.dir, 'artifacts', rel), entry.attempt);
+    try {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, body);
+    } catch (err) {
+      this.incomplete = true;
+      this.skipped.push({ path: rel, bytes: body.length, reason: (err && err.code) || 'writeFailed' });
+      return null;
+    }
+    this.bytes += body.length;
+    this.files += 1;
+    return { name: attachment.name, contentType: attachment.contentType, source: rel, archived: path.relative(this.root, dest).split(path.sep).join('/'), bytes: body.length };
+  }
+
   /** Evidence path a reader can copy-paste, per test. */
   evidenceFor(testId) {
     const files = [];
@@ -144,7 +175,7 @@ class RunArchive {
       runId: this.runId,
       timestamp: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
       trigger: 'reporter:onTestEnd',
-      mode: 'failure-evidence',
+      mode: this.mode,
       incomplete: this.incomplete,
       counts: this.counts(),
       bytes: { archived: this.bytes, skipped: this.skipped.reduce((n, s) => n + s.bytes, 0) },

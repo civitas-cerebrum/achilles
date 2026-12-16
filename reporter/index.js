@@ -34,8 +34,14 @@ class AchillesReporter {
     this.stream = this.options.stream || process.stdout;
     this.guard = createGuard(this.options.write);
     this.enabled = this.env.ACHILLES_REPORTER !== 'off';
-    this.retain = intFromEnv(this.env, 'ACHILLES_ARTIFACT_RETAIN', 5);
-    this.maxBytes = intFromEnv(this.env, 'ACHILLES_ARTIFACT_MAX_MB', 512) * 1024 * 1024;
+    // Config options first (reporter: [['@civitas-cerebrum/achilles/reporter', { archive: 'all', retain: 30 }]]),
+    // then the environment, then the defaults.
+    this.retain = this.options.retain !== undefined ? this.options.retain : intFromEnv(this.env, 'ACHILLES_ARTIFACT_RETAIN', 5);
+    this.maxBytes = (this.options.maxMb !== undefined ? this.options.maxMb : intFromEnv(this.env, 'ACHILLES_ARTIFACT_MAX_MB', 512)) * 1024 * 1024;
+    // 'failures' (default): the attempts that did not end as expected. 'all': every attempt that ran, so the
+    // videos and traces of passing tests survive Playwright clearing test-results/ and the HTML report.
+    const archiveMode = String(this.options.archive !== undefined ? this.options.archive : (this.env.ACHILLES_ARCHIVE || 'failures')).toLowerCase();
+    this.archiveAll = archiveMode === 'all';
     this.slowestCount = this.options.slowest !== undefined ? this.options.slowest : intFromEnv(this.env, 'ACHILLES_REPORTER_SLOWEST', 3);
     // Naming the three slowest tests in a suite where the slowest takes 5ms is
     // noise; the section earns its place only once a test is actually slow.
@@ -58,7 +64,7 @@ class AchillesReporter {
       this.root = projectRoot(config, process.cwd());
       this.totalTests = suite && typeof suite.allTests === 'function' ? suite.allTests().length : 0;
       if (this.retain > 0) {
-        this.archive = new RunArchive(this.root, { maxBytes: this.maxBytes });
+        this.archive = new RunArchive(this.root, { maxBytes: this.maxBytes, mode: this.archiveAll ? 'all-evidence' : 'failure-evidence' });
       }
       const priors = history.read(this.root);
       this.priors = history.byTest(priors.entries);
@@ -94,7 +100,7 @@ class AchillesReporter {
 
       // Copy now — before the next attempt reuses the directory, before the
       // run ends, and regardless of how Playwright was invoked.
-      if (this.archive && isEvidenceWorthy(result, test.expectedStatus)) {
+      if (this.archive && (this.archiveAll ? result.status !== 'skipped' : isEvidenceWorthy(result, test.expectedStatus))) {
         this.archive.recordAttempt({
           testId: key,
           title: entry.title,

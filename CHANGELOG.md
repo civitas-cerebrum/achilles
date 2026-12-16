@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **The reporter can archive every test's evidence, not only failures** (`reporter/index.js`, `reporter/lib/archive.js`).
+  - **Why:** Playwright clears `test-results/` and the HTML report at the start of each run, and the reporter archived only attempts that did not end as expected. A passing test's video and trace were lost on the next run, although teams that keep video on every run do so to keep that evidence.
+  - **How:** `archive: 'all'` as a reporter option (`reporter: [['@civitas-cerebrum/achilles/reporter', { archive: 'all', retain: 30 }]]`) or `ACHILLES_ARCHIVE=all` copies every attempt that ran into `.achilles/runs/<run>/artifacts/`; the manifest says `mode: "all-evidence"`. The default stays failures only.
+  - **Attachments given as a body** (`testInfo.attach(name, { body })`, such as a device recording) are written to `artifacts/_bodies/<test>/` in both modes; they were skipped before, and the HTML report keeps them only until the next run.
+  - **Options:** `retain` and `maxMb` set the run count and the blob budget from the config, taking precedence over `ACHILLES_ARTIFACT_RETAIN` and `ACHILLES_ARTIFACT_MAX_MB`.
+
 ## 0.2.10 — 2026-12-16
 
 ### Fixed
