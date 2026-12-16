@@ -19,7 +19,7 @@ const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 /**
  * Runs `<runner> <target> --reporter=json` in `root` and returns `{ exit, tests[], error, timedOut }`; each test is
  * `{ title, file, line, status: passed | failed | skipped, sentinel, errorLines[] }`. A run still going after
- * `timeoutMs` is stopped gracefully (run-supervisor.mjs: SIGINT to its process group, so its teardown runs, and SIGKILL
+ * `timeoutMs` (once per pass: a run repeated n times gets n times as long) is stopped gracefully (run-supervisor.mjs: SIGINT to its process group, so its teardown runs, and SIGKILL
  * only after `graceMs`) and comes back `timedOut`, with no tests: whatever report it wrote on the way out is of an
  * interrupted run and says nothing about its tests. `killed` says the grace period ran out.
  */
@@ -28,8 +28,9 @@ export function runSpec({ root, runner = DEFAULT_RUNNER, target, repeat = 1, tim
   const out = path.join(dir, 'report.json');
   const files = { status: path.join(dir, 'status.json'), stdout: path.join(dir, 'stdout.txt'), stderr: path.join(dir, 'stderr.txt') };
   const cmd = `${runner} ${shq(target)} --reporter=json${repeat > 1 ? ` --repeat-each=${repeat}` : ''}`;
+  const limitMs = timeoutMs * Math.max(1, repeat);
   // the supervisor ends by itself after the timeout and the grace period; this bound only covers a supervisor that hangs
-  const r = spawnSync(process.execPath, [SUPERVISOR, JSON.stringify({ cmd, cwd: root, timeoutMs, graceMs, ...files })], { encoding: 'utf8', timeout: timeoutMs + graceMs + 60000, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: out, PLAYWRIGHT_JSON_OUTPUT_FILE: out, FORCE_COLOR: '0' } });
+  const r = spawnSync(process.execPath, [SUPERVISOR, JSON.stringify({ cmd, cwd: root, timeoutMs: limitMs, graceMs, ...files })], { encoding: 'utf8', timeout: limitMs + graceMs + 60000, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: out, PLAYWRIGHT_JSON_OUTPUT_FILE: out, FORCE_COLOR: '0' } });
   const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
   let st = null;
   try { st = JSON.parse(read(files.status)); } catch { /* reported below */ }
@@ -38,11 +39,11 @@ export function runSpec({ root, runner = DEFAULT_RUNNER, target, repeat = 1, tim
   try { report = JSON.parse(existsSync(out) ? readFileSync(out, 'utf8') : stdout); } catch { /* reported below */ }
   rmSync(dir, { recursive: true, force: true });
   const secs = (ms) => `${Math.round(ms / 1000)} s`;
-  if (!st) return { exit: null, command: cmd, tests: [], timedOut: false, error: `the run was cut off without an outcome (${r.error ? r.error.code || r.error.message : `exit ${r.status}`})` };
+  if (!st) return { exit: null, command: cmd, tests: [], timedOut: false, stopped: true, error: `the run was cut off without an outcome (${r.error ? r.error.code || r.error.message : `exit ${r.status}`}${r.stderr ? `: ${String(r.stderr).trim().split('\n').slice(-3).join(' | ').slice(0, 400)}` : ''})` };
   if (st.timedOut) {
     return {
       exit: st.exit, command: cmd, tests: [], timedOut: true, killed: st.killed,
-      error: `the run timed out after ${secs(timeoutMs)}: it was stopped with SIGINT and ${st.killed ? `was still running after the ${secs(graceMs)} grace period, so it was killed and its teardown may not have finished (look for data it left open)` : 'ended within the grace period, its teardown run'}`,
+      error: `the run timed out after ${secs(limitMs)}${repeat > 1 ? ` (${secs(timeoutMs)} for each of ${repeat} passes)` : ''}: it was stopped with SIGINT and ${st.killed ? `was still running after the ${secs(graceMs)} grace period, so it was killed and its teardown may not have finished (look for data it left open)` : 'ended within the grace period'}`,
     };
   }
   if (st.stopped) return { exit: st.exit, command: cmd, tests: [], timedOut: false, stopped: true, killed: st.killed, error: 'the run was stopped by a signal before it finished' };
@@ -140,6 +141,8 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
           let run;
           try { run = runSpec({ root, runner, target: `${rel}:${t.line}`, timeoutMs, graceMs }); } finally { restore(); }
           if (run.timedOut) return { result: 'timed-out', detail: run.error };
+          // stopped by a signal: running it again would send what it sends once more
+          if (run.stopped) return { result: 'no-result', detail: run.error, final: true };
           const res = run.tests.find((x) => x.title === t.title && x.line === t.line) || run.tests.find((x) => x.title === t.title) || run.tests[0];
           if (!res) return { result: 'no-result', detail: run.error || 'the run reported no test' };
           if (res.status === 'passed') return { result: 'survives', detail: null };
@@ -149,12 +152,12 @@ export function biteCheck({ root, rel, record, green, runner = DEFAULT_RUNNER, b
           if (!where) return { result: 'bites', detail: null };
           return { result: 'red-elsewhere', detail: `the run failed at ${where.join(', ')}, not at the seeded check at ${rel}:${from}` };
         };
-        let { result, detail } = seedOnce();
+        let { result, detail, final } = seedOnce();
         // a run that failed before it reached the seeded check, or reported nothing, says nothing about the
         // check: it is run once more, and the second result stands (a check that survives is never run again; nor is
         // one whose run timed out, which would only take as long again and send what it sends once more)
         let retried = false;
-        if (result === 'red-elsewhere' || result === 'no-result') { retried = true; ({ result, detail } = seedOnce()); }
+        if (!final && (result === 'red-elsewhere' || result === 'no-result')) { retried = true; ({ result, detail } = seedOnce()); }
         // (after the retry) a presence check swapped for its opposite that passes too: the element came and went, which proves nothing
         if (result === 'survives' && c.bite.transient) { row.checks.push({ text: c.text, line: c.bite.line ?? c.line, result: 'not-seeded', what: TRANSIENT, transient: true, ...(retried ? { retried: true } : {}) }); continue; }
         row.checks.push({ text: c.text, line: c.bite.line ?? c.line, result, what: c.bite.what, ...(detail ? { detail } : {}), ...(retried ? { retried: true } : {}) });

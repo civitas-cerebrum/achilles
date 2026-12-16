@@ -27,14 +27,15 @@ if (hang === 'all' || (hang === 'full' && !lineArg) || (hang === 'single' && lin
   const mark = process.env.FAKE_MARK;
   const teardown = `
     const fs = require('node:fs');
-    fs.writeFileSync(${JSON.stringify(`${mark}.pid`)}, String(process.pid));
     process.on('SIGINT', () => { if (${process.env.FAKE_STUBBORN === '1'}) return; setTimeout(() => { fs.appendFileSync(${JSON.stringify(mark)}, 'teardown\\n'); process.exit(0); }, 400); });
+    fs.writeFileSync(${JSON.stringify(`${mark}.pid`)}, String(process.pid));
     setInterval(() => {}, 1000);`;
-  spawn(process.execPath, ['-e', teardown], { stdio: 'ignore' });
+  // the handlers are in place before the teardown process starts, and that one's before it writes its pid
   process.on('SIGINT', () => {
     if (process.env.FAKE_REPORT_ON_STOP === '1') writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME, JSON.stringify(report('failed')));
     process.exit(130);
   });
+  spawn(process.execPath, ['-e', teardown], { stdio: 'ignore' });
   setInterval(() => {}, 1000);
 } else {
   writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_NAME, JSON.stringify(report('passed')));
