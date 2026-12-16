@@ -18,9 +18,11 @@ export function reassign(res) { res = res.body; expect(res.status).toBe(200); }
 export function shorthand(probe) { expect({ probe }).toEqual({ probe }); }
 export function nested(name) { expect([1].map((name) => name + 1)).toEqual([2]); expect(name.length).toBe(3); }
 export async function withApi(api, body) { const client = { token: api.token }; return body(client); }
+export function spreadh(x, y) { expect(y.status).toBe(201); }
+export function pollh(r) { return expect.poll((r) => r.status).toBe(200); }
 `;
 const rec = (body) => {
-  const files = { 'tests/e2e/fixtures/base.ts': FIX, 'tests/e2e/fixtures/h.ts': HELP, 'tests/e2e/page-repository.json': '{"pages":[]}', 'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectForbidden, expectStatus, shadow, reassign, shorthand, nested, withApi } from './fixtures/h';\ntest('A-0001 · t', async ({ api }) => {\n  const res = await api.get('/x');\n${body}\n});\n` };
+  const files = { 'tests/e2e/fixtures/base.ts': FIX, 'tests/e2e/fixtures/h.ts': HELP, 'tests/e2e/page-repository.json': '{"pages":[]}', 'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectForbidden, expectStatus, shadow, reassign, shorthand, nested, withApi, spreadh, pollh } from './fixtures/h';\ntest('A-0001 · t', async ({ api }) => {\n  const res = await api.get('/x');\n${body}\n});\n` };
   return new Extractor({ root: '/tmp', read: (p) => files[p] ?? null }).record('tests/e2e/a.spec.ts');
 };
 const checks = (r) => r.tests[0].entries.filter((e) => e.type === 'check').map((c) => c.text);
@@ -48,4 +50,11 @@ test('a helper parameter given an expression reads as the caller wrote it', () =
   // written as its own source
   assert.deepEqual(checks(rec('  await withApi(api, async (c) => { expect(c.token).toBe(1); });')), ['expect== expr:c.token toBe(1)']);
   assert.deepEqual(checks(rec("  await api.get('/z').then((r) => expect(r.status).toBe(200));")), ['expect== expr:r.status toBe(200)']);
+  // a callback passed by name to a call the reader runs itself is no direct call either
+  assert.deepEqual(checks(rec("  const chk = (r) => expect(r.status).toBe(200);\n  await api.get('/z').then(chk);")), ['expect== expr:r.status toBe(200)']);
+  assert.deepEqual(checks(rec("  await api.get('/z').then(expectForbidden);")).slice(0, 1), ['expect== expr:probe.status toBe(403)']);
+  // after a spread, arguments and parameters no longer line up: no alias
+  assert.deepEqual(checks(rec('  const xs = [res, res];\n  spreadh(...xs, res.body);')), ['expect== expr:y.status toBe(201)']);
+  // a function given whole keeps its own parameter's name
+  assert.match(checks(rec('  pollh(res);'))[0], /\(r\) => r\.status/);
 });

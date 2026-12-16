@@ -110,7 +110,26 @@ class Scope {
   assign(name, v) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); return; } this.vars.set(name, v); }
   /** The caller's text for a parameter (set when a helper is called with an expression), where `name` is that parameter. */
   alias(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.aliases ? s.aliases.get(name) : undefined; return undefined; }
-  aliasNames() { const out = []; for (let s = this; s; s = s.parent) if (s.aliases) out.push(...s.aliases.keys()); return out; }
+  aliasNames() {
+    if (this.names !== undefined && this.namesAt === (this.aliases ? this.aliases.size : 0)) return this.names;
+    const out = this.parent ? [...this.parent.aliasNames()] : [];
+    if (this.aliases) out.push(...this.aliases.keys());
+    this.namesAt = this.aliases ? this.aliases.size : 0;
+    return (this.names = out);
+  }
+}
+
+/** Whether the function assigns to the name (`name = …`, `name++`) in its own body. */
+function reassigns(fnNode, name) {
+  let found = false;
+  const walk = (n) => {
+    if (found || !n || typeof n !== 'object') return;
+    if (Array.isArray(n)) { n.forEach(walk); return; }
+    if ((n.type === 'AssignmentExpression' && n.left.type === 'Identifier' && n.left.name === name) || (n.type === 'UpdateExpression' && n.argument.type === 'Identifier' && n.argument.name === name)) { found = true; return; }
+    for (const [k, v] of Object.entries(n)) if (k !== 'loc' && v && typeof v === 'object') walk(v);
+  };
+  walk(fnNode.body);
+  return found;
 }
 
 /** A plain name or a property chain of names (`res`, `res.body`, `probes.read`, `res?.json`): no call, no computed key. */
@@ -135,6 +154,11 @@ function variableRefs(node, out = [], parent = null, key = null) {
     return out;
   }
   if (parent && FUNCTION_NODES.has(node.type)) return out;
+  // a function given whole: its own parameters are bindings, and a name they shadow is theirs inside it
+  if (!parent && FUNCTION_NODES.has(node.type)) {
+    const own = new Set(node.params.flatMap((p) => patternNames(p)));
+    return variableRefs(node.body, [], node, 'body').filter((r) => !own.has(r.node.name));
+  }
   for (const [k, v] of Object.entries(node)) {
     if (k === 'loc' || k === 'start' || k === 'end' || k === 'extra' || k === 'leadingComments' || k === 'trailingComments' || k === 'typeAnnotation' || k === 'returnType' || k === 'typeParameters' || k === 'typeArguments' || k === 'label') continue;
     if ((node.type === 'MemberExpression' || node.type === 'OptionalMemberExpression') && k === 'property' && !node.computed) continue;
@@ -505,7 +529,7 @@ export class Extractor {
   }
 
   /** Runs a function value inline. `label` names it on the entries it records (null for transparent calls). */
-  invoke(f, args, cx, label, node, self) {
+  invoke(f, args, cx, label, node, self, direct = false) {
     // a function already running is recursion, unless the call hands it a callback not yet running (a helper that wraps
     // a callback, nested: `withAppApi(…, async () => { await withAppApi(…, async () => { … }) })`)
     const again = cx.stack.filter((n) => n === f.node).length;
@@ -528,10 +552,13 @@ export class Extractor {
     // one the caller handed in (whose parameters are the helper's own values); not a parameter the helper reassigns;
     // and an expression argument keeps the parameter's name (a refactor extracts it into a variable first)
     const argNodes = node && node.arguments ? node.arguments : [];
-    const handedIn = argNodes.includes(f.node) || cx.cbs.flat().includes(f.node);
+    const handedIn = !direct || cx.cbs.flat().includes(f.node);
+    const spreadAt = argNodes.findIndex((n) => n && n.type === 'SpreadElement');
     if (!handedIn) f.node.params.forEach((p, i) => {
       const v = args[i]; const an = unwrap(argNodes[i]);
-      if (p.type !== 'Identifier' || !an || !isChain(an) || f.mod.assigned.has(p.name) || !v || isStatic(v) || ['fn', 'loc', 'page', 'steps', 'stepsEl', 'inst', 'cls'].includes(v.t)) return;
+      // after a spread the arguments no longer line up with the parameters
+      if (spreadAt >= 0 && spreadAt <= i) return;
+      if (p.type !== 'Identifier' || !an || !isChain(an) || reassigns(f.node, p.name) || !v || isStatic(v) || ['fn', 'loc', 'page', 'steps', 'stepsEl', 'inst', 'cls'].includes(v.t)) return;
       const text = this.src(cx, an);
       if (text !== p.name) (scope.aliases || (scope.aliases = new Map())).set(p.name, text);
     });
@@ -653,8 +680,8 @@ export class Extractor {
     if (/^Promise\.(allSettled|race|any)$/.test(calleeText)) { this.guarded(cx, calleeText === 'Promise.allSettled' ? 'settled' : 'race', () => args()); return U(calleeText); }
     const f = this.ev(callee, cx);
     switch (f.t) {
-      case 'fn': return this.invoke(f, args(), cx, labelOf(f, callee), node);
-      case 'bound': return this.invoke(f.fn, args(), cx, `${f.self.owner || f.self.cls.name || 'object'}.${f.fn.name}`, node, f.self);
+      case 'fn': return this.invoke(f, args(), cx, labelOf(f, callee), node, undefined, true);
+      case 'bound': return this.invoke(f.fn, args(), cx, `${f.self.owner || f.self.cls.name || 'object'}.${f.fn.name}`, node, f.self, true);
       case 'expect': { const a = args(); return { t: 'expectation', subject: a[0] ?? U('?'), node: node.arguments[0], not: false, soft: false, message: node.arguments[1] }; }
       case 'baseFixture': { const a = args(); return { t: 'test', fixtures: new Map(), auto: [], repoPath: a[1] && a[1].t === 'lit' && typeof a[1].v === 'string' ? a[1].v : null }; }
       case 'mergeTests': { const out = { t: 'test', fixtures: new Map(), auto: [], repoPath: null }; for (const a of args()) if (a.t === 'test') { for (const [k, v] of a.fixtures) out.fixtures.set(k, v); out.auto.push(...a.auto); out.repoPath ??= a.repoPath; } return out; }
