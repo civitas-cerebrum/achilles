@@ -129,16 +129,19 @@ class RunArchive {
    */
   recordBody(entry, attachment) {
     const body = Buffer.isBuffer(attachment.body) ? attachment.body : Buffer.from(attachment.body);
-    const ext = BODY_EXT[attachment.contentType] || '';
+    const ext = BODY_EXT[String(attachment.contentType || '').split(';')[0].trim().toLowerCase()] || '';
     const base = safeName(attachment.name);
     const name = `${base}${path.extname(base) ? '' : ext}`;
     const rel = `_bodies/${safeName(entry.testId, 'test')}/${name}`;
+    // a trace or video by its type or by its name: either way it counts against the budget
+    const type = String(attachment.contentType || '').split(';')[0].trim().toLowerCase();
+    const blob = type.startsWith('video/') || type === 'application/zip' || BLOB.has(path.extname(name).toLowerCase());
     const bodies = path.join(this.dir, 'artifacts', '_bodies');
     if (!inside(bodies, path.dirname(path.join(this.dir, 'artifacts', rel)))) {
       this.skipped.push({ path: rel, bytes: body.length, reason: 'unsafeName' });
       return null;
     }
-    if (BLOB.has(path.extname(name).toLowerCase()) && this.maxBytes >= 0 && this.bytes + body.length > this.maxBytes) {
+    if (blob && this.maxBytes >= 0 && this.bytes + body.length > this.maxBytes) {
       this.skipped.push({ path: rel, bytes: body.length, reason: 'maxBytes' });
       return null;
     }
