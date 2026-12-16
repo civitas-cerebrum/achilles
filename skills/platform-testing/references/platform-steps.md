@@ -249,6 +249,48 @@ rawText(): Promise<string>;                               // the text without tr
 - Text on ios reads `label`, then `value` (`value` first for a text input); `textContent()`, the `text` selector strategy and text lookups follow the same rule.
 - `ElementChain` gains `scrollIntoView(options?)`, `swipe(direction, options?)` and the four gestures as chain steps.
 
+## Captioned recording
+
+The screen recording of a device test is captioned from the steps' start times
+([`../../evidence-capture/references/evidence-video.md`](../../evidence-capture/references/evidence-video.md)
+§"Device recordings"). A fixture extension records each test, gives it a `caption(text)` to call at the start
+of every ticket step, and attaches the recording and its captioned copy:
+
+```ts
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+type Recorder = { startRecordingScreen(o: { timeLimit: number }): Promise<unknown>; stopRecordingScreen(): Promise<string> };
+
+export const test = base.extend<{ caption: (text: string) => void }>({
+  caption: [async ({ driver }, use, testInfo) => {
+    const rec = driver as unknown as Recorder;
+    await rec.startRecordingScreen({ timeLimit: 1800 });
+    const t0 = Date.now();
+    const steps: { caption: string; atMs: number }[] = [];
+    await use((text) => { steps.push({ caption: text, atMs: Date.now() - t0 }); });
+    const dir = mkdtempSync(join(tmpdir(), 'rec-'));
+    const mp4 = join(dir, 'recording.mp4');
+    writeFileSync(mp4, Buffer.from(await rec.stopRecordingScreen(), 'base64'));
+    await testInfo.attach('recording', { path: mp4, contentType: 'video/mp4' });
+    if (!steps.length) return;
+    const ann = (type: string) => testInfo.annotations.find((a) => a.type === type)?.description;
+    writeFileSync(join(dir, 'captions.json'), JSON.stringify({
+      title: testInfo.title, steps,
+      closing: { expected: ann('expected') ?? 'see the test title', actual: testInfo.status === 'passed' ? (ann('actual') ?? 'as expected') : (testInfo.error?.message ?? 'failed').split('\n')[0] },
+    }));
+    execFileSync('npx', ['--no-install', 'achilles-caption', mp4, join(dir, 'captions.json')], { stdio: 'pipe' });
+    await testInfo.attach('recording-captioned', { path: join(dir, 'recording.captioned.mp4'), contentType: 'video/mp4' });
+    await testInfo.attach('recording-captions', { path: join(dir, 'recording.vtt'), contentType: 'text/vtt' });
+  }, { auto: true }],
+});
+```
+
+In the spec, `caption('Step 2: open the basket and tap Checkout')` comes right before that step's actions,
+in the ticket's words. The recording starts after `onSessionStarted`, so an unlock is never filmed.
+
 ## Failure evidence
 
 On a failed platform test the fixture attaches, through `testInfo.attach`, `failure-screenshot` (`image/png`) and `page-source` (`text/xml`). The rest of the platform evidence floor (device log, screen recording, app and OS version) is in [`../SKILL.md`](../SKILL.md) §"Failure evidence".

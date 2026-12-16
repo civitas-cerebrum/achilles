@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **Captions for device recordings: `npx achilles-caption`** (`cli/caption-track.mjs`, `schemas/caption-track.schema.json`).
+  - **Why:** a native app's screen recording comes from the device, so `achilles-video` cannot caption it while it records, and the evidence rules forbid editing footage afterwards. Device videos went out with no captions.
+  - **What it does:** from the steps' start times it writes the storyboard's captions (title, "Step N:" per step, Expected and Actual) as a caption track: a `.vtt` file, and a `.captioned.mp4` with the recording's streams copied and a default caption track added.
+  - **Checks:** the manifest records that the video stream hashes the same as the original (footage unchanged), that the file decodes, and that the caption track is there.
+  - **Docs:** a fixture recipe in `platform-testing/references/platform-steps.md` §"Captioned recording"; `evidence-video.md` §"Device recordings"; the evidence-capture platform table.
+
 ## 0.2.10 — 2026-12-16
 
 ### Fixed

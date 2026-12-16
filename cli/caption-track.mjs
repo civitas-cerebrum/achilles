@@ -1,0 +1,162 @@
+#!/usr/bin/env node
+// caption-track.mjs — add captions to a device recording without touching its footage.
+//
+//   npx achilles-caption <recording.mp4> <captions.json>            writes <name>.vtt and <name>.captioned.mp4
+//   npx achilles-caption <recording.mp4> <captions.json> --force    replace an earlier result
+//   npx achilles-caption <captions.json> --check                    validate the captions only
+//   npx achilles-caption --help
+//
+// WHY. A web reproduction is played by achilles-video, which shows its captions while it records. A native
+// app is recorded by the device (Appium startRecordingScreen) and nothing can be drawn on the phone's
+// screen, and the evidence rules forbid editing a recording after the fact. So the captions travel as a
+// caption track: the same title, "Step N:" captions and Expected / Actual as a storyboard, as timed text
+// that players show over the untouched video.
+//
+// WHAT IT WRITES (next to the recording, or in --out):
+//   <name>.vtt            the captions as WebVTT, for players and trackers that take a sidecar file;
+//   <name>.captioned.mp4  the recording's streams copied unchanged plus a default caption track (mov_text);
+//   <name>.captions.json  the manifest: the cues, the recording's duration, the decode check, and the
+//                         footage check (the video stream of the captioned file hashes the same as the
+//                         original's, so not a frame was changed).
+//
+// CUES. The title from 0 until the first step (at least 2.5 s; a step that starts earlier waits for it);
+// each step until the next one; Expected and Actual over the last `closingMs` (default 4 s) of the
+// recording, never before the last step has had 1.5 s. Captions are numbered "Step N:" unless they already
+// start with "Step"; a caption repeated from the step before continues its cue. A ${env:NAME} placeholder in
+// a caption is refused: a caption is read by people the run's secrets are not for.
+//
+// Exit 0 written and both checks passed; 1 written but a check failed; 2 bad input or no ffmpeg.
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import Ajv from 'ajv/dist/2020.js';
+
+const require = createRequire(import.meta.url);
+const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'caption-track.schema.json');
+const TITLE_MIN_MS = 2500;
+const STEP_MIN_MS = 1500;
+const USAGE = `achilles-caption <recording.mp4> <captions.json> [--out <dir>] [--force]
+achilles-caption <captions.json> --check
+
+Adds a caption track (title, "Step N:" captions, Expected / Actual) to a device recording without changing
+its footage: <name>.vtt, <name>.captioned.mp4 and <name>.captions.json. The captions file follows
+schemas/caption-track.schema.json. Rules: skills/evidence-capture/references/evidence-video.md`;
+
+/** Validates a captions object: schema, rising times, no secrets in captions. Returns a list of problems. */
+export function checkCaptions(c) {
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  const validate = ajv.compile(JSON.parse(readFileSync(SCHEMA, 'utf8')));
+  if (!validate(c)) return validate.errors.map((e) => `${e.instancePath || '/'} ${e.message}`);
+  const out = [];
+  c.steps.forEach((s, i) => {
+    if (i && s.atMs < c.steps[i - 1].atMs) out.push(`/steps/${i}/atMs is earlier than the step before`);
+    if (/\$\{env:/.test(s.caption)) out.push(`/steps/${i}/caption uses \${env:…}: a caption never carries a secret`);
+  });
+  for (const k of ['title']) if (/\$\{env:/.test(c[k])) out.push(`/${k} uses \${env:…}`);
+  return out;
+}
+
+/** Builds the cues (ms) for a recording of `durationMs`. */
+export function buildCues(c, durationMs) {
+  const closingMs = c.closingMs ?? 4000;
+  // numbering as achilles-video does it: a caption that does not start with "Step" gets the next number
+  let n = 0; let prev;
+  const steps = [];
+  for (const s of c.steps) {
+    if (s.caption === prev) continue; // a repeated caption continues its cue
+    prev = s.caption;
+    n += 1;
+    steps.push({ atMs: s.atMs, text: /^step\b/i.test(s.caption) ? s.caption : `Step ${n}: ${s.caption}` });
+  }
+  const label = c.label === 'discovery' ? 'Discovery walk (not the run)' : 'Recording of the run';
+  const titleEnd = Math.min(Math.max(TITLE_MIN_MS, steps[0].atMs), durationMs);
+  const last = steps.at(-1);
+  const closingStart = Math.min(Math.max(durationMs - closingMs, Math.max(last.atMs, titleEnd) + STEP_MIN_MS), Math.max(durationMs - 500, 0));
+  const cues = [{ startMs: 0, endMs: titleEnd, text: `${c.title}\n${label}` }];
+  steps.forEach((s, i) => {
+    const start = Math.max(s.atMs, titleEnd);
+    const end = Math.min(i + 1 < steps.length ? Math.max(steps[i + 1].atMs, titleEnd) : closingStart, closingStart);
+    if (end > start) cues.push({ startMs: start, endMs: end, text: s.text });
+  });
+  cues.push({ startMs: closingStart, endMs: durationMs, text: `Expected: ${c.closing.expected}\nActual: ${c.closing.actual}` });
+  return cues;
+}
+
+const stamp = (ms) => {
+  const h = Math.floor(ms / 3600000); const m = Math.floor(ms / 60000) % 60; const s = Math.floor(ms / 1000) % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}`;
+};
+/** The cues as a WebVTT document. */
+export function toVtt(cues) {
+  return `WEBVTT\n\n${cues.map((q, i) => `${i + 1}\n${stamp(q.startMs)} --> ${stamp(q.endMs)}\n${q.text.replace(/-->/g, '->')}\n`).join('\n')}`;
+}
+
+function ffmpegBinary() {
+  try { const p = require('ffmpeg-static'); if (p && existsSync(p)) return p; } catch { /* optional dependency absent */ }
+  return spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0 ? 'ffmpeg' : undefined;
+}
+const run = (ffmpeg, args) => spawnSync(ffmpeg, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+function durationMs(ffmpeg, file) {
+  const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(run(ffmpeg, ['-hide_banner', '-i', file]).stderr ?? '');
+  return m ? Math.round((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000) : null;
+}
+// The hash of the video stream's packets: equal hashes mean the footage was carried over unchanged.
+const videoHash = (ffmpeg, file) => (/MD5=([0-9a-f]+)/.exec(run(ffmpeg, ['-v', 'error', '-i', file, '-map', '0:v', '-c', 'copy', '-f', 'md5', '-']).stdout ?? '') || [])[1];
+
+/** Writes the caption files for one recording. Returns the manifest. */
+export function captionRecording(recording, captions, { out, force = false, ffmpeg = ffmpegBinary() } = {}) {
+  if (!ffmpeg) throw Object.assign(new Error('no ffmpeg: install the optional dependency ffmpeg-static, or put ffmpeg on PATH'), { exit: 2 });
+  const dir = out ? resolve(out) : dirname(resolve(recording));
+  const name = basename(recording, extname(recording));
+  const files = { vtt: join(dir, `${name}.vtt`), mp4: join(dir, `${name}.captioned.mp4`), manifest: join(dir, `${name}.captions.json`) };
+  if (!force && existsSync(files.mp4)) throw Object.assign(new Error(`${files.mp4} exists; pass --force to replace it`), { exit: 2 });
+  const dur = durationMs(ffmpeg, recording);
+  if (!dur) throw Object.assign(new Error(`${recording} is not a readable video`), { exit: 2 });
+  mkdirSync(dir, { recursive: true });
+  const cues = buildCues(captions, dur);
+  writeFileSync(files.vtt, toVtt(cues));
+  const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-i', files.vtt, '-map', '0', '-map', '1', '-c', 'copy', '-c:s', 'mov_text',
+    '-metadata:s:s:0', 'language=eng', '-disposition:s:0', 'default', '-metadata', `title=${captions.title}`, files.mp4]);
+  const manifest = { recording: resolve(recording), durationMs: dur, title: captions.title, label: captions.label ?? 'run', cues, vtt: files.vtt, mp4: null, checks: {} };
+  if (mux.status !== 0) {
+    manifest.checks.mux = (mux.stderr ?? '').split('\n')[0];
+  } else {
+    manifest.mp4 = files.mp4;
+    const dec = run(ffmpeg, ['-v', 'error', '-i', files.mp4, '-f', 'null', '-']);
+    manifest.checks.decoded = dec.status === 0 && !(dec.stderr ?? '').trim();
+    const a = videoHash(ffmpeg, recording); const b = videoHash(ffmpeg, files.mp4);
+    manifest.checks.footageUnchanged = !!a && a === b;
+    const streams = run(ffmpeg, ['-hide_banner', '-i', files.mp4]).stderr ?? '';
+    manifest.checks.captionTrack = /Subtitle: mov_text.*\(default\)/.test(streams);
+  }
+  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageUnchanged && manifest.checks.captionTrack ? 'ok' : 'failed';
+  writeFileSync(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
+  return manifest;
+}
+
+export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = (s) => process.stderr.write(`${s}\n`) } = {}) {
+  if (argv.includes('--help') || argv.includes('-h')) { out(USAGE); return 0; }
+  const flagValue = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
+  const outDir = flagValue('--out');
+  const pos = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--out');
+  const check = argv.includes('--check');
+  const capFile = check ? pos[0] : pos[1];
+  if (!capFile || (!check && !pos[0])) { err(USAGE); return 2; }
+  let captions;
+  try { captions = JSON.parse(readFileSync(capFile, 'utf8')); } catch (e) { err(`${capFile}: ${e.message}`); return 2; }
+  const problems = checkCaptions(captions);
+  if (problems.length) { err(`${capFile} does not validate:\n${problems.map((p) => `  - ${p}`).join('\n')}`); return 2; }
+  if (check) { out(`${capFile}: valid captions, ${captions.steps.length} steps`); return 0; }
+  if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
+  try {
+    const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force') });
+    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage unchanged: ${m.checks.footageUnchanged}, decoded: ${m.checks.decoded}, caption track: ${m.checks.captionTrack}`);
+    return m.status === 'ok' ? 0 : 1;
+  } catch (e) { err(e.message); return e.exit ?? 2; }
+}
+
+// npx runs a bin through a symlink in node_modules/.bin: compare real paths
+const realOf = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+if (process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2));

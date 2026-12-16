@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civitas-cerebrum.github.io/achilles/schemas/caption-track.schema.json",
+  "title": "Caption track for a device recording",
+  "description": "The captions achilles-caption adds to a recording it did not make (an Appium screen recording of a native app): a title, one caption per ticket step with its start time in the recording, and the expected and actual result. The footage is never changed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "steps", "closing"],
+  "properties": {
+    "title": { "type": "string", "minLength": 1, "description": "What the recording shows, so a forwarded file still says what it is." },
+    "label": { "enum": ["run", "discovery"], "description": "A recording of the discovery walk is labelled as such, never as the run. Default run." },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["caption", "atMs"],
+        "properties": {
+          "caption": { "type": "string", "minLength": 1, "description": "The ticket's step, \"Step N: ...\"; numbered when it does not start with Step." },
+          "atMs": { "type": "integer", "minimum": 0, "description": "When the step starts, in ms from the start of the recording." }
+        }
+      }
+    },
+    "closing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expected", "actual"],
+      "properties": {
+        "expected": { "type": "string", "minLength": 1 },
+        "actual": { "type": "string", "minLength": 1 }
+      }
+    },
+    "closingMs": { "type": "integer", "minimum": 1000, "description": "How long Expected and Actual are shown at the end. Default 4000." }
+  }
+}

@@ -68,6 +68,34 @@ These are what made the first reproduction videos readable. Keep them.
 - **Wait on conditions.** Use `waitFor` (text, element, URL or a capture), never a fixed pause, for
   anything the application does; `pause` is for letting the viewer read.
 
+## Device recordings: a caption track, `achilles-caption`
+
+A native app has no browser to draw captions in: the device records its own screen (Appium
+`startRecordingScreen`), and the footage may not be edited afterwards. Its captions travel as a caption
+track instead, with the same parts as a storyboard video: the title, one "Step N:" caption per ticket
+step, and Expected and Actual at the end.
+
+```
+npx achilles-caption <recording.mp4> <captions.json>    # <name>.vtt, <name>.captioned.mp4, <name>.captions.json
+npx achilles-caption <captions.json> --check            # validate only
+```
+
+- **The captions file** ([`schemas/caption-track.schema.json`](../../../schemas/caption-track.schema.json)):
+  `title`, `steps` (`caption` and `atMs`, the step's start in ms from the start of the recording),
+  `closing` (`expected`, `actual`), and `label: "discovery"` for a discovery walk, which is never
+  presented as the run.
+- **Where the times come from:** the fixture notes the time it starts the recording; the spec notes each
+  step's caption as it starts it (recipe:
+  [`../../platform-testing/references/platform-steps.md`](../../platform-testing/references/platform-steps.md)
+  §"Captioned recording").
+- **What it writes:** a `.vtt` sidecar, and a `.captioned.mp4` that copies the recording's streams and adds
+  a default caption track. Players and trackers that show caption tracks show them; the `.vtt` is for
+  the rest.
+- **Footage unchanged, checked:** the manifest's `checks.footageUnchanged` compares a hash of the video
+  stream in both files. Cite the captioned file only when `status` is `ok`.
+- The caption rules above apply as written: the ticket's steps and words, numbered from 1, up to about
+  30 words, never a `${env:…}` value.
+
 ## Routes: a stand-in for a service
 
 `routes` names a module (a path relative to the storyboard, `.mjs` or `.js`) that sets up the recorded
