@@ -56,7 +56,7 @@ test('EXPR-0101 · literal', async ({ page }) => { await expect(page.locator('#t
 test('EXPR-0102 · bound', async ({ page }) => { const n = (await page.locator('#t').count()) - 1; expect(await page.locator('#t').count()).toBeGreaterThan(n); });
 test('EXPR-0103 · object', async ({ page }) => { const o = { a: (await page.locator('#t').textContent()) }; expect(o).toEqual({ a: o.a }); });
 test('EXPR-0104 · negated', async ({ page }) => { const x = (await page.locator('#src').textContent()) ?? ''; await expect(page.locator('#t')).not.toHaveText(x + '!'); });
-test('EXPR-0105 · a list of texts', async ({ page }) => { const names = await page.locator('li').allTextContents(); await expect(page.locator('li')).toHaveText(names); });
+test('EXPR-0105 · a list of texts', async ({ page }) => { const names = await page.locator('ol li').allTextContents(); await expect(page.locator('ul li')).toHaveText(names); });
 `);
     try {
       const o = recordOf(other).tests.map((t) => checkOf(t));
@@ -68,6 +68,21 @@ test('EXPR-0105 · a list of texts', async ({ page }) => { const names = await p
       assert.equal(o[4].bite.text, JSON.stringify(['\u0000 seeded wrong expectation']));
     } finally { rmSync(other, { recursive: true, force: true }); }
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a circular oracle (the expected value read from the checked element) is not seeded, with the reason', () => {
+  const circ = project(`import { test, expect } from './fixtures/base';
+test('EXPR-0201 · raw, through a variable', async ({ page }) => { const v = await page.locator('#t').textContent(); await expect(page.locator('#t')).toHaveText(v); });
+test('EXPR-0202 · a read checked against itself', async ({ page }) => { const v = await page.locator('#t').textContent(); expect(await page.locator('#t').textContent()).toBe(v); });
+test('EXPR-0203 · Steps, through a variable', async ({ steps }) => { const v = await steps.getText('title', 'P'); await steps.verifyText('title', 'P', v); });
+test('EXPR-0204 · inline', async ({ page }) => { await expect(page.locator('#t')).toHaveText(await page.locator('#t').textContent()); });
+test('EXPR-0205 · another element is a genuine oracle', async ({ page }) => { const v = await page.locator('#src').textContent(); await expect(page.locator('#t')).toHaveText(v); });
+`);
+  try {
+    const cs = recordOf(circ).tests.map((t) => checkOf(t));
+    for (const c of cs.slice(0, 4)) { assert.equal(c.bite, undefined, c.text); assert.equal(c.noSeed, 'circular oracle: expected value comes from the checked element', c.text); }
+    assert.equal(cs[4].bite.text, JSON.stringify('\u0000 seeded wrong expectation'));
+  } finally { rmSync(circ, { recursive: true, force: true }); }
 });
 
 test('live: each expression seed turns its test red at the check', { skip: !hasChromium && 'no Playwright Chromium installed', timeout: 600000 }, () => {

@@ -41,6 +41,7 @@ export const TRANSIENT = 'the check was seeded with absence, which passed too: t
 const LEAST_BOUND = 'the upper bound is already the least a count takes (lessThan 1, lessThanOrEqual 0): no valid bound excludes an empty list, so a claim (unseeded) says why the list is empty';
 const COUNT_BOUNDS = ['exactly', 'greaterThan', 'greaterThanOrEqual', 'atLeast', 'min', 'lessThan', 'lessThanOrEqual', 'atMost', 'max'];
 const FOUND_BY = 'the text or attribute value the element is found by changed: the check waits for an element that never shows';
+const CIRCULAR = 'circular oracle: expected value comes from the checked element';
 const WAITS = 'a negated check that retries (a locator, the page, a poll, a Step) can be a wait for a state to end: no seed tells "never went away" from "had not gone yet"';
 const STEPS_READS = {
   getText: 'text', getCount: 'count', getInputValue: 'value', getAttribute: 'attribute', isVisible: 'visible', isPresent: 'visible',
@@ -754,6 +755,9 @@ export class Extractor {
     const neg = cx.pos.negation;
     let noSeed;
     if (neg) { if (neg.bite) m = neg.bite; else { m = null; noSeed = neg.reason; } }
+    // a circular oracle (the expected value read from the very element the check reads) passes whatever that element
+    // shows: no seed proves anything of it
+    if (m && m.readFrom && (c.target === m.readFrom || String(c.target).includes(`(${m.readFrom})`) || (c.ref && m.readRef && c.ref === m.readRef))) { m = null; noSeed = CIRCULAR; }
     const text = `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.target} ${c.expected}`.trim();
     this.push(cx, { type: 'check', ...(cx.pos.syncExpect ? { sync: true } : {}), family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : noSeed ? { noSeed } : {}) }, node);
   }
@@ -871,7 +875,7 @@ export class Extractor {
     // a list of texts read at run time is compared as a list: the seed is a list too, so a check of several elements
     // fails as an assertion, not as a strict-mode error on a text
     const text = v && v.t === 'read' && v.family === 'texts' ? JSON.stringify(['\u0000 seeded wrong expectation']) : JSON.stringify('\u0000 seeded wrong expectation');
-    return { start: n.start, end: n.end, text, what: 'the expected expression replaced by a text no real value equals' };
+    return { start: n.start, end: n.end, text, what: 'the expected expression replaced by a text no real value equals', ...(v && v.t === 'read' && v.target ? { readFrom: v.target, readRef: v.ref } : {}) };
   }
 
   swap(nameNode, to, what) { return nameNode ? { start: nameNode.start, end: nameNode.end, text: to, what } : null; }
