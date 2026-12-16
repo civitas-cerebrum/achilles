@@ -109,6 +109,8 @@ class Scope {
   has(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return true; return false; }
   set(name, v) { this.vars.set(name, v); }
   assign(name, v) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); return; } this.vars.set(name, v); }
+  /** The element read a variable was declared from (`const v = (await el.textContent()) ?? ''`), where `name` is it. */
+  origin(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.origins ? s.origins.get(name) : undefined; return undefined; }
 }
 
 /**
@@ -524,6 +526,11 @@ export class Extractor {
           let v;
           try { v = d.init ? this.ev(d.init, cx) : L(undefined); } finally { if (floating) cx.pos.floating = false; }
           this.bind(d.id, v, cx);
+          // a variable declared from an element read remembers it (and when it was read): a check against it is circular
+          if (st.kind === 'const' && d.id.type === 'Identifier' && d.init) {
+            const o = this.readOrigin(cx, d.init);
+            if (o) (cx.scope.origins || (cx.scope.origins = new Map())).set(d.id.name, { read: o.read, at: o.at ?? cx.out.length });
+          }
           // a variable that is assigned again anywhere in the file has no value the reader can rely on
           if (st.kind !== 'const') for (const name of patternNames(d.id)) if (cx.mod.assigned.has(name)) cx.scope.set(name, U(name));
         }
@@ -757,7 +764,9 @@ export class Extractor {
     if (neg) { if (neg.bite) m = neg.bite; else { m = null; noSeed = neg.reason; } }
     // a circular oracle (the expected value read from the very element the check reads) passes whatever that element
     // shows: no seed proves anything of it
-    if (m && m.readFrom && (c.target === m.readFrom || String(c.target).includes(`(${m.readFrom})`) || (c.ref && m.readRef && c.ref === m.readRef))) { m = null; noSeed = CIRCULAR; }
+    // (the same element and the same property, with no action between the read and the check: a value read before an
+    // action and checked after it is a real oracle of what the action left unchanged)
+    if (m && m.readFrom && this.circular(cx, c, m)) { m = null; noSeed = CIRCULAR; }
     const text = `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.target} ${c.expected}`.trim();
     this.push(cx, { type: 'check', ...(cx.pos.syncExpect ? { sync: true } : {}), family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : noSeed ? { noSeed } : {}) }, node);
   }
@@ -865,6 +874,26 @@ export class Extractor {
    * constant keeps its own seed; an object, an array or a function written as such, or resolved by the reader, is left
    * unseeded (one the reader cannot see, such as an object read at run time, is seeded and fails as an assertion).
    */
+  circular(cx, c, m) {
+    const sameElement = c.target === m.readFrom || String(c.target).includes(`(${m.readFrom})`) || (c.ref && m.readRef && c.ref === m.readRef);
+    const fam = String(m.readFamily || '');
+    const sameProperty = c.family === fam || (c.family === 'expect' && String(c.target).startsWith(fam));
+    const actedSince = m.readAt != null && cx.out.slice(m.readAt).some((e) => e.type === 'action');
+    return sameElement && sameProperty && !actedSince;
+  }
+
+  /** The element read an expression comes from, through a default (`?? ''`, `|| ''`), `String()` or a template. */
+  readOrigin(cx, node) {
+    const n = unwrap(node);
+    if (!n) return null;
+    if (n.type === 'Identifier') return cx.scope.origin(n.name) || null;
+    if (n.type === 'LogicalExpression' && (n.operator === '??' || n.operator === '||')) return this.readOrigin(cx, n.left);
+    if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'String' && n.arguments.length === 1) return this.readOrigin(cx, n.arguments[0]);
+    if (n.type === 'TemplateLiteral' && n.expressions.length === 1 && n.quasis.every((q) => q.value.cooked === '')) return this.readOrigin(cx, n.expressions[0]);
+    const v = this.ev(n, { ...cx, record: false });
+    return v && v.t === 'read' && v.target ? { read: v, at: null } : null;
+  }
+
   textSeed(cx, argNode) {
     const m = this.mutation(cx, argNode);
     if (m) return m;
@@ -875,7 +904,8 @@ export class Extractor {
     // a list of texts read at run time is compared as a list: the seed is a list too, so a check of several elements
     // fails as an assertion, not as a strict-mode error on a text
     const text = v && v.t === 'read' && v.family === 'texts' ? JSON.stringify(['\u0000 seeded wrong expectation']) : JSON.stringify('\u0000 seeded wrong expectation');
-    return { start: n.start, end: n.end, text, what: 'the expected expression replaced by a text no real value equals', ...(v && v.t === 'read' && v.target ? { readFrom: v.target, readRef: v.ref } : {}) };
+    const o = this.readOrigin(cx, n);
+    return { start: n.start, end: n.end, text, what: 'the expected expression replaced by a text no real value equals', ...(o ? { readFrom: o.read.target, readRef: o.read.ref, readFamily: o.read.family, readAt: o.at } : {}) };
   }
 
   /**

@@ -77,11 +77,19 @@ test('EXPR-0202 · a read checked against itself', async ({ page }) => { const v
 test('EXPR-0203 · Steps, through a variable', async ({ steps }) => { const v = await steps.getText('title', 'P'); await steps.verifyText('title', 'P', v); });
 test('EXPR-0204 · inline', async ({ page }) => { await expect(page.locator('#t')).toHaveText(await page.locator('#t').textContent()); });
 test('EXPR-0205 · another element is a genuine oracle', async ({ page }) => { const v = await page.locator('#src').textContent(); await expect(page.locator('#t')).toHaveText(v); });
+test('EXPR-0206 · through a default', async ({ page }) => { const v = (await page.locator('#t').textContent()) ?? ''; await expect(page.locator('#t')).toHaveText(v); });
+test('EXPR-0207 · through String()', async ({ page }) => { const v = String(await page.locator('#t').textContent()); await expect(page.locator('#t')).toHaveText(v); });
+test('EXPR-0208 · another property is a genuine oracle', async ({ page }) => { const v = await page.locator('#t').getAttribute('data-state'); await expect(page.locator('#t')).toHaveText(v); });
+test('EXPR-0209 · read before an action is a genuine oracle', async ({ page }) => { const v = await page.locator('#t').textContent(); await page.click('#go'); await expect(page.locator('#t')).toHaveText(v); });
+test('EXPR-0210 · statements that are no action keep it circular', async ({ page }) => { const v = await page.locator('#t').textContent(); const other = await page.locator('#src').textContent(); const n = 1 + 1; await expect(page.locator('#t')).toHaveText(v); });
 `);
   try {
     const cs = recordOf(circ).tests.map((t) => checkOf(t));
     for (const c of cs.slice(0, 4)) { assert.equal(c.bite, undefined, c.text); assert.equal(c.noSeed, 'circular oracle: expected value comes from the checked element', c.text); }
     assert.equal(cs[4].bite.text, JSON.stringify('\u0000 seeded wrong expectation'));
+    for (const c of cs.slice(5, 7)) { assert.equal(c.bite, undefined, c.text); assert.equal(c.noSeed, 'circular oracle: expected value comes from the checked element', c.text); }
+    { const c = cs[cs.length - 1]; assert.equal(c.bite, undefined, c.text); assert.equal(c.noSeed, 'circular oracle: expected value comes from the checked element', c.text); }
+    for (const c of cs.slice(7, -1)) assert.equal(c.bite && c.bite.text, JSON.stringify('\u0000 seeded wrong expectation'), c.text);
   } finally { rmSync(circ, { recursive: true, force: true }); }
 });
 
