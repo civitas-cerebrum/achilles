@@ -28,17 +28,21 @@ test('captions validate; falling times and a secret in a caption are refused', (
 });
 
 test('cues: the title first, steps numbered and a repeat merged, Expected / Actual over the end', () => {
+  // step 1 at 0: the title heads its cue, nothing is delayed
   const cues = buildCues(base, 20000);
-  assert.deepEqual(cues.map((c) => [c.startMs, c.endMs]), [[0, 2500], [2500, 4000], [4000, 7000], [7000, 16000], [16000, 20000]]);
-  assert.equal(cues[0].text, 'ABC-1: PayPal is offered\nRecording of the run');
-  assert.equal(cues[2].text, 'Step 2: open the basket');
-  assert.equal(cues[4].text, 'Expected: PayPal is offered.\nActual: PayPal is listed.');
+  assert.deepEqual(cues.map((c) => [c.startMs, c.endMs]), [[0, 4000], [4000, 7000], [7000, 16000], [16000, 20000]]);
+  assert.equal(cues[0].text, 'ABC-1: PayPal is offered\nRecording of the run\nStep 1: open the app');
+  assert.equal(cues[1].text, 'Step 2: open the basket');
+  assert.equal(cues[3].text, 'Expected: PayPal is offered.\nActual: PayPal is listed.');
+  // step 1 at 3 s: the title has the screen alone first
+  const late = buildCues({ ...base, steps: base.steps.map((s) => ({ ...s, atMs: s.atMs + 3000 })) }, 20000);
+  assert.deepEqual(late.slice(0, 2).map((c) => [c.startMs, c.endMs, c.text.split('\n')[0]]), [[0, 3000, 'ABC-1: PayPal is offered'], [3000, 7000, 'Step 1: open the app']]);
   assert.match(buildCues({ ...base, label: 'discovery' }, 20000)[0].text, /Discovery walk \(not the run\)/);
   // a short recording: the last step keeps 1.5 s before the closing, within the recording
   const short = buildCues(base, 8000);
   assert.equal(short.at(-1).startMs, 7500, 'the closing starts no later than 0.5 s before the end');
+  assert.match(toVtt(cues), /^WEBVTT\n\n1\n00:00:00\.000 --> 00:00:04\.000\nABC-1/);
   assert.ok(short.every((c) => c.endMs <= 8000 && c.endMs > c.startMs));
-  assert.match(toVtt(cues), /^WEBVTT\n\n1\n00:00:00\.000 --> 00:00:02\.500\nABC-1/);
 });
 
 test('--check validates without ffmpeg; --help exits 0; a symlinked bin (npx) still runs', () => {
@@ -57,7 +61,8 @@ test('--check validates without ffmpeg; --help exits 0; a symlinked bin (npx) st
 test('a recording gets a default caption track and a .vtt, and its footage is unchanged', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
   const d = mkdtempSync(join(tmpdir(), 'cap-rec-'));
   const rec = join(d, 'recording.mp4');
-  const gen = spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=10:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec], { encoding: 'utf8' });
+  // with a timed-metadata track beside the video, as Android's screenrecord writes one
+  const gen = spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=10:size=320x240:rate=10', '-f', 'lavfi', '-i', 'anullsrc=r=8000:cl=mono', '-t', '10', '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', rec], { encoding: 'utf8' });
   assert.equal(gen.status, 0, gen.stderr);
   writeFileSync(join(d, 'c.json'), JSON.stringify(base));
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8', env: { ...process.env } });

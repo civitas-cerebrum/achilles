@@ -19,7 +19,8 @@
 //                         footage check (the video stream of the captioned file hashes the same as the
 //                         original's, so not a frame was changed).
 //
-// CUES. The title from 0 until the first step (at least 2.5 s; a step that starts earlier waits for it);
+// CUES. The title alone from 0 until the first step when that starts 2.5 s or more in, else as the first lines of
+// step 1's cue;
 // each step until the next one; Expected and Actual over the last `closingMs` (default 4 s) of the
 // recording, never before the last step has had 1.5 s. Captions are numbered "Step N:" unless they already
 // start with "Step"; a caption repeated from the step before continues its cue. A ${env:NAME} placeholder in
@@ -71,14 +72,17 @@ export function buildCues(c, durationMs) {
     steps.push({ atMs: s.atMs, text: /^step\b/i.test(s.caption) ? s.caption : `Step ${n}: ${s.caption}` });
   }
   const label = c.label === 'discovery' ? 'Discovery walk (not the run)' : 'Recording of the run';
-  const titleEnd = Math.min(Math.max(TITLE_MIN_MS, steps[0].atMs), durationMs);
+  // The title has the screen to itself when step 1 starts at least TITLE_MIN_MS in; otherwise it heads step 1's cue, so
+  // no step is delayed or shortened for it (footage is never paused or cut to make room).
+  const titleAlone = steps[0].atMs >= TITLE_MIN_MS;
+  const head = `${c.title}\n${label}`;
   const last = steps.at(-1);
-  const closingStart = Math.min(Math.max(durationMs - closingMs, Math.max(last.atMs, titleEnd) + STEP_MIN_MS), Math.max(durationMs - 500, 0));
-  const cues = [{ startMs: 0, endMs: titleEnd, text: `${c.title}\n${label}` }];
+  const closingStart = Math.min(Math.max(durationMs - closingMs, last.atMs + STEP_MIN_MS), Math.max(durationMs - 500, 0));
+  const cues = titleAlone ? [{ startMs: 0, endMs: steps[0].atMs, text: head }] : [];
   steps.forEach((s, i) => {
-    const start = Math.max(s.atMs, titleEnd);
-    const end = Math.min(i + 1 < steps.length ? Math.max(steps[i + 1].atMs, titleEnd) : closingStart, closingStart);
-    if (end > start) cues.push({ startMs: start, endMs: end, text: s.text });
+    const start = i === 0 && !titleAlone ? 0 : s.atMs;
+    const end = Math.min(i + 1 < steps.length ? steps[i + 1].atMs : closingStart, closingStart);
+    if (end > start) cues.push({ startMs: start, endMs: end, text: i === 0 && !titleAlone ? `${head}\n${s.text}` : s.text });
   });
   cues.push({ startMs: closingStart, endMs: durationMs, text: `Expected: ${c.closing.expected}\nActual: ${c.closing.actual}` });
   return cues;
@@ -117,15 +121,23 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   mkdirSync(dir, { recursive: true });
   const cues = buildCues(captions, dur);
   writeFileSync(files.vtt, toVtt(cues));
-  const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-i', files.vtt, '-map', '0', '-map', '1', '-c', 'copy', '-c:s', 'mov_text',
+  // the video (and any audio) only: Android's screenrecord adds empty metadata data streams an mp4 cannot carry over
+  const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-i', files.vtt, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text',
     '-metadata:s:s:0', 'language=eng', '-disposition:s:0', 'default', '-metadata', `title=${captions.title}`, files.mp4]);
   const manifest = { recording: resolve(recording), durationMs: dur, title: captions.title, label: captions.label ?? 'run', cues, vtt: files.vtt, mp4: null, checks: {} };
   if (mux.status !== 0) {
     manifest.checks.mux = (mux.stderr ?? '').split('\n')[0];
   } else {
     manifest.mp4 = files.mp4;
-    const dec = run(ffmpeg, ['-v', 'error', '-i', files.mp4, '-f', 'null', '-']);
-    manifest.checks.decoded = dec.status === 0 && !(dec.stderr ?? '').trim();
+    // Decodes, with no problem the original does not already have: a device recording's variable frame rate makes
+    // ffmpeg report timestamp warnings for the original itself, and those are the footage's, not the captioning's.
+    const problems = (file) => {
+      const r = run(ffmpeg, ['-v', 'error', '-i', file, '-f', 'null', '-']);
+      return { ok: r.status === 0, lines: new Set((r.stderr ?? '').split('\n').map((l) => l.replace(/0x[0-9a-f]+/g, '').trim()).filter(Boolean)) };
+    };
+    const before = problems(recording); const after = problems(files.mp4);
+    manifest.checks.decoded = after.ok && [...after.lines].every((l) => before.lines.has(l));
+    if (after.lines.size) manifest.decodeNotes = [...after.lines].slice(0, 5);
     const a = videoHash(ffmpeg, recording); const b = videoHash(ffmpeg, files.mp4);
     manifest.checks.footageUnchanged = !!a && a === b;
     const streams = run(ffmpeg, ['-hide_banner', '-i', files.mp4]).stderr ?? '';

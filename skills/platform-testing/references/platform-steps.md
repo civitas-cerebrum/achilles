@@ -271,6 +271,8 @@ export const test = base.extend<{ caption: (text: string) => void }>({
     const t0 = Date.now();
     const steps: { caption: string; atMs: number }[] = [];
     await use((text) => { steps.push({ caption: text, atMs: Date.now() - t0 }); });
+    // 4 s of the final screen for Expected / Actual, so the closing never covers the last step
+    if (steps.length) await new Promise((r) => setTimeout(r, 4000));
     const dir = mkdtempSync(join(tmpdir(), 'rec-'));
     const mp4 = join(dir, 'recording.mp4');
     writeFileSync(mp4, Buffer.from(await rec.stopRecordingScreen(), 'base64'));
@@ -289,7 +291,10 @@ export const test = base.extend<{ caption: (text: string) => void }>({
 ```
 
 In the spec, `caption('Step 2: open the basket and tap Checkout')` comes right before that step's actions,
-in the ticket's words. The recording starts after `onSessionStarted`, so an unlock is never filmed.
+in the ticket's words. The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
+4 s past the last step so the closing caption has the final screen to itself. Android's `screenrecord` adds
+empty metadata streams and a variable frame rate; `achilles-caption` copies only the video and audio, and its
+decode check accepts warnings the original recording already has.
 
 ## Failure evidence
 
