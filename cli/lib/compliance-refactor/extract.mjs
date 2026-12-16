@@ -41,6 +41,7 @@ export const TRANSIENT = 'the check was seeded with absence, which passed too: t
 const LEAST_BOUND = 'the upper bound is already the least a count takes (lessThan 1, lessThanOrEqual 0): no valid bound excludes an empty list, so a claim (unseeded) says why the list is empty';
 const COUNT_BOUNDS = ['exactly', 'greaterThan', 'greaterThanOrEqual', 'atLeast', 'min', 'lessThan', 'lessThanOrEqual', 'atMost', 'max'];
 const FOUND_BY = 'the text or attribute value the element is found by changed: the check waits for an element that never shows';
+const CIRCULAR = 'circular oracle: expected value comes from the checked element';
 const WAITS = 'a negated check that retries (a locator, the page, a poll, a Step) can be a wait for a state to end: no seed tells "never went away" from "had not gone yet"';
 const STEPS_READS = {
   getText: 'text', getCount: 'count', getInputValue: 'value', getAttribute: 'attribute', isVisible: 'visible', isPresent: 'visible',
@@ -108,6 +109,8 @@ class Scope {
   has(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return true; return false; }
   set(name, v) { this.vars.set(name, v); }
   assign(name, v) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); return; } this.vars.set(name, v); }
+  /** The element read a variable was declared from (`const v = (await el.textContent()) ?? ''`), where `name` is it. */
+  origin(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.origins ? s.origins.get(name) : undefined; return undefined; }
 }
 
 /**
@@ -523,6 +526,11 @@ export class Extractor {
           let v;
           try { v = d.init ? this.ev(d.init, cx) : L(undefined); } finally { if (floating) cx.pos.floating = false; }
           this.bind(d.id, v, cx);
+          // a variable declared from an element read remembers it (and when it was read): a check against it is circular
+          if (st.kind === 'const' && d.id.type === 'Identifier' && d.init) {
+            const o = this.readOrigin(cx, d.init);
+            if (o) (cx.scope.origins || (cx.scope.origins = new Map())).set(d.id.name, { read: o.read, at: o.at ?? cx.out.length });
+          }
           // a variable that is assigned again anywhere in the file has no value the reader can rely on
           if (st.kind !== 'const') for (const name of patternNames(d.id)) if (cx.mod.assigned.has(name)) cx.scope.set(name, U(name));
         }
@@ -754,6 +762,11 @@ export class Extractor {
     const neg = cx.pos.negation;
     let noSeed;
     if (neg) { if (neg.bite) m = neg.bite; else { m = null; noSeed = neg.reason; } }
+    // a circular oracle (the expected value read from the very element the check reads) passes whatever that element
+    // shows: no seed proves anything of it
+    // (the same element and the same property, with no action between the read and the check: a value read before an
+    // action and checked after it is a real oracle of what the action left unchanged)
+    if (m && m.readFrom && this.circular(cx, c, m)) { m = null; noSeed = CIRCULAR; }
     const text = `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.target} ${c.expected}`.trim();
     this.push(cx, { type: 'check', ...(cx.pos.syncExpect ? { sync: true } : {}), family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : noSeed ? { noSeed } : {}) }, node);
   }
@@ -856,6 +869,46 @@ export class Extractor {
   }
 
   /**
+   * The seed of a check on a text or value whose expected value is written as an expression the reader cannot resolve
+   * (a name read at run time): a string no real value equals, so the check fails where it runs. A literal or a resolved
+   * constant keeps its own seed; an object, an array or a function written as such, or resolved by the reader, is left
+   * unseeded (one the reader cannot see, such as an object read at run time, is seeded and fails as an assertion).
+   */
+  circular(cx, c, m) {
+    const sameElement = c.target === m.readFrom || String(c.target).includes(`(${m.readFrom})`) || (c.ref && m.readRef && c.ref === m.readRef);
+    const fam = String(m.readFamily || '');
+    const sameProperty = c.family === fam || (c.family === 'expect' && String(c.target).startsWith(fam));
+    const actedSince = m.readAt != null && cx.out.slice(m.readAt).some((e) => e.type === 'action');
+    return sameElement && sameProperty && !actedSince;
+  }
+
+  /** The element read an expression comes from, through a default (`?? ''`, `|| ''`), `String()` or a template. */
+  readOrigin(cx, node) {
+    const n = unwrap(node);
+    if (!n) return null;
+    if (n.type === 'Identifier') return cx.scope.origin(n.name) || null;
+    if (n.type === 'LogicalExpression' && (n.operator === '??' || n.operator === '||')) return this.readOrigin(cx, n.left);
+    if (n.type === 'CallExpression' && n.callee.type === 'Identifier' && n.callee.name === 'String' && n.arguments.length === 1) return this.readOrigin(cx, n.arguments[0]);
+    if (n.type === 'TemplateLiteral' && n.expressions.length === 1 && n.quasis.every((q) => q.value.cooked === '')) return this.readOrigin(cx, n.expressions[0]);
+    const v = this.ev(n, { ...cx, record: false });
+    return v && v.t === 'read' && v.target ? { read: v, at: null } : null;
+  }
+
+  textSeed(cx, argNode) {
+    const m = this.mutation(cx, argNode);
+    if (m) return m;
+    const n = unwrap(argNode);
+    if (!n || ['ObjectExpression', 'ArrayExpression', 'ArrowFunctionExpression', 'FunctionExpression', 'SpreadElement', 'RegExpLiteral'].includes(n.type)) return null;
+    const v = this.ev(n, { ...cx, record: false });
+    if (v && (isStatic(v) || ['fn', 'loc', 'obj', 'arr', 'page', 'steps', 'stepsEl'].includes(v.t))) return null;
+    // a list of texts read at run time is compared as a list: the seed is a list too, so a check of several elements
+    // fails as an assertion, not as a strict-mode error on a text
+    const text = v && v.t === 'read' && v.family === 'texts' ? JSON.stringify(['\u0000 seeded wrong expectation']) : JSON.stringify('\u0000 seeded wrong expectation');
+    const o = this.readOrigin(cx, n);
+    return { start: n.start, end: n.end, text, what: 'the expected expression replaced by a text no real value equals', ...(o ? { readFrom: o.read.target, readRef: o.read.ref, readFamily: o.read.family, readAt: o.at } : {}) };
+  }
+
+  /**
    * The seed of a retrying check that a count is 0 (a dialog that closes): a count nothing reaches. One more (1) passes
    * at once while the dialog is still closing, so the check would survive; no count is ever that large.
    */
@@ -942,6 +995,7 @@ export class Extractor {
     const arg0 = a[0];
     const litv = arg0 && arg0.t === 'lit' ? arg0.v : undefined;
     const m0 = () => this.mutation(cx, node.arguments[0]);
+    const t0 = () => this.textSeed(cx, node.arguments[0]);
     const presence = (target, visible, swapTo) => this.check(cx, node, { family: 'presence', target, expected: (visible !== e.not) ? '"visible"' : '"hidden"', strength: 1, guards }, this.oppositeSwap(nameNode, swapTo, `${matcher} swapped for ${swapTo}`, matcher === 'toBeVisible'));
     const count = (target, op, n, ref) => this.check(cx, node, { family: 'count', target, expected: op === '==' ? String(n) : `${op}${n}`, strength: op === '==' ? 3 : 2, negated: e.not, guards, ref }, this.boundSeed(cx, matcher, node.arguments[0]) || m0());
     if (matcher === 'toPass') { if (s.t === 'fn') { const fl = cx.pos.floating; const sy = cx.pos.syncExpect; cx.pos.syncExpect = false; try { this.invoke(s, [], cx, null, node); } finally { cx.pos.floating = fl; cx.pos.syncExpect = sy; } } return L(undefined); }
@@ -953,17 +1007,17 @@ export class Extractor {
           const o1 = a[1] && a[1].t === 'obj' ? a[1] : null;
           const loose = o1 && (!isStatic(o1) || Object.keys(toJs(o1)).some((k) => k !== 'timeout'));
           const strength = matcher === 'toContainText' || isRegex(litv) || loose ? 2 : 3;
-          this.check(cx, node, { family: 'text', target: t, expected: exp(), strength, negated: e.not, guards }, m0());
+          this.check(cx, node, { family: 'text', target: t, expected: exp(), strength, negated: e.not, guards }, t0());
           return L(undefined);
         }
         case 'toBeVisible': presence(t, true, 'toBeHidden'); return L(undefined);
         case 'toBeHidden': presence(t, false, 'toBeVisible'); return L(undefined);
         case 'toBeAttached': this.check(cx, node, { family: 'presence', target: t, expected: e.not ? '"detached"' : '"attached"', strength: 1, guards }, null); return L(undefined);
         case 'toHaveCount': if (litv === 0) { this.check(cx, node, { family: 'count', target: t, expected: '0', strength: 3, negated: e.not, guards }, this.zeroCountSeed(node.arguments[0])); return L(undefined); } count(t, '==', litv ?? exp()); return L(undefined);
-        case 'toHaveValue': this.check(cx, node, { family: 'value', target: t, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined);
-        case 'toHaveAttribute': this.check(cx, node, { family: `attribute:${litv ?? '?'}`, target: t, expected: a.length > 1 ? exp(1) : '*', strength: a.length > 1 ? 3 : 1, negated: e.not, guards }, this.mutation(cx, node.arguments[1])); return L(undefined);
-        case 'toHaveClass': this.check(cx, node, { family: 'attribute:class', target: t, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined);
-        case 'toHaveCSS': this.check(cx, node, { family: `css:${litv ?? '?'}`, target: t, expected: exp(1), strength: 3, negated: e.not, guards }, this.mutation(cx, node.arguments[1])); return L(undefined);
+        case 'toHaveValue': this.check(cx, node, { family: 'value', target: t, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, t0()); return L(undefined);
+        case 'toHaveAttribute': this.check(cx, node, { family: `attribute:${litv ?? '?'}`, target: t, expected: a.length > 1 ? exp(1) : '*', strength: a.length > 1 ? 3 : 1, negated: e.not, guards }, this.textSeed(cx, node.arguments[1])); return L(undefined);
+        case 'toHaveClass': this.check(cx, node, { family: 'attribute:class', target: t, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, t0()); return L(undefined);
+        case 'toHaveCSS': this.check(cx, node, { family: `css:${litv ?? '?'}`, target: t, expected: exp(1), strength: 3, negated: e.not, guards }, this.textSeed(cx, node.arguments[1])); return L(undefined);
         case 'toBeChecked': case 'toBeEnabled': case 'toBeDisabled': case 'toBeEditable': case 'toBeFocused': case 'toBeEmpty': case 'toBeInViewport':
           this.check(cx, node, { family: 'state', target: t, expected: JSON.stringify(matcher.slice(4).replace(/^./, (c) => c.toLowerCase())), strength: 3, negated: e.not, guards }, null); return L(undefined);
         case 'toHaveScreenshot': this.check(cx, node, { family: 'visual', target: t, expected: a.length ? exp() : '*', strength: 3, negated: e.not, guards }, null); return L(undefined);
@@ -972,7 +1026,7 @@ export class Extractor {
     }
     if (s.t === 'page') {
       const pt = `${s.other ? OTHER_SESSION : ''}page`;
-      if (matcher === 'toHaveURL' || matcher === 'toHaveTitle') { this.check(cx, node, { family: matcher === 'toHaveURL' ? 'url' : 'title', target: pt, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, m0()); return L(undefined); }
+      if (matcher === 'toHaveURL' || matcher === 'toHaveTitle') { this.check(cx, node, { family: matcher === 'toHaveURL' ? 'url' : 'title', target: pt, expected: exp(), strength: isRegex(litv) ? 2 : 3, negated: e.not, guards }, t0()); return L(undefined); }
       if (matcher === 'toHaveScreenshot') { this.check(cx, node, { family: 'visual', target: pt, expected: a.length ? exp() : '*', strength: 3, negated: e.not, guards }, null); return L(undefined); }
     }
     if (s.t === 'read' && !s.derived) {
@@ -994,15 +1048,15 @@ export class Extractor {
         this.check(cx, node, { family: 'state', target: t, expected: JSON.stringify(fam.slice(6)), strength: 3, negated: yes === e.not, guards, ref: s.ref }, exact ? m0() : this.swap(nameNode, yes ? 'toBeFalsy' : 'toBeTruthy', `${matcher} swapped for ${yes ? 'toBeFalsy' : 'toBeTruthy'}`)); return L(undefined);
       }
       if (['text', 'value', 'url', 'title', 'pagetext', 'html'].includes(fam) || fam.startsWith('attribute:')) {
-        if (exact) { this.check(cx, node, { family: fam, target: t, expected: exp(), strength: 3, negated: e.not, guards, ref: s.ref }, m0()); return L(undefined); }
-        if (matcher === 'toContain' || matcher === 'toMatch') { this.check(cx, node, { family: fam, target: t, expected: exp(), strength: 2, negated: e.not, guards, ref: s.ref }, m0()); return L(undefined); }
+        if (exact) { this.check(cx, node, { family: fam, target: t, expected: exp(), strength: 3, negated: e.not, guards, ref: s.ref }, t0()); return L(undefined); }
+        if (matcher === 'toContain' || matcher === 'toMatch') { this.check(cx, node, { family: fam, target: t, expected: exp(), strength: 2, negated: e.not, guards, ref: s.ref }, t0()); return L(undefined); }
         if (matcher === 'toBeTruthy' || matcher === 'toBeDefined') { this.check(cx, node, { family: fam, target: t, expected: '*', strength: 1, negated: e.not, guards, ref: s.ref }, null); return L(undefined); }
       }
       if (fam === 'texts' && (exact || matcher === 'toContain')) { this.check(cx, node, { family: 'order', target: t, expected: exp(), strength: exact ? 3 : 2, negated: e.not, guards, ref: s.ref }, exact ? null : m0()); return L(undefined); }
     }
     // any other expectation is kept as text: the same subject and the same matcher call must be there after the edit
     const subject = s.t === 'read' ? `${s.family}${s.derived || ''}(${s.target})` : s.t === 'loc' ? s.sel : isStatic(s) ? JSON.stringify(toJs(s)) : `expr:${e.node ? src(e.node) : '?'}`;
-    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.boundSeed(cx, matcher, node.arguments[0]) || this.mutation(cx, node.arguments[0]));
+    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.boundSeed(cx, matcher, node.arguments[0]) || (['toBe', 'toEqual', 'toStrictEqual', 'toContain', 'toContainEqual', 'toMatch'].includes(matcher) ? this.textSeed(cx, node.arguments[0]) : this.mutation(cx, node.arguments[0])));
     return L(undefined);
   }
 
@@ -1050,9 +1104,9 @@ export class Extractor {
           // an option that sets the expected text aside ({ notEmpty: true }) leaves a check of "some text"
           const opt = a.slice(2).find((v) => v && v.t === 'obj');
           const loose = opt && (!isStatic(opt) || Object.keys(toJs(opt)).some((k) => k !== 'timeout'));
-          a.length > 2 && !(a[2].t === 'obj') && !loose ? c('text', tgt(), exp(2), isRegex(a[2].v) ? 2 : 3, this.mutation(cx, N[2])) : c('text', tgt(), '*', 1, null); return L(undefined);
+          a.length > 2 && !(a[2].t === 'obj') && !loose ? c('text', tgt(), exp(2), isRegex(a[2].v) ? 2 : 3, this.textSeed(cx, N[2])) : c('text', tgt(), '*', 1, null); return L(undefined);
         }
-        case 'verifyTextContains': c('text', tgt(), exp(2), 2, this.mutation(cx, N[2])); return L(undefined);
+        case 'verifyTextContains': c('text', tgt(), exp(2), 2, this.textSeed(cx, N[2])); return L(undefined);
         case 'verifyPresence': c('presence', tgt(), '"visible"', 1, this.presenceSeed(cx, nameNode, true, this.optionFinder(cx, N.slice(2)))); return L(undefined);
         case 'verifyAbsence': c('presence', tgt(), '"hidden"', 1, this.presenceSeed(cx, nameNode, false)); return L(undefined);
         case 'verifyCount': {
@@ -1068,9 +1122,9 @@ export class Extractor {
           if (o && o.t === 'lit' && typeof o.v === 'number') { c('count', t, String(o.v), 3, this.mutation(cx, N[2])); return L(undefined); }
           c('count', t, exp(2), 3, null); return L(undefined);
         }
-        case 'verifyInputValue': c('value', tgt(), exp(2), 3, this.mutation(cx, N[2])); return L(undefined);
-        case 'verifyAttribute': c(`attribute:${a[2] && a[2].t === 'lit' ? a[2].v : '?'}`, tgt(), a.length > 3 ? exp(3) : '*', a.length > 3 ? 3 : 1, this.mutation(cx, N[3])); return L(undefined);
-        case 'verifyCssProperty': c(`css:${a[2] && a[2].t === 'lit' ? a[2].v : '?'}`, tgt(), exp(3), 3, this.mutation(cx, N[3])); return L(undefined);
+        case 'verifyInputValue': c('value', tgt(), exp(2), 3, this.textSeed(cx, N[2])); return L(undefined);
+        case 'verifyAttribute': c(`attribute:${a[2] && a[2].t === 'lit' ? a[2].v : '?'}`, tgt(), a.length > 3 ? exp(3) : '*', a.length > 3 ? 3 : 1, this.textSeed(cx, N[3])); return L(undefined);
+        case 'verifyCssProperty': c(`css:${a[2] && a[2].t === 'lit' ? a[2].v : '?'}`, tgt(), exp(3), 3, this.textSeed(cx, N[3])); return L(undefined);
         case 'verifyState': {
           const st = a[2] && a[2].t === 'lit' ? a[2].v : null;
           if (st === 'visible' || st === 'hidden') { const m = this.mutation(cx, N[2]); c('presence', tgt(), JSON.stringify(st), 1, m ? { ...m, text: JSON.stringify(st === 'visible' ? 'hidden' : 'visible'), what: `state ${st} flipped`, ...(st === 'visible' ? { transient: true } : {}) } : null); }
@@ -1078,9 +1132,9 @@ export class Extractor {
           return L(undefined);
         }
         case 'verifyEnabled': c('state', tgt(), '"enabled"', 3, null); return L(undefined);
-        case 'verifyUrlContains': c('url', { target: `${on}page` }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
-        case 'verifyPageTitle': c('title', { target: `${on}page` }, exp(0), 3, this.mutation(cx, N[0])); return L(undefined);
-        case 'verifyPageContainsText': c('pagetext', { target: `${on}page` }, exp(0), 2, this.mutation(cx, N[0])); return L(undefined);
+        case 'verifyUrlContains': c('url', { target: `${on}page` }, exp(0), 2, this.textSeed(cx, N[0])); return L(undefined);
+        case 'verifyPageTitle': c('title', { target: `${on}page` }, exp(0), 3, this.textSeed(cx, N[0])); return L(undefined);
+        case 'verifyPageContainsText': c('pagetext', { target: `${on}page` }, exp(0), 2, this.textSeed(cx, N[0])); return L(undefined);
         case 'verifyPageNotContainsText': this.withNegation(cx, { bite: null, reason: WAITS }, () => this.check(cx, node, { family: 'pagetext', target: `${on}page`, expected: exp(0), strength: 2, negated: true, guards: optional }, null)); return L(undefined);
         case 'verifyOrder': case 'verifyListOrder': c('order', tgt(), exp(2), 3, null); return L(undefined);
         default: {
@@ -1133,8 +1187,8 @@ export class Extractor {
     const c = (family, expected, strength, m) => this.withNegation(cx, neg, () => this.check(cx, node, { family, target: t.target, ref: t.ref, expected, strength, guards }, m));
     const nameNode = unwrap(node.callee).property;
     switch (p) {
-      case 'verifyText': a.length ? c('text', expectedText(a[0], N[0], src), 3, this.mutation(cx, N[0])) : c('text', '*', 1, null); return L(undefined);
-      case 'verifyTextContains': c('text', expectedText(a[0], N[0], src), 2, this.mutation(cx, N[0])); return L(undefined);
+      case 'verifyText': a.length ? c('text', expectedText(a[0], N[0], src), 3, this.textSeed(cx, N[0])) : c('text', '*', 1, null); return L(undefined);
+      case 'verifyTextContains': c('text', expectedText(a[0], N[0], src), 2, this.textSeed(cx, N[0])); return L(undefined);
       case 'verifyPresence': c('presence', '"visible"', 1, this.presenceSeed(cx, nameNode, true, this.textFinder(cx, this.inCall(node, o.textNode)))); return L(undefined);
       case 'verifyAbsence': c('presence', '"hidden"', 1, this.presenceSeed(cx, nameNode, false)); return L(undefined);
       case 'verifyCount': {
@@ -1177,7 +1231,7 @@ export class Extractor {
     const none = o.not ? { bite: null, reason: WAITS } : bound && bound.reason ? bound : null;
     // a key's seed is a key the element does not have
     const keySeed = hasKey ? (() => { const m = this.mutation(cx, N[0]); return m ? { ...m, what: 'the attribute looked for changed to one the element does not have' } : null; })() : null;
-    this.withNegation(cx, none, () => this.check(cx, node, { family: fam, target: o.target, ref: o.ref, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, keySeed || zero || (bound && !bound.reason ? bound : null) || this.mutation(cx, N[0])));
+    this.withNegation(cx, none, () => this.check(cx, node, { family: fam, target: o.target, ref: o.ref, expected, strength, negated: o.not, guards: o.optional ? ['optional'] : undefined }, keySeed || zero || (bound && !bound.reason ? bound : null) || (/^(text|value|attribute:|css:)/.test(fam) && !hasKey ? this.textSeed(cx, N[0]) : this.mutation(cx, N[0]))));
     // the matcher returns the element's builder: a chain goes on (`.visible.toBeTrue().attributes.toHaveKey('href')`)
     return o.el ? { ...o.el, not: false } : L(undefined);
   }
