@@ -13,7 +13,7 @@ const { classify, aggregate, isHeel, isEvidenceWorthy, slowest, median, OUTCOMES
 const history = require('../lib/history.js');
 const { render, historyLine, colorEnabled, duration } = require('../lib/format.js');
 const { createGuard } = require('../lib/safe.js');
-const { uniqueDest, isRunId, allocateRunId } = require('../lib/archive.js');
+const { uniqueDest, isRunId, allocateRunId, RunArchive } = require('../lib/archive.js');
 const { relToRoot, resolveCandidates, statCandidates } = require('../lib/paths.js');
 
 const A = (status, retry) => ({ status, retry });
@@ -469,4 +469,139 @@ test('reporter prints no warning block for a clean untagged run', () => {
     { file: 'tests/a.spec.ts', title: 'TC-0005 · red but honest', attempts: ['failed', 'failed'] },
   ]);
   assert.ok(!out.includes('⚠'), out);
+});
+
+// archive: 'all' keeps the evidence of passing tests too (videos, traces, body attachments), so it survives
+// Playwright clearing test-results/ and the HTML report on the next run.
+function archiveRun(opts, env = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ach-arch-'));
+  fs.mkdirSync(path.join(root, '.git'));
+  fs.mkdirSync(path.join(root, 'test-results', 'a'), { recursive: true });
+  const video = path.join(root, 'test-results', 'a', 'video.webm');
+  const trace = path.join(root, 'test-results', 'a', 'trace.zip');
+  fs.writeFileSync(video, 'v'); fs.writeFileSync(trace, 't');
+  const stream = { write: () => {}, isTTY: false, columns: 72 };
+  const reporter = new AchillesReporter({ stream, env, ...opts });
+  reporter.onBegin({ configFile: path.join(root, 'playwright.config.js') }, { allTests: () => [] });
+  const t = { id: 'a::pass', titlePath: () => ['p', 'a.spec.ts', 'pass'], location: { file: path.join(root, 'a.spec.ts') }, parent: null, expectedStatus: 'passed' };
+  reporter.onTestEnd(t, { retry: 0, status: 'passed', duration: 5, attachments: [
+    { name: 'video', contentType: 'video/webm', path: video },
+    { name: 'trace', contentType: 'application/zip', path: trace },
+    { name: 'recording', contentType: 'video/mp4', body: Buffer.from('mp4') },
+  ] });
+  reporter.onEnd({ status: 'passed' });
+  const runs = fs.existsSync(path.join(root, '.achilles', 'runs')) ? fs.readdirSync(path.join(root, '.achilles', 'runs')).filter((n) => /^\d{8}T/.test(n)) : [];
+  const manifest = runs.length ? JSON.parse(fs.readFileSync(path.join(root, '.achilles', 'runs', runs[0], 'manifest.json'), 'utf8')) : null;
+  const bodies = runs.length ? path.join(root, '.achilles', 'runs', runs[0], 'artifacts', '_bodies') : null;
+  const out = { manifest, bodyKept: !!bodies && fs.existsSync(bodies) && fs.readdirSync(bodies).length > 0 };
+  fs.rmSync(root, { recursive: true, force: true });
+  return out;
+}
+
+test('by default a passing test is not archived', () => {
+  assert.equal(archiveRun({}).manifest, null);
+});
+
+test("archive: 'all' archives a passing test's video, trace and body attachment", () => {
+  for (const r of [archiveRun({ archive: 'all' }), archiveRun({}, { ACHILLES_ARCHIVE: 'all' })]) {
+    assert.equal(r.manifest.mode, 'all-evidence');
+    assert.equal(r.manifest.counts.videos, 2, 'the webm and the body mp4');
+    assert.equal(r.manifest.counts.traces, 1);
+    assert.ok(r.bodyKept, 'the body attachment is written under _bodies/');
+  }
+});
+
+test('config options win over the environment for retain and maxMb', () => {
+  const r = new AchillesReporter({ stream: { write: () => {} }, env: { ACHILLES_ARTIFACT_RETAIN: '2', ACHILLES_ARTIFACT_MAX_MB: '1' }, retain: 30, maxMb: 2048 });
+  assert.equal(r.retain, 30);
+  assert.equal(r.maxBytes, 2048 * 1024 * 1024);
+});
+
+// A body attachment's test id and name become path segments: '.', '..' or anything that resolves to the run
+// directory (or above it) must never be written there.
+function filesUnder(dir) {
+  const out = [];
+  if (!fs.existsSync(dir)) return out;
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...filesUnder(p)); else out.push(p);
+  }
+  return out;
+}
+
+test("a body attachment whose test id and name are '..' or '.' stays under artifacts/_bodies/<test>/", () => {
+  for (const [testId, name] of [['..', '..'], ['.', '.'], ['..', 'video'], ['a', '..'], ['...', '....']]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ach-dots-'));
+    const runId = '20261216T000000Z';
+    const runDir = path.join(root, '.achilles', 'runs', runId);
+    fs.mkdirSync(runDir, { recursive: true });
+    const archive = new RunArchive(root, { runId });
+    const f = archive.recordBody({ testId, attempt: 0 }, { name, contentType: 'application/octet-stream', body: Buffer.from('secret') });
+    const bodies = path.join(runDir, 'artifacts', '_bodies') + path.sep;
+    const written = filesUnder(path.join(root, '.achilles'));
+    assert.equal(written.length, 1, `[${testId}, ${name}] one file written: ${written.join(', ')}`);
+    assert.ok(written[0].startsWith(bodies), `[${testId}, ${name}] written under _bodies/: ${written[0]}`);
+    const rel = written[0].slice(bodies.length).split(path.sep);
+    assert.equal(rel.length, 2, `[${testId}, ${name}] <test>/<name>: ${rel.join('/')}`);
+    assert.ok(rel.every((seg) => !/^\.+$/.test(seg)), `[${testId}, ${name}] no dot-only segment: ${rel.join('/')}`);
+    assert.ok(f && f.archived.startsWith(`.achilles/runs/${runId}/artifacts/_bodies/`));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// retain, maxMb and archive (and ACHILLES_ARTIFACT_RETAIN, ACHILLES_ARTIFACT_MAX_MB, ACHILLES_ARCHIVE): a bad
+// value falls back to the default and says so in the summary's notes. It never switches a safeguard off.
+test("a bad maxMb, retain or archive falls back to the default with a note; maxMb:'x' keeps the budget", () => {
+  const make = (opts, env = {}) => new AchillesReporter({ stream: { write: () => {} }, env, ...opts });
+  const cases = [
+    [{ maxMb: 'x' }, {}, (r) => r.maxBytes === 512 * 1024 * 1024, /maxMb/],
+    [{ maxMb: -1 }, {}, (r) => r.maxBytes === 512 * 1024 * 1024, /maxMb/],
+    [{ maxMb: NaN }, {}, (r) => r.maxBytes === 512 * 1024 * 1024, /maxMb/],
+    [{}, { ACHILLES_ARTIFACT_MAX_MB: 'x' }, (r) => r.maxBytes === 512 * 1024 * 1024, /ACHILLES_ARTIFACT_MAX_MB/],
+    [{}, { ACHILLES_ARTIFACT_MAX_MB: '12abc' }, (r) => r.maxBytes === 512 * 1024 * 1024, /ACHILLES_ARTIFACT_MAX_MB/],
+    [{ retain: 'many' }, {}, (r) => r.retain === 5, /retain/],
+    [{ retain: -3 }, {}, (r) => r.retain === 5, /retain/],
+    [{ retain: 2.5 }, {}, (r) => r.retain === 5, /retain/],
+    [{}, { ACHILLES_ARTIFACT_RETAIN: 'ten' }, (r) => r.retain === 5, /ACHILLES_ARTIFACT_RETAIN/],
+    [{ archive: 'everything' }, {}, (r) => r.archiveAll === false, /archive/],
+    [{ archive: true }, {}, (r) => r.archiveAll === false, /archive/],
+    [{}, { ACHILLES_ARCHIVE: 'al' }, (r) => r.archiveAll === false, /ACHILLES_ARCHIVE/],
+  ];
+  for (const [opts, env, ok, mention] of cases) {
+    const r = make(opts, env);
+    const label = JSON.stringify({ opts, env });
+    assert.ok(ok(r), `${label}: falls back to the default (retain ${r.retain}, maxBytes ${r.maxBytes}, all ${r.archiveAll})`);
+    assert.equal(r.notes.length, 1, `${label}: one note: ${JSON.stringify(r.notes)}`);
+    assert.match(r.notes[0], mention, label);
+    assert.match(r.notes[0], /default/, label);
+  }
+});
+
+test('good retain, maxMb and archive values are taken without a note', () => {
+  const make = (opts, env = {}) => new AchillesReporter({ stream: { write: () => {} }, env, ...opts });
+  const cases = [
+    [{ maxMb: 0 }, {}, (r) => r.maxBytes === 0],
+    [{ maxMb: '64' }, {}, (r) => r.maxBytes === 64 * 1024 * 1024],
+    [{ maxMb: 1.5 }, {}, (r) => r.maxBytes === 1.5 * 1024 * 1024],
+    [{}, { ACHILLES_ARTIFACT_MAX_MB: '64' }, (r) => r.maxBytes === 64 * 1024 * 1024],
+    [{ retain: 0 }, {}, (r) => r.retain === 0],
+    [{}, { ACHILLES_ARTIFACT_RETAIN: '30' }, (r) => r.retain === 30],
+    [{ archive: 'ALL' }, {}, (r) => r.archiveAll === true],
+    [{ archive: 'failures' }, {}, (r) => r.archiveAll === false],
+    [{}, { ACHILLES_ARCHIVE: 'all' }, (r) => r.archiveAll === true],
+    [{ retain: 30 }, { ACHILLES_ARTIFACT_RETAIN: 'bad' }, (r) => r.retain === 30],
+  ];
+  for (const [opts, env, ok] of cases) {
+    const r = make(opts, env);
+    const label = JSON.stringify({ opts, env });
+    assert.ok(ok(r), label);
+    assert.deepEqual(r.notes, [], label);
+  }
+});
+
+test('the note about a bad option is printed in the summary', () => {
+  let out = '';
+  const r = new AchillesReporter({ stream: { write: (s) => { out += s; }, isTTY: false, columns: 100 }, env: {}, maxMb: 'x' });
+  r.onEnd({ status: 'passed' });
+  assert.match(out, /maxMb/);
 });
