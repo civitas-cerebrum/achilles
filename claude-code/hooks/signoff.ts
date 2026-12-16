@@ -59,7 +59,10 @@ const VERDICTS = new Set(['bug', 'real-in-source', 'spec-ambiguity', 'not-a-bug'
 const DISPATCH_REPRODUCER = 'Dispatch an achilles-reproducer for it (verify-change step 7a, the defect-confirmation skill): its report ends with the defect-repro JSON block, which the adapter records under'
 
 const VIDEO_REF = 'skills/evidence-capture/references/evidence-video.md'
-const OPT_OUT_LINE = /^[ \t>*-]*evidence video:\s*off\b[ \t]*(?:\(([^)\n]*)\))?/im
+// The opt-out line as a brief may render it: plain, a list item (`-`, `*`, `1.`), a quote, the label in bold.
+const OPT_OUT_LINE = /^[ \t]*(?:>[ \t]*)?(?:[-*+][ \t]+|\d+[.)][ \t]+)?(?:\*\*|__)?evidence video:(?:\*\*|__)?[ \t]*(?:\*\*|__)?off(?![\w-])(?:\*\*|__)?[ \t]*(?:\((.*)\))?[ \t]*$/im
+/** What a bundle's summary.md says when its run opted out (bundle-and-summary.md). */
+const SUMMARY_SKIPPED = /video:[^\n]*skipped[^\n]*opted out/i
 
 /** The evidence-video opt-out a task, context or brief carries (`Evidence video: off (<reason>)`), as the reason a return records. */
 export function videoOptOut(text: string): string | undefined {
@@ -68,9 +71,10 @@ export function videoOptOut(text: string): string | undefined {
 }
 
 /** Whether evidence videos are switched off for this agent's work: ACHILLES_EVIDENCE_VIDEO=off, the run's delegate line, or its brief's. */
-export async function videoOptedOut($: EngineInterface, opts: { agentId?: string; brief?: string } = {}): Promise<boolean> {
+export async function videoOptedOut($: EngineInterface, opts: { agentId?: string; brief?: string; run?: { videoOptOut?: string } } = {}): Promise<boolean> {
   const env = String((await $.env.get('ACHILLES_EVIDENCE_VIDEO').catch(() => undefined)) ?? '').trim().toLowerCase()
   if (['off', '0', 'false', 'no'].includes(env)) return true
+  if (opts.run?.videoOptOut) return true
   if (opts.agentId) {
     const runs = await readRuns($)
     if (runs.some(r => r.videoOptOut && (r.agentId === opts.agentId || r.experts.some(x => x.agentId === opts.agentId)))) return true
@@ -130,7 +134,7 @@ async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: 
         if (e.name.endsWith('.har')) (har.push(full), (any = true))
         else if (e.name === 'console.log') (cons.push(full), (any = true))
         else if (e.name.endsWith('.mp4')) (mp4 = true), (any = true)
-        else if (e.name === 'video.webm' || e.name === 'trace.zip') any = true
+        else if (e.name === 'video.webm' || e.name === 'run-video.webm' || e.name === 'trace.zip') any = true
       } else if (e.kind === 'dir') {
         if (e.name === 'screenshots') {
           if ((await listDir($, full)).length > 0) any = true
@@ -287,7 +291,7 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
     const newest = await newestSpec($, top)
     if (st && newest > st.mtimeMs) problems.push('the receipt is OLDER than the most recently edited spec')
   }
-  if (bundle && !(await bundleArtifacts($, bundle)).mp4 && !(await videoOptedOut($, { agentId })))
+  if (bundle && !(await bundleArtifacts($, bundle)).mp4 && !SUMMARY_SKIPPED.test((await readText($, `${bundle}/summary.md`)) ?? '') && !(await videoOptedOut($, { agentId })))
     problems.push(`the evidence bundle ${bundle.slice(top.length + 1)} has no captioned MP4 (video.mp4): every verdict carries one unless the run opted out (ACHILLES_EVIDENCE_VIDEO=off, or "Evidence video: off (<reason>)" in the delegate context); record it with npx achilles-video (${VIDEO_REF})`)
   if (!bundle) problems.push(`no evidence bundle for ${key} (an evidence/<${surface.branchBound ? 'branch' : 'ticket'}>-… directory with summary.md and a screenshot, video, trace or HAR)${surface.branchBound ? '; a PR with no ticket binds the bundle to the BRANCH' : ''}`)
   if (problems.length > 0) {
@@ -410,7 +414,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const blocks = confirmationBlocks(`${e.answer}\n${report ?? ''}`)
   const top = await checkoutRoot($, cwd)
   const refused: string[] = []
-  const optedOut = await videoOptedOut($, { agentId: w.expert.agentId, brief: w.expert.brief ? under(cwd, w.expert.brief) : undefined })
+  const optedOut = await videoOptedOut($, { agentId: w.expert.agentId, run: w.run, brief: w.expert.brief ? under(cwd, w.expert.brief) : undefined })
   let gaps: string[] = []
   for (const block of blocks) {
     const id = String(block['defect-id'])

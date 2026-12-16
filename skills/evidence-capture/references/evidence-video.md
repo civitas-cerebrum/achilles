@@ -28,7 +28,11 @@ Every evidence verdict carries a captioned MP4. It is part of the evidence, not 
 
 The file is an H.264 `.mp4` at Full HD by default, never below 1280x720 (a phone-size reproduction
 excepted), one caption per step, recorded by `npx achilles-video`. `--verify` is the check before the
-file is cited: codec, size and a clean decode. A `.webm` alone is not the evidence video.
+file is cited: codec, size and a clean decode. A `.webm` alone is not the evidence video. On a native
+app (iOS, Android) there is no browser to play a storyboard in: the device screen recording the
+`driver` fixture makes around the scenario (`recording.mp4`, H.264, checked with `--verify --phone`
+when it is phone-size) is the evidence video, and `summary.md` lists its steps with their times
+([`../SKILL.md`](../SKILL.md) §"Platform targets (iOS, Android)").
 
 **The opt-out.** Anyone may switch the videos off for a run, for example on a developer's machine
 where screenshots are enough. There are two ways, and either one is enough:

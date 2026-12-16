@@ -85,9 +85,9 @@ export function videoPolicy(env = process.env) {
   return off ? { required: false, setting: 'off', reason: 'opted out: ACHILLES_EVIDENCE_VIDEO=off' } : { required: true, setting: 'on' };
 }
 
-/** A phone-size viewport (portrait, at most 600 px wide) is the one exception to the HD floor. */
+/** A phone-size viewport (portrait, 360 to 600 px wide) is the one exception to the HD floor. */
 export function isPhoneSize({ width, height }) {
-  return width < height && width <= 600;
+  return width < height && width >= 360 && width <= 600;
 }
 
 /** What keeps a decoded video from being an evidence MP4: the codec, the size floor, a failed decode. */
@@ -97,6 +97,7 @@ export function videoProblems(info, { phone = false } = {}) {
   if (info?.codec && info.codec !== 'h264') out.push(`its codec is ${info.codec}, not h264`);
   if (!info?.codec) out.push('its codec could not be read');
   if (info?.width && info?.height && !phone && (info.width < HD.width || info.height < HD.height)) out.push(`it is ${info.width}x${info.height}, below ${HD.width}x${HD.height}`);
+  if (info?.width && info?.height && phone && !(info.width < info.height && info.width >= 360)) out.push(`it is ${info.width}x${info.height}; a phone-size recording is portrait and at least 360 px wide`);
   return out;
 }
 
@@ -120,7 +121,7 @@ export function checkStoryboard(board) {
     if (b.download && !downloads.has(b.download)) errors.push(`/evidence/blocks/${i} names download "${b.download}", which no step saves`);
   }
   const vp = { width: board.viewport?.width ?? 1920, height: board.viewport?.height ?? 1080 };
-  if (!isPhoneSize(vp) && (vp.width < HD.width || vp.height < HD.height)) errors.push(`/viewport ${vp.width}x${vp.height} is below HD (${HD.width}x${HD.height}); only a phone-size (portrait, at most 600 px wide) viewport may be smaller`);
+  if (!isPhoneSize(vp) && (vp.width < HD.width || vp.height < HD.height)) errors.push(`/viewport ${vp.width}x${vp.height} is below HD (${HD.width}x${HD.height}); only a phone-size (portrait, 360 to 600 px wide) viewport may be smaller`);
   for (const [i, s] of (board.steps ?? []).entries()) if (s.waitFor?.capture && !ids.has(s.waitFor.capture)) errors.push(`/steps/${i} waits for capture "${s.waitFor.capture}", which /capture does not declare`);
   return errors;
 }
@@ -357,9 +358,9 @@ export async function play(file, { headed = false, force = false, env = process.
   if (errors.length > 0) return { code: 2, errors };
   const dir = dirname(resolve(file));
   const out = resolve(dir, board.out ?? '.');
-  mkdirSync(out, { recursive: true });
   const ffmpeg = ffmpegBinary();
-  if (!ffmpeg) return { code: 2, errors: ['no ffmpeg (ffmpeg-static or ffmpeg on PATH): an evidence video is an MP4, and it cannot be encoded without it. Install one and run again; a run that should record no video sets the opt-out (ACHILLES_EVIDENCE_VIDEO=off) instead of calling the recorder'] };
+  if (!ffmpeg) return { code: 2, unusable: ['no ffmpeg (ffmpeg-static or ffmpeg on PATH): an evidence video is an MP4, and it cannot be encoded without it. Install one and run again; a run that should record no video sets the opt-out (ACHILLES_EVIDENCE_VIDEO=off) instead of calling the recorder'] };
+  mkdirSync(out, { recursive: true });
   const taken = ['webm', 'mp4', 'json'].map(x => join(out, `${board.name}.${x}`)).filter(f => existsSync(f));
   if (taken.length > 0 && !force) return { code: 2, errors: [`${taken.join(', ')} already exist${taken.length === 1 ? 's' : ''}; a recording is never overwritten. Use another name, move the old files, or pass --force`] };
   const run = Math.random().toString(36).slice(2, 8);
@@ -525,6 +526,7 @@ if (isMain) {
     process.exit(0);
   }
   play(file, { headed: args.includes('--headed'), force: args.includes('--force') }).then(r => {
+    if (r.unusable) fail(r.unusable.join('\n'));
     if (r.errors) fail(`${file} does not validate:\n${r.errors.map(e => `  - ${e}`).join('\n')}`);
     const m = r.manifest;
     const failedStep = m.steps.find(s => s.error);

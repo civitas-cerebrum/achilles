@@ -1,7 +1,7 @@
 import type { Engine as EngineInterface } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { receiptProblems } from '../hooks/signoff'
+import { receiptProblems, videoOptOut } from '../hooks/signoff'
 import { ROOT, START, ended, engine, notes, spawnExpert, startRun, type Harness } from './harness'
 
 // Converted from the 0.2.x specs 69 (adversarial-verification receipt) and 70 (evidence bundle and
@@ -397,4 +397,36 @@ test('a sign-off whose bundle has no MP4 is a note, unless the run opted out in 
   await $.tool.call(tracker(optedOut, 'Done') as never)
   expect(notes(session, optedOut).join('\n')).not.toContain('captioned MP4')
   expect(notes(session, orchestrator).length).toBe(n)
+})
+
+test('the opt-out line is read as a brief may render it, and not from a look-alike', () => {
+  expect(videoOptOut('Evidence video: off (developer machine: screenshots only)')).toBe('opted out: developer machine: screenshots only')
+  expect(videoOptOut('# Brief\n\n- **Evidence video:** off (dev box)\n')).toBe('opted out: dev box')
+  expect(videoOptOut('1. Evidence video: off (reason (nested))')).toBe('opted out: reason (nested)')
+  expect(videoOptOut('> evidence video: OFF')).toBe('opted out: Evidence video: off')
+  expect(videoOptOut('Evidence video: off-by-default is wrong')).toBeUndefined()
+  expect(videoOptOut('Evidence video:\nOff we go')).toBeUndefined()
+  expect(videoOptOut('Evidence video: on')).toBeUndefined()
+})
+
+test('the delegate-context opt-out reaches the reproducer, whose brief does not repeat it', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  h.procs.push(argv => (argv.includes('--git-common-dir') ? `${ROOT}/.git\n` : argv.includes('--abbrev-ref') ? 'feat/widget-toggle\n' : undefined))
+  await $.session.start(START)
+  await $.tool.call({ tool: 'mcp__achilles__delegate_qa', task: 'verify ABC-1', context: 'Evidence video: off (developer machine: screenshots only)' } as never)
+  const orchestrator = h.spawns[h.spawns.length - 1]!.agentId
+  await reproduce($, h, orchestrator, { ...BUG, video: 'skipped', 'video-skipped': 'opted out: developer machine: screenshots only' })
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(true)
+})
+
+test('a main-session sign-off on a bundle whose summary records the opt-out says nothing about the MP4', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await review($, h, orchestrator, { ticket: 'ABC-1', ...GREEN })
+  bundle(h, 'abc-1-widget-toggle-20260812-150715', { 'summary.md': '# Evidence\n\n## Evidence\n- Video: skipped (opted out: developer machine: screenshots only)\n' }, false)
+  const n = notes(session, orchestrator).length
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
+  expect(notes(session, orchestrator).slice(n).join('\n')).not.toContain('captioned MP4')
 })

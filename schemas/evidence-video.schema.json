@@ -58,7 +58,7 @@
           "minimum": 240
         }
       },
-      "description": "The recorded size. Default Full HD (1920x1080); never below 1280x720 except a phone-size viewport (portrait, at most 600 px wide). The player refuses a smaller one."
+      "description": "The recorded size. Default Full HD (1920x1080); never below 1280x720 except a phone-size viewport (portrait, 360 to 600 px wide). The player refuses a smaller one."
     },
     "pace": {
       "type": "object",

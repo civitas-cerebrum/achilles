@@ -69,6 +69,8 @@ test('an evidence MP4 is H.264, decodes and is at least HD unless phone-size; a 
   assert.match(videoProblems({ decoded: false, reason: 'moov atom not found' }).join(), /does not decode \(moov atom not found\)/)
   assert.equal(isPhoneSize({ width: 390, height: 844 }), true)
   assert.equal(isPhoneSize({ width: 1024, height: 768 }), false)
+  assert.equal(isPhoneSize({ width: 320, height: 568 }), false)
+  assert.match(videoProblems({ decoded: true, codec: 'h264', width: 100, height: 100 }, { phone: true }).join(), /portrait and at least 360 px wide/)
   assert.deepEqual(checkStoryboard({ ...base, viewport: { width: 390, height: 844 } }), [])
   assert.deepEqual(checkStoryboard({ ...base, viewport: { width: 1280, height: 720 } }), [])
   assert.match(checkStoryboard({ ...base, viewport: { width: 1024, height: 768 } }).join(), /below HD/)
