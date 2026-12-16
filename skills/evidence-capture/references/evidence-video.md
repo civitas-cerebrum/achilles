@@ -93,6 +93,9 @@ npx --no-install achilles-caption <captions.json> --check            # validate 
   the rest.
 - **Footage unchanged, checked:** the manifest's `checks.footageUnchanged` compares a hash of the video
   stream in both files. Cite the captioned file only when `status` is `ok`.
+- **Caption text checked:** `checks.captionText` reads the mp4's track back and compares it with the cues. In
+  the track only, `{`, `}` and `\` are look-alikes (`｛`, `｝`, `⧵`), because ffmpeg's subtitle path would
+  otherwise keep escapes in the text; the `.vtt` keeps the text as written.
 - **Every step on screen, checked:** a step that starts after the recording ends, or so late that the
   closing caption already covers it (or leaves it under half a second), has no readable time of its own. It is never dropped silently: the manifest
   lists it under `warnings`, `checks.everyStepShown` is false, the status is `failed` and the command

@@ -35,7 +35,8 @@
 // `warnings`, `checks.everyStepShown` is false, and the run fails (exit 1), since the evidence would not show it.
 //
 // Exit 0 written and every check passed; 1 written but a check failed; 2 bad input or no ffmpeg.
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -111,7 +112,7 @@ export function layoutCues(c, durationMs) {
     const start = i === 0 && !titleAlone ? 0 : s.atMs;
     const end = Math.min(i + 1 < steps.length ? steps[i + 1].atMs : closingStart, closingStart);
     // a step the closing caption cuts to less than READABLE_MS is not shown in any readable way: reported, not counted
-    const cutByClosing = end === closingStart && end - start < READABLE_MS;
+    const cutByClosing = (end === closingStart && end - start < READABLE_MS) || s.atMs >= closingStart;
     if (end > start) cues.push({ startMs: start, endMs: end, text: i === 0 && !titleAlone ? `${head}\n${s.text}` : s.text });
     if (end <= start || cutByClosing) dropped.push({ text: s.text, atMs: s.atMs, closingStartMs: closingStart });
   });
@@ -130,6 +131,16 @@ export function toVtt(cues) {
   const escape = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return `WEBVTT\n\n${cues.map((q, i) => `${i + 1}\n${stamp(q.startMs)} --> ${stamp(q.endMs)}\n${escape(cleanText(q.text))}\n`).join('\n')}`;
 }
+
+/**
+ * Caption text as it goes into the mp4's mov_text track: ffmpeg converts text subtitles through ASS, which keeps
+ * escapes for '{', '}' and '\\' in the track ("\\{{}", a hidden U+2060 after a backslash). Those three become
+ * look-alikes (U+FF5B, U+FF5D, U+29F5) in the track only; the .vtt sidecar keeps the text as written.
+ */
+export const trackText = (t) => t.replace(/\{/g, '\uFF5B').replace(/\}/g, '\uFF5D').replace(/\\/g, '\u29F5');
+
+/** The cue texts of an SRT document, in order. */
+export const srtTexts = (srt) => String(srt).replace(/\r/g, '').split(/\n\n+/).map((b) => b.split('\n')).filter((l) => l.length >= 3 && /-->/.test(l[1])).map((l) => l.slice(2).join('\n'));
 
 function ffmpegBinary() {
   try { const p = require('ffmpeg-static'); if (p && existsSync(p)) return p; } catch { /* optional dependency absent */ }
@@ -155,8 +166,13 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   mkdirSync(dir, { recursive: true });
   const { cues, dropped } = layoutCues(captions, dur);
   writeFileSync(files.vtt, toVtt(cues));
+  // the track's own copy of the cues, with look-alikes for what ffmpeg's ASS layer would escape
+  const tmp = mkdtempSync(join(tmpdir(), 'achilles-caption-'));
+  const trackVtt = join(tmp, 'track.vtt');
+  const trackCues = cues.map((q) => ({ ...q, text: trackText(cleanText(q.text)) }));
+  writeFileSync(trackVtt, toVtt(trackCues));
   // the video (and any audio) only: Android's screenrecord adds empty metadata data streams an mp4 cannot carry over
-  const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-i', files.vtt, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text',
+  const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-i', trackVtt, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text',
     '-metadata:s:s:0', 'language=eng', '-disposition:s:0', 'default', '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
   const manifest = { recording: resolve(recording), durationMs: dur, title: cleanText(captions.title), label: captions.label ?? 'run', cues, vtt: files.vtt, mp4: null, checks: {} };
   if (dropped.length) {
@@ -181,9 +197,13 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     manifest.checks.footageUnchanged = !!a && a === b;
     const streams = run(ffmpeg, ['-hide_banner', '-i', files.mp4]).stderr ?? '';
     manifest.checks.captionTrack = /Subtitle: mov_text.*\(default\)/.test(streams);
+    // the track reads back as the cues say: no text lost or escaped on the way into the mp4
+    const back = srtTexts(run(ffmpeg, ['-v', 'error', '-i', files.mp4, '-map', '0:s:0', '-f', 'srt', '-']).stdout ?? '');
+    manifest.checks.captionText = back.length === trackCues.length && back.every((t, i) => t === trackCues[i].text);
   }
+  rmSync(tmp, { recursive: true, force: true });
   manifest.checks.everyStepShown = dropped.length === 0;
-  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageUnchanged && manifest.checks.captionTrack && manifest.checks.everyStepShown ? 'ok' : 'failed';
+  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageUnchanged && manifest.checks.captionTrack && manifest.checks.captionText && manifest.checks.everyStepShown ? 'ok' : 'failed';
   writeFileSync(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }

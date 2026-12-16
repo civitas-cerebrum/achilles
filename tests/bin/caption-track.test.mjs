@@ -74,7 +74,7 @@ test('a recording gets a default caption track and a .vtt, and its footage is un
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.status, 'ok');
-  assert.deepEqual(m.checks, { decoded: true, footageUnchanged: true, captionTrack: true, everyStepShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageUnchanged: true, captionTrack: true, captionText: true, everyStepShown: true });
   assert.equal(m.warnings, undefined);
   assert.match(readFileSync(join(d, 'recording.vtt'), 'utf8'), /Step 2: open the basket/);
   // the caption text is inside the mp4
@@ -160,13 +160,19 @@ test('the text in the captioned mp4 reads back exactly as written', { skip: !ffm
   const d = mkdtempSync(join(tmpdir(), 'cap-esc-'));
   const rec = join(d, 'recording.mp4');
   assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=10:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec], { encoding: 'utf8' }).status, 0);
-  writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, steps: [{ caption: 'tap <Pay> & confirm', atMs: 0 }], closing: { expected: 'price < 10', actual: 'Fish &amp; chips' } }));
+  writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, steps: [{ caption: 'tap <Pay> & confirm', atMs: 0 }, { caption: 'send {"id": 1} to C:\\New\\name', atMs: 3000 }], closing: { expected: 'price < 10', actual: 'Fish &amp; chips' } }));
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const srt = spawnSync(ffmpeg, ['-v', 'error', '-i', join(d, 'recording.captioned.mp4'), '-map', '0:s:0', '-f', 'srt', '-'], { encoding: 'utf8' }).stdout;
   assert.match(srt, /Step 1: tap <Pay> & confirm/);
   assert.match(srt, /Expected: price < 10/);
   assert.match(srt, /Actual: Fish &amp; chips/);
+  // ffmpeg's mov_text path keeps ASS escapes for { } and \, so the track carries look-alikes (the .vtt keeps the text)
+  assert.match(srt, /Step 2: send ｛"id": 1｝ to C:⧵New⧵name/);
+  assert.ok(!/\\\{|\u2060/.test(srt), 'no ASS escape left in the track');
+  assert.match(readFileSync(join(d, 'recording.vtt'), 'utf8'), /Step 2: send \{"id": 1\} to C:\\New\\name/);
+  const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
+  assert.equal(m.checks.captionText, true, 'the track reads back as the cues say');
 });
 
 // A device recording's variable frame rate makes the decoder warn about the original itself: the check fails only on
@@ -203,4 +209,9 @@ test('numbering: only "Step <n>" counts as already numbered; a repeat is judged 
   assert.match(cues[0].text, /\nStep 1: step back to the home screen$/);
   assert.equal(cues[1].text, 'Step 2: open settings');
   assert.equal(cues.length, 3, 'the repeat, differing only in colour codes, continues its cue');
+});
+
+test('step 1 starting after the end of a short recording is reported even when the title shares its cue', () => {
+  const r = layoutCues({ ...base, steps: [{ caption: 'open', atMs: 2400 }] }, 2000);
+  assert.deepEqual(r.dropped.map((x) => x.text), ['Step 1: open']);
 });
