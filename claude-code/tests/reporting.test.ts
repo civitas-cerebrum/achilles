@@ -41,6 +41,22 @@ test('a playwright run by an achilles loop calls the archive backstop with what 
   expect(archiveRuns(h).length).toBe(6)
 })
 
+test('the backstop’s notes (a setting it could not read) reach the agent, archived or not', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const note = 'ACHILLES_ARTIFACT_RETAIN \\"ten\\" is not a whole number of runs, 0 or more; using the default (5)'
+  let answer = `{"archived":true,"runId":"20261023T120000Z","files":4,"skipped":[],"pruned":[],"incomplete":false,"notes":["${note}"]}`
+  h.procs.push(argv => (argv.some(a => a.endsWith('archive-run.mjs')) ? answer : undefined))
+  const { author } = await setup($, h)
+  await $.tool.call({ tool: 'Bash', command: 'npx playwright test', agentId: author })
+  expect(notes(session, author).at(-1)).toContain('ACHILLES_ARTIFACT_RETAIN "ten" is not a whole number of runs')
+  answer = `{"archived":false,"why":"already archived by the reporter","notes":["${note}"]}`
+  const n = notes(session, author).length
+  await $.tool.call({ tool: 'Bash', command: 'npx playwright test', agentId: author })
+  expect(notes(session, author).length).toBe(n + 1)
+  expect(notes(session, author).at(-1)).toContain('using the default (5)')
+})
+
 test('the backstop’s outcome: an archive counts toward the run summary, skips and prunes are named, a failure says copy the evidence out', async ($, on) => {
   const h = engine(on)
   const session = mock.session(on)

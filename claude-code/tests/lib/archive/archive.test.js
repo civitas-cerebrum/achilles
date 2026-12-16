@@ -69,7 +69,6 @@ put(h, 'test-results/results.json', '{}');
 check('an html redirect exported in the session reaches the backstop through its environment', archive(h, { PLAYWRIGHT_HTML_REPORT: path.join(outside, 'html') }, ['--output', path.join(outside, 'art')]).archived === false && runs(h).length === 0);
 check('a run that redirected every output leaves nothing in the checkout to archive', archive(h, {}, ['--output', path.join(outside, 'art'), '--html', path.join(outside, 'html')]).archived === false && runs(h).length === 0);
 
-console.log(`\n${failed === 0 ? 'all' : failed} ${failed === 0 ? 'passed' : 'failed'}`);
 // The variables are read as the reporter reads them (reporter/lib/settings.js): a value that does not read falls back
 // to the default and says so in a note; it never shrinks the budget or the retention silently.
 const bad = project();
@@ -79,4 +78,14 @@ check('a bad ACHILLES_ARTIFACT_MAX_MB or ACHILLES_ARTIFACT_RETAIN falls back to 
   && /ACHILLES_ARTIFACT_MAX_MB "12abc".*default \(512\)/.test(re1.notes.join('\n')) && /ACHILLES_ARTIFACT_RETAIN "ten".*default \(5\)/.test(re1.notes.join('\n')));
 const re2 = archive(project(), { ACHILLES_ARTIFACT_MAX_MB: '1.5', ACHILLES_ARTIFACT_RETAIN: '3' });
 check('good values are taken without a note', re2.archived === true && re2.notes === undefined);
+// The reporter's retain option (say 30) is not in this process's environment: the backstop never prunes below the
+// retention an existing run's manifest records, so it cannot delete what the reporter was told to keep.
+const kept = project();
+for (let i = 0; i < 8; i++) put(kept, `.achilles/runs/2026100${i}T000000Z/manifest.json`, JSON.stringify({ runId: `2026100${i}T000000Z`, retention: { keep: 30 } }));
+const rk = archive(kept);
+check("the backstop keeps the reporter's retention (retention.keep in an existing manifest)", rk.archived === true && (rk.pruned ?? []).length === 0 && runs(kept).length === 9);
+const plain = project();
+for (let i = 0; i < 8; i++) put(plain, `.achilles/runs/2026100${i}T000000Z/manifest.json`, JSON.stringify({ runId: `2026100${i}T000000Z` }));
+check('without a recorded retention it prunes to ACHILLES_ARTIFACT_RETAIN or 5', archive(plain).archived === true && runs(plain).length === 5);
+console.log(`\n${failed === 0 ? 'all' : failed} ${failed === 0 ? 'passed' : 'failed'}`);
 process.exit(failed === 0 ? 0 : 1);
