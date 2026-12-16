@@ -40,10 +40,10 @@ browser against the application) is not replayed here.
     mkdir /tmp/tasks && node tests/bin/refactor-suite.build.mjs /tmp/tasks       # the legacy project, committed
     cd /tmp/tasks && npm install && npm install --no-save @civitas-cerebrum/achilles && npx playwright install chromium
     npx playwright test                                           # 13 green against the app the config starts
-    npx achilles-spec-lint                                        # 163 blocking findings in eight specs
-    npx compliance-refactor ledger                            # the repeats a plan has to take or decline
-    npx compliance-refactor pin tests/e2e/tasks-delete.spec.ts --out /tmp/pin.json
+    npx --no-install achilles-spec-lint                                        # 163 blocking findings in eight specs
+    npx --no-install compliance-refactor ledger                            # the repeats a plan has to take or decline
+    npx --no-install compliance-refactor pin tests/e2e/tasks-delete.spec.ts --out /tmp/pin.json
     # … refactor the spec, then:
-    npx compliance-refactor prove tests/e2e/tasks-delete.spec.ts --pin /tmp/pin.json --out /tmp/proof.json
+    npx --no-install compliance-refactor prove tests/e2e/tasks-delete.spec.ts --pin /tmp/pin.json --out /tmp/proof.json
 
 `node tests/bin/refactor-suite.build.mjs <dir> --refactored` adds the reference refactor as a second commit.

@@ -12,7 +12,7 @@
 **Use the shipped runner: do not hand-write this per project:**
 
 ```bash
-npx achilles-show <path|--grep …>        # every arg forwards to `playwright test`
+npx --no-install achilles-show <path|--grep …>        # every arg forwards to `playwright test`
 ```
 
 `achilles-show` derives a run from the project's existing `playwright.config.*`, applying exactly the overrides above, and writes mp4s to `show-recordings/<timestamp>/`. Nothing in the project's own config changes, and there is no second config to maintain or drift.

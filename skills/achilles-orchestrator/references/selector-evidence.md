@@ -32,7 +32,7 @@ index. Repeated elements carry `"list": true`. A candidate that matches two thin
 `cli/selector-evidence.mjs` (bin `achilles-selector-evidence`):
 
 ```
-npx achilles-selector-evidence --page <Page> --element <element> \
+npx --no-install achilles-selector-evidence --page <Page> --element <element> \
   (--base-url <url> [--storage-state <path>] | --context <name>) \
   [--url <path>] [--out <dir>] [--repository <file>] [--mask <css>]… [--anonymous] [--help]
 ```
@@ -135,7 +135,7 @@ never touches a device. It reads the inspection material the expert already capt
 ```
 npx wdio session -s <expert-slug> source --path <scratch>/Settings.xml
 npx wdio session -s <expert-slug> screenshot <ref> --path <scratch>/SettingsPage.networkRow.png
-npx achilles-selector-evidence --platform ios --page SettingsPage --element networkRow \
+npx --no-install achilles-selector-evidence --platform ios --page SettingsPage --element networkRow \
   --capabilities tests/capabilities/iphone.json --screen Settings \
   --source <scratch>/Settings.xml --screenshot <scratch>/SettingsPage.networkRow.png [--out <dir>] [--repository <file>]
 ```

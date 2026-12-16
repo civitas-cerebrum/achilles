@@ -13,6 +13,8 @@
   fixture's `session.onSessionStarted` (platform-steps.md §"Fixture options"); an inspection calls it before `open`
   (platform-inspection-protocol.md §3.5). Exit codes: 0 unlocked, 1 still locked, 2 usage, 3 no adb, device or PIN;
   `--check` reports the state. iOS passcodes stay a person's job.
+- **`achilles-device-unlock` types the PIN at most once, and never when the swipe unlocks.** It swipes to the PIN pad first and retries only the swipe when the pad did not come up (read from `uiautomator dump`), so a wrong PIN counts as one failed attempt toward the device's lockout; a swipe that unlocks the device on its own types nothing, so the PIN cannot land in the launcher. The documented `onSessionStarted` hook passes `--serial` only when `ANDROID_SERIAL` is set (a bare `--serial` exited 2), and a test runs the recipe as written. The inspector, author and reviewer may run it on platform targets; the README and the site list it.
+- **Documented calls of Achilles commands run the local one: `npx --no-install achilles-…`.** None of the command names is a package on npm, so a plain `npx achilles-video` in a project without Achilles installed would fetch and run whatever package of that name someone publishes. Every call in the README, the site, the skills, the agent definitions, the harness docs and the CLIs' usage comments now carries `--no-install`; a test keeps it so.
 
 ### Fixed
 

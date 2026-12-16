@@ -89,7 +89,7 @@ device has one and, for an Android PIN, names the environment variable that hold
 the default is `ANDROID_UNLOCK_PIN`, the value lives in the project's git-ignored `.env`). Before `open`:
 
 ```bash
-npx achilles-device-unlock --serial <udid> [--var <UNLOCK_VAR>]
+npx --no-install achilles-device-unlock --serial <udid> [--var <UNLOCK_VAR>]
 ```
 
 - It reads the PIN from the environment, else the project's `.env`, and types it on the device over adb (on adb's

@@ -2,11 +2,11 @@
 // evidence-video.mjs — play a storyboard (schemas/evidence-video.schema.json) into a captioned
 // reproduction video a developer with no context can watch.
 //
-//   npx achilles-video tests/e2e/evidence/ABC-1-D1.video.json
-//   npx achilles-video <storyboard.json> --check      validate only, no browser
-//   npx achilles-video <storyboard.json> --headed     watch it while it records
-//   npx achilles-video <storyboard.json> --force      replace an earlier recording of the same name
-//   npx achilles-video --help
+//   npx --no-install achilles-video tests/e2e/evidence/ABC-1-D1.video.json
+//   npx --no-install achilles-video <storyboard.json> --check      validate only, no browser
+//   npx --no-install achilles-video <storyboard.json> --headed     watch it while it records
+//   npx --no-install achilles-video <storyboard.json> --force      replace an earlier recording of the same name
+//   npx --no-install achilles-video --help
 //
 // WHAT A VIDEO IS. An opening card with the title; then each step's caption alone on screen for
 // pace.captionMs, then its action at pace.actionMs (slowMo) with the caption still showing; then an

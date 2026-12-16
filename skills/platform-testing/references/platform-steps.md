@@ -92,7 +92,8 @@ import { execFileSync } from 'node:child_process';
 export const test = baseFixture(base, 'tests/platform/page-repository.json', {
   session: {
     onSessionStarted: async () => {
-      execFileSync('npx', ['achilles-device-unlock', '--serial', String(process.env.ANDROID_SERIAL ?? '')].filter(Boolean), { stdio: 'inherit' });
+      const serial = process.env.ANDROID_SERIAL;
+      execFileSync('npx', ['--no-install', 'achilles-device-unlock', ...(serial ? ['--serial', serial] : [])], { stdio: 'inherit' });
     },
   },
 });

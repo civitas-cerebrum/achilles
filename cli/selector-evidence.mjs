@@ -3,11 +3,11 @@
 //
 // Consumers reach this through the `achilles-selector-evidence` bin:
 //
-//   npx achilles-selector-evidence --page CheckoutPage --element payButton \
+//   npx --no-install achilles-selector-evidence --page CheckoutPage --element payButton \
 //       --base-url https://shop.example.test --storage-state tests/data/.auth/shopper-a.json --url /checkout
-//   npx achilles-selector-evidence --page HomePage --element searchBox --base-url https://shop.example.test --anonymous
-//   npx achilles-selector-evidence --page CheckoutPage --element payButton --context north --url /checkout
-//   npx achilles-selector-evidence --help
+//   npx --no-install achilles-selector-evidence --page HomePage --element searchBox --base-url https://shop.example.test --anonymous
+//   npx --no-install achilles-selector-evidence --page CheckoutPage --element payButton --context north --url /checkout
+//   npx --no-install achilles-selector-evidence --help
 //
 // WHY THIS EXISTS. A selector that looks right in the frontend source is often wrong live: it matches two
 // elements, it matches a host that reads hidden while its dialog is open, or its accessible name is not what the

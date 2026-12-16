@@ -5,7 +5,7 @@
 //   npx wdio session -s <slug> source --path <scratch>/Settings.xml                       (the page source XML)
 //   npx wdio session -s <slug> screenshot <ref> --path <scratch>/SettingsPage.networkRow.png   (the ELEMENT shot;
 //                                                    <ref> from `snapshot -i --all --selectors`)
-//   npx achilles-selector-evidence --platform ios --page SettingsPage --element networkRow \
+//   npx --no-install achilles-selector-evidence --platform ios --page SettingsPage --element networkRow \
 //       --capabilities tests/capabilities/iphone.json --screen Settings \
 //       --source <scratch>/Settings.xml --screenshot <scratch>/SettingsPage.networkRow.png
 //

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // device-unlock.mjs — unlock a locked Android test device with the PIN from the project's .env.
 //
-//   npx achilles-device-unlock [--serial <id>] [--var <ENV_NAME>] [--env-file <path>] [--check] [--json]
+//   npx --no-install achilles-device-unlock [--serial <id>] [--var <ENV_NAME>] [--env-file <path>] [--check] [--json]
 //
 // A real phone locks itself when idle, and a locked phone blocks every platform run and inspection. This talks to
 // the device over adb, not through Appium, so the PIN never passes through a WebDriver request (Appium logs request
@@ -107,25 +107,45 @@ export function deviceUnlock({ argv = [], env = process.env, root = projectRoot(
   if (!pin) return fail(3, `${serial} is locked and ${o.varName} is not set (environment or ${o.envFile ?? '.env'}).`, { serial, locked: true });
   if (!/^[0-9]{4,16}$/.test(pin)) return fail(3, `${o.varName} must be the device's numeric PIN (4–16 digits).`, { serial, locked: true });
 
-  // Wake the screen, swipe up to the PIN pad, type the PIN and confirm: one shell script on stdin. The swipe starts
-  // mid-screen: a phone with an under-display fingerprint reader shows it just above the bottom bar, and a touch there
-  // (or `wm dismiss-keyguard`) opens the fingerprint prompt instead of the PIN pad. The pad can take a moment to appear
-  // (keystrokes sent before it are lost, and are no failed attempt), so a second try waits longer.
+  // Wake the screen and swipe up to the PIN pad. The swipe starts mid-screen: a phone with an under-display
+  // fingerprint reader shows it just above the bottom bar, and a touch there (or `wm dismiss-keyguard`) opens the
+  // fingerprint prompt instead of the PIN pad.
   const size = String(adbRun(['-s', serial, 'shell', 'wm', 'size']).stdout ?? '').match(/(\d+)x(\d+)\s*$/m);
   const [w, h] = size ? [Number(size[1]), Number(size[2])] : [1080, 2400];
   const x = Math.round(w / 2); const from = Math.round(h * 0.6); const to = Math.round(h * 0.15);
   const mask = (s) => String(s ?? '').split(pin).join('••••');
-  let after = true;
-  for (const pad of [1.0, 2.0]) {
-    const script = `input keyevent KEYCODE_WAKEUP\nsleep 0.6\ninput swipe ${x} ${from} ${x} ${to} 250\nsleep ${pad}\ninput text ${pin}\nsleep 0.3\ninput keyevent KEYCODE_ENTER\nexit\n`;
-    const typed = adbRun(['-s', serial, 'shell'], script);
-    if (typed.status !== 0) return fail(1, `Entering the PIN on ${serial} failed: ${mask(typed.stderr).trim().slice(0, 200)}`, { serial, locked: true });
-    for (let i = 0; i < 10 && after; i++) { sleep(300); after = state() !== false; }
-    if (!after) break;
+  const shell = (script) => adbRun(['-s', serial, 'shell'], script);
+  // polls the lock state for up to `ms`; false as soon as the device is unlocked
+  const lockedAfter = (ms) => { let locked = true; for (let i = 0; i * 300 < ms && locked; i++) { sleep(300); locked = state() !== false; } return locked; };
+  const unlocked = (message) => ({ code: 0, message, serial, locked: false, unlocked: true });
+
+  // The swipe is retried when the pad did not come up (nothing typed yet, so nothing lost). The PIN is typed at most
+  // once: a second entry of a wrong PIN is a second failed attempt toward the device's lockout.
+  let pad = null;
+  for (const wait of [1000, 2000]) {
+    const swiped = shell(`input keyevent KEYCODE_WAKEUP\nsleep 0.6\ninput swipe ${x} ${from} ${x} ${to} 250\nexit\n`);
+    if (swiped.status !== 0) return fail(1, `Swiping to the PIN pad on ${serial} failed: ${mask(swiped.stderr).trim().slice(0, 200)}`, { serial, locked: true });
+    // the swipe alone may unlock (no secure lock, a trusted place or face): then no PIN is typed, so none can go
+    // into the launcher
+    if (!lockedAfter(wait)) return unlocked(`${serial} unlocked (no PIN needed).`);
+    pad = pinPadShowing(adbRun(['-s', serial, 'shell', 'uiautomator', 'dump', '/dev/tty']));
+    if (pad !== false) break; // the pad is up, or the screen cannot be read: type once
   }
-  return after
-    ? fail(1, `${serial} is still locked after entering ${o.varName}; check the PIN.`, { serial, locked: true })
-    : { code: 0, message: `${serial} unlocked.`, serial, locked: false, unlocked: true };
+  if (state() === false) return unlocked(`${serial} unlocked (no PIN needed).`);
+  const typed = shell(`input text ${pin}\nsleep 0.3\ninput keyevent KEYCODE_ENTER\nexit\n`);
+  if (typed.status !== 0) return fail(1, `Entering the PIN on ${serial} failed: ${mask(typed.stderr).trim().slice(0, 200)}`, { serial, locked: true });
+  if (lockedAfter(3000)) {
+    const why = pad === false ? ' (the PIN pad did not appear after two swipes)' : '; check the PIN';
+    return fail(1, `${serial} is still locked after entering ${o.varName} once${why}.`, { serial, locked: true });
+  }
+  return unlocked(`${serial} unlocked.`);
+}
+
+// Whether a `uiautomator dump` shows the keyguard's PIN pad: true, false, or null when the screen could not be read.
+export function pinPadShowing(dump) {
+  const xml = String(dump?.stdout ?? '');
+  if (dump?.status !== 0 || !xml.includes('<hierarchy')) return null;
+  return /resource-id="com\.android\.systemui:id\/(pinEntry|pin_pad|keyguard_pin_view|key[0-9]|digit_text|pinEntryView)"/.test(xml);
 }
 
 // through npx the script runs from a node_modules/.bin symlink: compare real paths, as the other commands do

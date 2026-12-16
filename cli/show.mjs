@@ -4,9 +4,9 @@
 //
 // Consumers reach this through the `achilles-show` bin:
 //
-//   npx achilles-show tests/regression/checkout.spec.ts
-//   npx achilles-show --grep "TC_042"
-//   E2E_VIEWPORTS=mobile npx achilles-show tests/regression_mobile
+//   npx --no-install achilles-show tests/regression/checkout.spec.ts
+//   npx --no-install achilles-show --grep "TC_042"
+//   E2E_VIEWPORTS=mobile npx --no-install achilles-show tests/regression_mobile
 //
 // Every argument is forwarded to `playwright test`, so the usual filters work.
 //
