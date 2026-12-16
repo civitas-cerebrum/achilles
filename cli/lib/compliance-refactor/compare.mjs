@@ -97,6 +97,8 @@ function pairTests(before, after, claims, problems, review) {
  * `resolveRef` turns a repository reference (`Page.element`) into the canonical target of the after tree.
  */
 export function compareRecords(before, after, { claims = {}, plan = null, resolveRef = () => null } = {}) {
+  // the checks claims that answered an old check (in some test): the others are reported unused
+  const claimsAnswered = new Set();
   const problems = [];
   const review = [];
   const usedClaims = [];
@@ -360,6 +362,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       if (how === 'stronger' || (x.guards.length && !a.guards.length)) out.strengthened.push(`${x.text}  →  ${a.text}`);
       else out.matched.push(x.text);
     };
+    const claimTaken = new Set();
     for (const x of bChecks) {
       const same = (a) => a.family === x.family && a.target === x.target;
       let a = pick(x, free((y) => same(y) && y.negated === x.negated && y.expected === x.expected && y.strength >= x.strength, sameKey(x)));
@@ -368,8 +371,17 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       if (a) { used.add(a); out.softened.push(`${x.text}  →  ${a.text}`); problem('check-softened', x.text, `the check after the edit is weaker: ${a.text}`); continue; }
       a = free((y) => y.target === x.target && y.family === 'presence' && y.expected === '"visible"' && isValueFamily(x.family) && !x.negated)[0];
       if (a && !free((y) => same(y)).length) { used.add(a); out.softened.push(`${x.text}  →  ${a.text}`); problem('check-softened', x.text, `a specific check became a presence check: ${a.text}`); continue; }
-      const claim = (claims.checks || []).find((c) => (c.test === key || c.test === b.id || !c.test) && c.before === x.text);
+      // each claim answers for one old check: two identical old checks take two claims (a claim may name the old
+      // check's line to say which)
+      const claim = (claims.checks || []).find((c) => !claimTaken.has(c) && (c.test === key || c.test === b.id || !c.test) && c.before === x.text && (c.line == null || Number(c.line) === x.line));
+      // a claim that would fit but already answers an earlier identical check: this check needs its own
+      if (!claim && (claims.checks || []).some((c) => claimTaken.has(c) && (c.test === key || c.test === b.id || !c.test) && c.before === x.text)) {
+        problem('claim-refused', x.text, 'its claim already answers an earlier identical check: each old check needs its own claim (give "line" to say which)');
+        out.dropped.push(x.text);
+        continue;
+      }
       if (claim) {
+        claimTaken.add(claim); claimsAnswered.add(claim);
         const afters = (claim.after || []).map((t) => aChecks.find((y) => !used.has(y) && y.text === t));
         if (!afters.length || afters.some((y) => !y)) problem('claim-refused', x.text, `the claim names a check that is not in the record after the edit: ${(claim.after || []).join(' | ')}`);
         else if (!BLIND(x)) problem('claim-refused', x.text, 'the check before the edit is readable from the code, so the comparison decides, not a claim: write its counterpart with a literal or an exported constant the comparison can read');
@@ -416,8 +428,9 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
 
   const unused = [];
   for (const c of claims.targets || []) if (!usedClaims.some((u) => u.kind === 'target' && u.from === c.from)) unused.push(`target ${c.from}`);
-  for (const c of claims.actions || []) if (!usedClaims.some((u) => u.kind === 'action' && u.dropped === c.dropped)) unused.push(`action ${c.dropped}`);
-  for (const c of claims.checks || []) if (!usedClaims.some((u) => u.kind === 'check' && u.before === c.before) && !problems.some((p) => p.kind === 'claim-refused' && p.text === c.before)) unused.push(`check ${c.before}`);
+  for (const c of claims.actions || []) if (!usedClaims.some((u) => u.kind === 'action' && (c.dropped !== undefined ? u.dropped === c.dropped : u.added === c.added))) unused.push(`action ${c.dropped !== undefined ? c.dropped : `added ${c.added}`}`);
+  // a checks claim that answered no old check (an extra one, a wrong or repeated line) is unused
+  for (const c of claims.checks || []) if (!claimsAnswered.has(c)) unused.push(`check ${c.before}${c.line != null ? ` (line ${c.line})` : ''}`);
 
   const sum = (f) => tests.reduce((n, t) => n + f(t), 0);
   return {
