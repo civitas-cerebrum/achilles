@@ -279,9 +279,12 @@ export const test = base.extend<{ caption: (text: string) => void }>({
     await testInfo.attach('recording', { path: mp4, contentType: 'video/mp4' });
     if (!steps.length) return;
     const ann = (type: string) => testInfo.annotations.find((a) => a.type === type)?.description;
+    // the error's first non-empty line (achilles-caption strips its colour codes)
+    const failure = (testInfo.error?.message ?? '').split('\n').find((l) => l.trim()) ?? 'failed';
+    const actual = testInfo.status === 'passed' ? (ann('actual') ?? 'as expected') : testInfo.status === 'skipped' ? 'skipped' : failure;
     writeFileSync(join(dir, 'captions.json'), JSON.stringify({
       title: testInfo.title, steps,
-      closing: { expected: ann('expected') ?? 'see the test title', actual: testInfo.status === 'passed' ? (ann('actual') ?? 'as expected') : (testInfo.error?.message ?? 'failed').split('\n')[0] },
+      closing: { expected: ann('expected') ?? 'see the test title', actual },
     }));
     try {
       execFileSync('npx', ['--no-install', 'achilles-caption', mp4, join(dir, 'captions.json')], { stdio: 'pipe' });
