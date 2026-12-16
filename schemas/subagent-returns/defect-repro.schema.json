@@ -157,8 +157,13 @@
     },
     "video": {
       "type": "string",
-      "pattern": "\\.(webm|mp4)$",
-      "description": "The reproduction recording (required for a ui bug): one action per chapter, captions naming each step."
+      "pattern": "(\\.mp4$|^skipped$)",
+      "description": "The captioned reproduction MP4 (H.264, at least 1280x720, one caption per reproduction step), recorded with `npx achilles-video`; required for every bug, whatever its surface (a defect off the screen shows its request and response on the evidence page). The literal `skipped` only under the evidence-video opt-out, with `video-skipped` saying so."
+    },
+    "video-skipped": {
+      "type": "string",
+      "pattern": "^opted out",
+      "description": "Present only with `video: skipped`: `opted out: <where the opt-out came from and why>` (ACHILLES_EVIDENCE_VIDEO=off, or the brief's `Evidence video: off (<reason>)` line). Skill: skills/evidence-capture/references/evidence-video.md §\"Always on, and the opt-out\"."
     },
     "question": {
       "type": "string",
@@ -247,15 +252,11 @@
       "if": {
         "type": "object",
         "required": [
-          "verdict",
-          "surface"
+          "verdict"
         ],
         "properties": {
           "verdict": {
             "const": "bug"
-          },
-          "surface": {
-            "const": "ui"
           }
         }
       },
@@ -319,6 +320,30 @@
         ],
         "properties": {
           "blocked-reason": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "video"
+        ],
+        "properties": {
+          "video": {
+            "const": "skipped"
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "required": [
+          "video-skipped"
+        ],
+        "properties": {
+          "video-skipped": {
             "type": "string"
           }
         }

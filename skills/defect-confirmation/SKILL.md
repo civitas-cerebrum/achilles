@@ -47,15 +47,17 @@ with what is missing. Do not fill the gap from the suite.
    browser session (`npx playwright-cli -s=<slug> …`, the slug your brief gives you), from a state
    a reader can reach: log in, open, upload. Either way capture what you see: screenshots, the
    network request and response, the downloaded file.
-5. **Record the reproduction when the verdict is `bug` and the defect shows in the UI** (no other
-   verdict gets a recording), with a storyboard played
-   by `npx achilles-video` (format and quality bar:
+5. **Record the reproduction when the verdict is `bug`**, whatever the surface (no other verdict
+   gets a recording), as a captioned MP4 played by `npx achilles-video` (format, quality bar and the
+   opt-out:
    [`../evidence-capture/references/evidence-video.md`](../evidence-capture/references/evidence-video.md)).
    Write `<run dir>/<defect-id>.video.json`: an off-camera login, one captioned step per reproduction
    step (the same steps as your return), an evidence page with the decisive text highlighted, and the
    expected and actual result. Record it, then check the manifest (`status: "ok"`, the expectations,
-   `decoded: true`) and watch it once. Without the player, record with `playwright-cli`, logging in
-   first, outside the recording. Then:
+   `decoded: true`), run `npx achilles-video --verify <run dir>/<defect-id>.mp4` and watch it once.
+   Without the player, record with `playwright-cli` at 1920x1080, logging in first, outside the
+   recording, and encode the `.webm` to H.264 MP4 before you cite it (`ffmpeg -i <in>.webm -c:v libx264
+   -crf 18 -pix_fmt yuv420p -movflags +faststart <defect-id>.mp4`, then `--verify`). Then:
    - `video-start <run dir>/<defect-id>.webm`, then `video-show-actions` so each action is called
      out on screen;
    - `video-chapter "Step <n>: <the step as written in your steps>"` before each step;
@@ -64,8 +66,11 @@ with what is missing. Do not fill the gap from the suite.
    - a closing chapter with the expected and the actual result, then `video-stop`.
 
    One recording per defect, of the reproduction you report: the steps on it are the steps in
-   your return. A defect that does not show in the UI (an API, backend or data defect) needs no
-   video; its evidence is the request and response, the log line or the stored record.
+   your return. A defect that does not show in the UI (an API, backend or data defect) is recorded
+   too: its steps on screen, then the request and response, the log line or the stored record on the
+   evidence page. When your brief carries `Evidence video: off (<reason>)`, or the environment has
+   `ACHILLES_EVIDENCE_VIDEO=off`, record nothing and return `video: skipped` with
+   `video-skipped: "opted out: <reason>"`.
 6. **Repeat** when the behaviour depends on anything non-deterministic (an AI result, timing,
    ordering). Record attempts and observations; say what varied.
 7. **Stay inside the budget** the brief sets for metered or rate-limited services. A
@@ -86,7 +91,7 @@ Exactly one:
 
 **The written text decides between `bug` and the other two.** When a criterion or a spec row states the expected result and the product does otherwise, the verdict is `bug`, also when the code does it on purpose, is commented or is unit-tested: deliberate code that contradicts the written spec is a defect against the spec, and the report says the divergence is deliberate so the reader can choose between changing the code and changing the spec. `spec-ambiguity` needs two readings you can quote from the text; "the developer may have meant it" is not a reading. If you cannot quote a second reading, it is a `bug` or it is `not-a-bug`.
 
-A `bug` without reproduction evidence is not recorded: every defect report needs it, and a UI defect needs its video.
+A `bug` without reproduction evidence is not recorded: every defect report needs it, and its captioned MP4 (or the opt-out's `video: skipped`).
 
 Never call something a `bug` from the source alone, and never upgrade `real-in-source` because
 the code reading is convincing.
@@ -112,7 +117,7 @@ The block carries:
 - `expected` and `actual` (required for `bug`), `question` (required for `spec-ambiguity`);
 - `surface`: `ui`, `api`, `backend` or `data` (required for `bug`);
 - `evidence`: the paths of what you captured (required for `bug`; every path must exist);
-- `video`: the reproduction recording (required for a `ui` bug);
+- `video`: the captioned reproduction MP4 (required for every `bug`; `.webm` is refused), or `skipped` under the opt-out, with `video-skipped: "opted out: <reason>"`;
 - `cleanup`: `created` and `deleted`;
 - `budget-spent`.
 

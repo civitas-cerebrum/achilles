@@ -6,6 +6,8 @@
 //   npx achilles-video <storyboard.json> --check      validate only, no browser
 //   npx achilles-video <storyboard.json> --headed     watch it while it records
 //   npx achilles-video <storyboard.json> --force      replace an earlier recording of the same name
+//   npx achilles-video --verify <file.mp4> [--phone]  check an evidence MP4: H.264, at least HD, decodes
+//   npx achilles-video --policy                       print whether evidence videos are required (on) or opted out (off)
 //   npx achilles-video --help
 //
 // WHAT A VIDEO IS. An opening card with the title; then each step's caption alone on screen for
@@ -25,12 +27,19 @@
 // storage state), show or keep a ${env:NAME} value (masked in captions, captures and the manifest),
 // or keep request and response headers.
 //
-// OUTPUTS (in `out`, default the storyboard's directory): <name>.webm, <name>.mp4 (when ffmpeg is
-// available: ffmpeg-static or PATH), downloads/<as>, and <name>.json, the manifest: every step with
-// its start time in the video, the expectations and whether they held, the captures, and the decode
-// check of each video file. Exit 0 when every step ran and every expectation was evaluated; 1 when a
-// step failed (the video is still finished, ending on the failure); 2 for a storyboard that does not
+// OUTPUTS (in `out`, default the storyboard's directory): <name>.mp4 (H.264, the file that is
+// attached), <name>.webm (the browser's own recording), downloads/<as>, and <name>.json, the manifest:
+// every step with its start time in the video, the expectations and whether they held, the captures,
+// and the decode check of each video file (codec, size, duration). The MP4 is not optional: without
+// ffmpeg (ffmpeg-static or PATH) the run refuses to start, and an MP4 that fails to encode, does not
+// decode, is not H.264 or is below 1280x720 (a phone-size viewport excepted) fails the recording.
+// Exit 0 when every step ran and every expectation was evaluated; 1 when a step failed (the video is
+// still finished, ending on the failure) or the MP4 is unusable; 2 for a storyboard that does not
 // validate or an unusable environment.
+//
+// THE OPT-OUT. Evidence videos are on by default. ACHILLES_EVIDENCE_VIDEO=off (or the brief line
+// "Evidence video: off (<reason>)") turns them off for a run; --policy prints the setting the
+// environment gives. Off means the recorder is not run at all, not that it records less.
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, mkdtempSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -46,11 +55,16 @@ const DEFAULTS = { actionMs: 400, captionMs: 2000, wordMs: 400, settleMs: 1200, 
 const CAP_CSS = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;max-width:1100px;background:rgba(17,24,39,.93);color:#fff;font:600 20px/1.35 -apple-system,Segoe UI,Arial,sans-serif;padding:14px 22px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);pointer-events:none;white-space:pre-wrap;text-align:center';
 
 const HELP = `achilles-video <storyboard.json> [--check] [--headed] [--force]
+achilles-video --verify <file.mp4> [--phone]
+achilles-video --policy
 
-Plays an evidence-video storyboard (schemas/evidence-video.schema.json) into <name>.webm, <name>.mp4
-and the <name>.json manifest. --check validates the storyboard and exits; an existing recording of
-the same name is never replaced without --force. Rules:
-skills/evidence-capture/references/evidence-video.md`;
+Plays an evidence-video storyboard (schemas/evidence-video.schema.json) into <name>.mp4 (H.264, Full HD
+by default, never below 1280x720), <name>.webm and the <name>.json manifest. --check validates the
+storyboard and exits; an existing recording of the same name is never replaced without --force.
+--verify checks an MP4 (H.264, at least 1280x720 unless --phone, decodes) and exits 1 when it falls
+short. --policy prints "on" (evidence videos required, the default) or "off" (ACHILLES_EVIDENCE_VIDEO=off).
+Rules: skills/evidence-capture/references/evidence-video.md`;
+const HD = { width: 1280, height: 720 };
 
 function fail(msg, code = 2) {
   process.stderr.write(`achilles-video: ${msg}\n`);
@@ -62,6 +76,28 @@ function fail(msg, code = 2) {
 export function verbOf(action) {
   const verbs = VERBS.filter(v => action[v] !== undefined);
   return verbs;
+}
+
+/** Evidence videos are on unless ACHILLES_EVIDENCE_VIDEO says off (off, 0, false, no). */
+export function videoPolicy(env = process.env) {
+  const value = String(env.ACHILLES_EVIDENCE_VIDEO ?? '').trim().toLowerCase();
+  const off = ['off', '0', 'false', 'no'].includes(value);
+  return off ? { required: false, setting: 'off', reason: 'opted out: ACHILLES_EVIDENCE_VIDEO=off' } : { required: true, setting: 'on' };
+}
+
+/** A phone-size viewport (portrait, at most 600 px wide) is the one exception to the HD floor. */
+export function isPhoneSize({ width, height }) {
+  return width < height && width <= 600;
+}
+
+/** What keeps a decoded video from being an evidence MP4: the codec, the size floor, a failed decode. */
+export function videoProblems(info, { phone = false } = {}) {
+  const out = [];
+  if (!info || info.decoded !== true) out.push(`it does not decode${info?.reason ? ` (${info.reason})` : ''}`);
+  if (info?.codec && info.codec !== 'h264') out.push(`its codec is ${info.codec}, not h264`);
+  if (!info?.codec) out.push('its codec could not be read');
+  if (info?.width && info?.height && !phone && (info.width < HD.width || info.height < HD.height)) out.push(`it is ${info.width}x${info.height}, below ${HD.width}x${HD.height}`);
+  return out;
 }
 
 export function checkStoryboard(board) {
@@ -83,6 +119,8 @@ export function checkStoryboard(board) {
     if (b.capture && !ids.has(b.capture)) errors.push(`/evidence/blocks/${i} names capture "${b.capture}", which /capture does not declare`);
     if (b.download && !downloads.has(b.download)) errors.push(`/evidence/blocks/${i} names download "${b.download}", which no step saves`);
   }
+  const vp = { width: board.viewport?.width ?? 1920, height: board.viewport?.height ?? 1080 };
+  if (!isPhoneSize(vp) && (vp.width < HD.width || vp.height < HD.height)) errors.push(`/viewport ${vp.width}x${vp.height} is below HD (${HD.width}x${HD.height}); only a phone-size (portrait, at most 600 px wide) viewport may be smaller`);
   for (const [i, s] of (board.steps ?? []).entries()) if (s.waitFor?.capture && !ids.has(s.waitFor.capture)) errors.push(`/steps/${i} waits for capture "${s.waitFor.capture}", which /capture does not declare`);
   return errors;
 }
@@ -282,7 +320,7 @@ async function act(page, a, ctx) {
 
 // ── video files ──
 
-function ffmpegBinary() {
+export function ffmpegBinary() {
   try {
     const p = require('ffmpeg-static');
     if (p && existsSync(p)) return p;
@@ -291,13 +329,24 @@ function ffmpegBinary() {
   return r.status === 0 ? 'ffmpeg' : undefined;
 }
 
-function decodeCheck(ffmpeg, file) {
+export function decodeCheck(ffmpeg, file) {
   if (!ffmpeg) return { decoded: null, reason: 'no ffmpeg' };
   const r = spawnSync(ffmpeg, ['-v', 'error', '-i', file, '-f', 'null', '-'], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
   const info = spawnSync(ffmpeg, ['-i', file], { encoding: 'utf8' });
   const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(info.stderr ?? '');
   const durationS = m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
-  return { decoded: r.status === 0 && (r.stderr ?? '').trim() === '', durationS, bytes: statSync(file).size, ...(r.status === 0 ? {} : { reason: (r.stderr ?? '').split('\n')[0] }) };
+  const v = /Stream #[^\n]*Video: ([a-z0-9_]+)[^\n]*?, (\d{2,5})x(\d{2,5})/.exec(info.stderr ?? '');
+  const stream = v ? { codec: v[1], width: Number(v[2]), height: Number(v[3]) } : {};
+  return { decoded: r.status === 0 && (r.stderr ?? '').trim() === '', durationS, bytes: statSync(file).size, ...stream, ...(r.status === 0 ? {} : { reason: (r.stderr ?? '').split('\n')[0] }) };
+}
+
+/** --verify: the checks an evidence MP4 has to pass before it is cited or attached. */
+export function verifyVideo(file, { phone = false, ffmpeg = ffmpegBinary() } = {}) {
+  if (!existsSync(file)) return { file, problems: [`${file} does not exist`] };
+  if (!/\.mp4$/i.test(file)) return { file, problems: [`${file} is not an .mp4`] };
+  if (!ffmpeg) return { file, problems: ['no ffmpeg to read it with (install ffmpeg-static or ffmpeg on PATH)'] };
+  const info = decodeCheck(ffmpeg, file);
+  return { file, ...info, problems: videoProblems(info, { phone }) };
 }
 
 // ── the run ──
@@ -309,6 +358,8 @@ export async function play(file, { headed = false, force = false, env = process.
   const dir = dirname(resolve(file));
   const out = resolve(dir, board.out ?? '.');
   mkdirSync(out, { recursive: true });
+  const ffmpeg = ffmpegBinary();
+  if (!ffmpeg) return { code: 2, errors: ['no ffmpeg (ffmpeg-static or ffmpeg on PATH): an evidence video is an MP4, and it cannot be encoded without it. Install one and run again; a run that should record no video sets the opt-out (ACHILLES_EVIDENCE_VIDEO=off) instead of calling the recorder'] };
   const taken = ['webm', 'mp4', 'json'].map(x => join(out, `${board.name}.${x}`)).filter(f => existsSync(f));
   if (taken.length > 0 && !force) return { code: 2, errors: [`${taken.join(', ')} already exist${taken.length === 1 ? 's' : ''}; a recording is never overwritten. Use another name, move the old files, or pass --force`] };
   const run = Math.random().toString(36).slice(2, 8);
@@ -368,7 +419,8 @@ export async function play(file, { headed = false, force = false, env = process.
       }
     });
     page.on('load', () => { if (ctx.cap) caption(page, ctx.cap); });
-    await titleCard(page, board.title, manifest.routes?.notice ? `Reproduction\n${manifest.routes.notice}` : 'Reproduction', manifest.routes?.notice ? Math.max(2500, readingMs(manifest.routes.notice, pace)) : 2500);
+    const kind = board.kind === 'verification' ? 'Verification' : 'Reproduction';
+    await titleCard(page, board.title, manifest.routes?.notice ? `${kind}\n${manifest.routes.notice}` : kind, manifest.routes?.notice ? Math.max(2500, readingMs(manifest.routes.notice, pace)) : 2500);
     for (const [i, s] of board.steps.entries()) {
       ctx.n = i + 1;
       const prev = ctx.cap;
@@ -423,13 +475,14 @@ export async function play(file, { headed = false, force = false, env = process.
     await rec.close();
     const webm = join(out, `${board.name}.webm`);
     renameSync(await video.path(), webm);
-    const ffmpeg = ffmpegBinary();
     manifest.video.webm = { file: webm, ...decodeCheck(ffmpeg, webm) };
-    if (ffmpeg) {
-      const mp4 = join(out, `${board.name}.mp4`);
-      const r = spawnSync(ffmpeg, ['-loglevel', 'error', '-y', '-i', webm, '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-movflags', '+faststart', '-an', mp4], { encoding: 'utf8' });
-      manifest.video.mp4 = r.status === 0 ? { file: mp4, ...decodeCheck(ffmpeg, mp4) } : { file: null, reason: (r.stderr ?? '').split('\n')[0] };
-    }
+    const mp4 = join(out, `${board.name}.mp4`);
+    const r = spawnSync(ffmpeg, ['-loglevel', 'error', '-y', '-i', webm, '-c:v', 'libx264', '-preset', 'slow', '-crf', '18', '-tune', 'stillimage', '-pix_fmt', 'yuv420p', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-movflags', '+faststart', '-an', mp4], { encoding: 'utf8' });
+    if (r.status === 0) {
+      const info = decodeCheck(ffmpeg, mp4);
+      const problems = videoProblems(info, { phone: isPhoneSize(viewport) });
+      manifest.video.mp4 = { file: mp4, ...info, ...(problems.length ? { problems } : {}) };
+    } else manifest.video.mp4 = { file: null, problems: [`the MP4 did not encode: ${(r.stderr ?? '').split('\n')[0]}`] };
     for (const [k, v] of ctx.downloads) manifest.downloads[k] = v;
   } finally {
     await browser.close();
@@ -437,7 +490,7 @@ export async function play(file, { headed = false, force = false, env = process.
   }
   manifest.finishedAt = new Date().toISOString();
   writeFileSync(join(out, `${board.name}.json`), `${mask(JSON.stringify(manifest, null, 2))}\n`);
-  const bad = manifest.status !== 'ok' || manifest.video.webm?.decoded === false || manifest.video.mp4?.decoded === false;
+  const bad = manifest.status !== 'ok' || manifest.video.webm?.decoded === false || !manifest.video.mp4?.file || (manifest.video.mp4.problems ?? []).length > 0;
   return { code: bad ? 1 : 0, manifest };
 }
 
@@ -447,6 +500,18 @@ if (isMain) {
   if (args.includes('--help') || args.includes('-h')) {
     process.stdout.write(`${HELP}\n`);
     process.exit(0);
+  }
+  if (args.includes('--policy')) {
+    const p = videoPolicy();
+    process.stdout.write(`${p.setting}${p.reason ? ` (${p.reason})` : ''}\n`);
+    process.exit(0);
+  }
+  if (args.includes('--verify')) {
+    const target = args.find(a => !a.startsWith('--'));
+    if (!target) fail('--verify needs an .mp4 path');
+    const v = verifyVideo(target, { phone: args.includes('--phone') });
+    process.stdout.write(`${JSON.stringify(v, null, 2)}\n`);
+    process.exit(v.problems.length === 0 ? 0 : 1);
   }
   const file = args.find(a => !a.startsWith('--'));
   if (!file) fail(`no storyboard given\n\n${HELP}`);
@@ -463,7 +528,7 @@ if (isMain) {
     if (r.errors) fail(`${file} does not validate:\n${r.errors.map(e => `  - ${e}`).join('\n')}`);
     const m = r.manifest;
     const failedStep = m.steps.find(s => s.error);
-    process.stdout.write(`${m.status === 'ok' ? 'recorded' : `recorded, stopped at step ${failedStep?.n}: ${failedStep?.error}`}\n  ${m.video.webm?.file} (${m.video.webm?.durationS ?? '?'} s, decoded: ${m.video.webm?.decoded})\n${m.video.mp4?.file ? `  ${m.video.mp4.file} (decoded: ${m.video.mp4.decoded})\n` : ''}  expectations: ${m.expectations.map(e => `${e.held ? 'held' : 'FAILED'} (step ${e.step})`).join(', ') || 'none'}\n  manifest: ${join(dirname(m.video.webm?.file ?? '.'), `${m.name}.json`)}\n`);
+    process.stdout.write(`${m.status === 'ok' ? 'recorded' : `recorded, stopped at step ${failedStep?.n}: ${failedStep?.error}`}\n  ${m.video.mp4?.file ? `${m.video.mp4.file} (${m.video.mp4.codec ?? '?'} ${m.video.mp4.width ?? '?'}x${m.video.mp4.height ?? '?'}, ${m.video.mp4.durationS ?? '?'} s, decoded: ${m.video.mp4.decoded})` : 'no MP4'}${(m.video.mp4?.problems ?? []).length ? `\n  MP4 problems: ${m.video.mp4.problems.join('; ')}` : ''}\n  ${m.video.webm?.file} (decoded: ${m.video.webm?.decoded})\n  expectations: ${m.expectations.map(e => `${e.held ? 'held' : 'FAILED'} (step ${e.step})`).join(', ') || 'none'}\n  manifest: ${join(dirname(m.video.webm?.file ?? '.'), `${m.name}.json`)}\n`);
     process.exit(r.code);
   }, e => fail(String(e?.stack ?? e)));
 }

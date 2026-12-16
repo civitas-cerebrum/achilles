@@ -15,7 +15,7 @@ Write **one** spec file under `tests/e2e/evidence/<slug>-<ts>/spec.ts` (the bund
 - **Wire the HAR and console capture hooks in the spec itself.** The Phase-4 capture table only populates if these hooks are in place; if you omit them, the bundle ships with `Capture gaps: HAR` / `Capture gaps: console` and the cause is the spec, not the runner. Specifically:
   - **Console capture:** in a `test.beforeEach`, register `page.on('console', msg => …)` and write each message to `<bundle>/console.log` with timestamp and level.
   - **HAR capture:** in the `baseFixture` extension or a `test.use({ contextOptions: { recordHar: { path: '<bundle>/network.har', mode: 'minimal' } } })` call, set `recordHar` to write to the bundle's `network.har`.
-  - **Video capture:** in the spec, call `test.use({ video: 'on' })`: video is wired in-spec, not via a runner flag.
+  - **Video capture:** in the spec, call `test.use({ viewport: { width: 1920, height: 1080 }, video: { mode: 'on', size: { width: 1920, height: 1080 } } })`: video is wired in-spec, not via a runner flag, at Full HD so the forensic recording is as readable as the evidence MP4. This recording carries no captions; the captioned MP4 is the storyboard of Phase 5 ([`evidence-video.md`](evidence-video.md)).
   - A bundle with `Capture gaps` because the hook was omitted is a contract violation, not a recording failure. Wiring failures (browser version, permissions, disk full) are recording failures and warrant the gap entry; missing hooks are skill failures and require fixing the spec.
 
 ## Forbidden here
@@ -51,11 +51,12 @@ Required capture flags:
 | Capture | Flag / mechanism | Lands at |
 |---|---|---|
 | Per-step screenshots | `steps.screenshot()` calls in the spec | `<bundle>/screenshots/` |
-| Video recording | `test.use({ video: 'on' })` in the spec | `<bundle>/run-output/.../video.webm` (move to `<bundle>/video.webm`) |
+| Run recording (forensic) | `test.use({ video: { mode: 'on', size } })` in the spec | `<bundle>/run-output/.../video.webm` (move to `<bundle>/run-video.webm`) |
+| Captioned evidence MP4 | a storyboard of the spec's steps played by `npx achilles-video`, checked with `--verify` (skipped only under the opt-out) | `<bundle>/video.mp4` |
 | Playwright trace | `--trace=on` | `<bundle>/run-output/.../trace.zip` (move to `<bundle>/trace.zip`) |
 | HAR (network) | Configure `recordHar` in test fixture context | `<bundle>/network.har` |
 | Console output | Listen on `page.on('console', …)` from a `before` hook in the spec | `<bundle>/console.log` |
 
-If the run fails: do **NOT** invoke `failure-diagnosis`. Failure is a first-class outcome; the bundle still ships with the failure evidence, and the return reports `verdict: failed` with the screenshot/video pointers. The QA engineer decides what to do with it (file a ticket, escalate, retry). Diagnosis follows only on the user's answer to the orchestrator.
+If the run fails: do **NOT** invoke `failure-diagnosis`. Failure is a first-class outcome; the bundle still ships with the failure evidence, and the return reports `verdict: failed` with the screenshot and MP4 pointers (the captioned recording of a failed run ends on the failure, which is what the reader needs to see). The QA engineer decides what to do with it (file a ticket, escalate, retry). Diagnosis follows only on the user's answer to the orchestrator.
 
 A failure-shaped run that the agent suspects is a test issue (wrong selector, missing repo entry) gets **one** in-bundle retry only after fixing the cause; if it still fails, the bundle ships and the return names the suspected cause without further retry. This is not a stabilisation loop.

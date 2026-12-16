@@ -64,9 +64,14 @@
               "evidence": {
                 "type": "array",
                 "items": { "type": "string" },
-                "description": "Paths to the evidence bundle backing the app-bug classification — failure screenshot, error context/trace, failing-run video, and a slow-motion reproduction recording. Paths point at the stable <e2e-root>/bug-evidence/<TEST-ID>/ copies, never at reusable test-results/ dirs."
-              }
-            }
+                "description": "Paths to the evidence bundle backing the app-bug classification — failure screenshot, error context/trace, failing-run video, a slow-motion reproduction recording and the captioned reproduction MP4 (an .mp4 path is required unless video-skipped records the evidence-video opt-out). Paths point at the stable <e2e-root>/bug-evidence/<TEST-ID>/ copies, never at reusable test-results/ dirs."
+              },
+              "video-skipped": { "type": "string", "pattern": "^opted out", "description": "Only under the evidence-video opt-out (skills/evidence-capture/references/evidence-video.md): opted out: <reason>." }
+            },
+            "anyOf": [
+              { "type": "object", "required": ["evidence"], "properties": { "evidence": { "type": "array", "contains": { "type": "string", "pattern": "\\.mp4$" } } } },
+              { "type": "object", "required": ["video-skipped"], "properties": { "video-skipped": { "type": "string" } } }
+            ]
           },
           "notes": { "type": "string" }
         },

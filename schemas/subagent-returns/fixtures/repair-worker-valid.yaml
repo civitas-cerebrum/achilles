@@ -34,6 +34,7 @@ tests:
         - bug-evidence/TC_CHECKOUT_012/20260805T120000Z-worker-capture/checkout-expired-card.png
         - bug-evidence/TC_CHECKOUT_012/20260805T120000Z-worker-capture/trace.zip
         - bug-evidence/TC_CHECKOUT_012/20260805T121500Z-slowmo-repro/video.webm
+        - bug-evidence/TC_CHECKOUT_012/20260805T121500Z-slowmo-repro/TC_CHECKOUT_012.mp4
   - title: registering an already-used email surfaces a conflict
     outcome: healed
     baseline-pattern: known-defect-passed

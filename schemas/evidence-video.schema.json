@@ -19,12 +19,19 @@
     "name": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
-      "description": "File stem of the outputs: <out>/<name>.webm, .mp4, .json."
+      "description": "File stem of the outputs: <out>/<name>.mp4 (the H.264 file that is attached), <name>.webm (the browser's recording) and <name>.json (the manifest)."
     },
     "title": {
       "type": "string",
       "minLength": 1,
       "description": "Shown on the opening card and the evidence page."
+    },
+    "kind": {
+      "enum": [
+        "reproduction",
+        "verification"
+      ],
+      "description": "What the recording proves, shown under the title on the opening card: reproduction (a defect, the default) or verification (a pass or a fix). Every evidence verdict carries a recording; skills/evidence-capture/references/evidence-video.md §\"Always on, and the opt-out\"."
     },
     "out": {
       "type": "string",
@@ -50,7 +57,8 @@
           "type": "integer",
           "minimum": 240
         }
-      }
+      },
+      "description": "The recorded size. Default Full HD (1920x1080); never below 1280x720 except a phone-size viewport (portrait, at most 600 px wide). The player refuses a smaller one."
     },
     "pace": {
       "type": "object",

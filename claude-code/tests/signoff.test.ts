@@ -13,9 +13,10 @@ const EVI = `${ROOT}/apps/web/tests/evidence`
 const GREEN = { negativeControl: { failed: 5, passed: 1, skipped: 0 }, review: { reviewer: 'probe reports', uiReviewed: true, coverageSufficient: true, scores: { R1: 3, R2: 2, R3: 2, R4: 2, R5: 2, R6: 2 }, total: 13 } }
 const tracker = (agentId: string, state: unknown, id = 'ABC-1', tool = 'mcp__linear__save_issue') => ({ tool, state, id, agentId })
 
-function bundle(h: Harness, name: string, extra: Record<string, string> = {}) {
+function bundle(h: Harness, name: string, extra: Record<string, string> = {}, mp4 = true) {
   h.write(`${EVI}/${name}/summary.md`, '# Companion-mode evidence\n')
   h.write(`${EVI}/${name}/screenshots/01.png`, 'png')
+  if (mp4) h.write(`${EVI}/${name}/video.mp4`, 'mp4')
   for (const [k, v] of Object.entries(extra)) h.write(`${EVI}/${name}/${k}`, v)
 }
 
@@ -204,7 +205,7 @@ test('receipt rules: a review must name its reviewer, look at the UI, judge cove
 // a defect filing and a sign-off that reports defects are refused without one.
 
 const CONFIRM_DIR = `${ROOT}/.achilles/defect-confirmations`
-const BUG = { ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4 }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.webm' }
+const BUG = { ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4 }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4' }
 /** The run searches the tracker, as the duplicate check before a defect filing needs. */
 const searched = ($: EngineInterface, agentId: string) => $.tool.call({ tool: 'mcp__atlassian__searchJiraIssuesUsingJql', agentId, jql: 'parent = ABC-1 OR (issuetype in (Bug, Rework) AND text ~ "wrong blank")' } as never)
 const file = (agentId: string, fields: Record<string, unknown>, tool = 'mcp__atlassian__createJiraIssue') => ({ tool, agentId, projectKey: 'ABC', ...fields })
@@ -213,6 +214,7 @@ const file = (agentId: string, fields: Record<string, unknown>, tool = 'mcp__atl
 async function reproduce($: EngineInterface, h: Harness, orchestrator: string, verdict: unknown, slug = 'repro-d1') {
   h.write(`${ROOT}/.achilles/runs/x/repro/04.png`, 'png')
   h.write(`${ROOT}/.achilles/runs/x/repro/ABC-1-D1.webm`, 'webm')
+  h.write(`${ROOT}/.achilles/runs/x/repro/ABC-1-D1.mp4`, 'mp4')
   const reproducer = await spawnExpert($, h, 'reproducer', orchestrator, `Read \`.achilles/runs/x/briefs/${slug}.md\` first; write your report to \`.achilles/runs/x/reports/${slug}.md\`.`)
   await $.tool.call({ tool: 'Skill', skill: 'achilles:defect-confirmation', agentId: reproducer } as never)
   h.write(`${ROOT}/.achilles/runs/x/reports/${slug}.md`, `# Reproduction\n\n\`\`\`json\n${JSON.stringify(verdict)}\n\`\`\`\n`)
@@ -317,7 +319,7 @@ test('a defect filing before the run searched the tracker for an existing ticket
   expect((await create({ issueType: 'Rework', parent: 'ABC-1', summary: 'ABC-1-D1 address in the wrong blank' })).deny).toBeUndefined()
 })
 
-test('a bug verdict is recorded only with its reproduction evidence: a ui bug needs its video; an api bug needs its captures', async ($, on) => {
+test('a bug verdict is recorded only with its reproduction evidence and its captioned MP4, whatever the surface', async ($, on) => {
   const h = engine(on)
   const session = mock.session(on)
   const { orchestrator } = await setup($, h)
@@ -326,20 +328,73 @@ test('a bug verdict is recorded only with its reproduction evidence: a ui bug ne
 
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D5', video: undefined }, 'repro-d5')
   expect(recorded('ABC-1-D5')).toBe(false)
-  expect(last()).toContain('a ui bug with no reproduction video')
+  expect(last()).toContain('no captioned reproduction MP4')
 
-  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D6', video: '.achilles/runs/x/repro/missing.webm' }, 'repro-d6')
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D6', video: '.achilles/runs/x/repro/missing.mp4' }, 'repro-d6')
   expect(recorded('ABC-1-D6')).toBe(false)
-  expect(last()).toContain('missing.webm does not exist or is empty')
+  expect(last()).toContain('missing.mp4 does not exist or is empty')
+
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D10', video: '.achilles/runs/x/repro/ABC-1-D1.webm' }, 'repro-d10')
+  expect(recorded('ABC-1-D10')).toBe(false)
+  expect(last()).toContain('a .webm alone is not one')
+
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D11', surface: 'api', video: undefined, evidence: ['.achilles/runs/x/repro/04.png'] }, 'repro-d11')
+  expect(recorded('ABC-1-D11')).toBe(false)
+  expect(last()).toContain('no captioned reproduction MP4')
+
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D12', video: 'skipped', 'video-skipped': 'opted out: because' }, 'repro-d12')
+  expect(recorded('ABC-1-D12')).toBe(false)
+  expect(last()).toContain('did not opt out of evidence videos')
 
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D7', evidence: [] }, 'repro-d7')
   expect(recorded('ABC-1-D7')).toBe(false)
   expect(last()).toContain('no reproduction evidence')
 
-  // Adjacent traffic: an api bug with its captures and no video, and a non-bug verdict without evidence, are recorded.
+  // Adjacent traffic: an api bug with its captures and its MP4, and a non-bug verdict without evidence, are recorded.
   h.write(`${ROOT}/.achilles/runs/x/repro/create-500.json`, '{}')
-  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D8', surface: 'api', video: undefined, evidence: ['.achilles/runs/x/repro/create-500.json'] }, 'repro-d8')
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D8', surface: 'api', evidence: ['.achilles/runs/x/repro/create-500.json'] }, 'repro-d8')
   expect(recorded('ABC-1-D8')).toBe(true)
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D9', verdict: 'spec-ambiguity', evidence: [], video: undefined }, 'repro-d9')
   expect(recorded('ABC-1-D9')).toBe(true)
+})
+
+test('the evidence-video opt-out: video: skipped is recorded under ACHILLES_EVIDENCE_VIDEO=off or the brief line, and needs its reason', async ($, on) => {
+  const h = engine(on, { env: { ACHILLES_EVIDENCE_VIDEO: 'off' } })
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const recorded = (id: string) => h.files.has(`${CONFIRM_DIR}/ABC-1/${id}.json`)
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D1', video: 'skipped', 'video-skipped': 'opted out: ACHILLES_EVIDENCE_VIDEO=off' })
+  expect(recorded('ABC-1-D1')).toBe(true)
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D2', video: 'skipped' }, 'repro-d2')
+  expect(recorded('ABC-1-D2')).toBe(false)
+  expect(notes(session, orchestrator).join('\n')).toContain('no video-skipped reason')
+  // An MP4 is still accepted when the run opted out.
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D3' }, 'repro-d3')
+  expect(recorded('ABC-1-D3')).toBe(true)
+})
+
+test('the opt-out line in a reproducer brief counts as the opt-out', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  h.write(`${ROOT}/.achilles/runs/x/briefs/repro-dev.md`, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nEvidence video: off (developer machine: screenshots only)\n')
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D4', video: 'skipped', 'video-skipped': 'opted out: developer machine: screenshots only' }, 'repro-dev')
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D4.json`)).toBe(true)
+})
+
+test('a sign-off whose bundle has no MP4 is a note, unless the run opted out in its delegate context', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await review($, h, orchestrator, { ticket: 'ABC-1', ...GREEN })
+  bundle(h, 'abc-1-widget-toggle-20260812-150715', {}, false)
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
+  expect(notes(session, orchestrator).at(-1)).toContain('has no captioned MP4 (video.mp4)')
+  const n = notes(session, orchestrator).length
+  await $.tool.call({ tool: 'mcp__achilles__delegate_qa', task: 'verify ABC-2', context: 'Evidence video: off (developer machine: screenshots only)' } as never)
+  const optedOut = h.spawns[h.spawns.length - 1]!.agentId
+  await review($, h, optedOut, { ticket: 'ABC-1', ...GREEN })
+  await $.tool.call(tracker(optedOut, 'Done') as never)
+  expect(notes(session, optedOut).join('\n')).not.toContain('captioned MP4')
+  expect(notes(session, orchestrator).length).toBe(n)
 })
