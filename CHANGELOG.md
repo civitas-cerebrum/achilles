@@ -17,6 +17,17 @@
   - **Every step is shown, or the run says so:** a step that starts after the end of the recording or inside the closing caption gets no cue (or one the closing cuts under half a second); the manifest lists it under `warnings`, `checks.everyStepShown` is false and the command exits 1, never dropping it silently (steps noted at the same moment share one cue). Blank lines in a caption collapse (a blank line would end a WebVTT cue early), ANSI colour codes from a Playwright error message are stripped, and `${env:…}` is refused in the closing's `expected` and `actual` as in the title and captions.
   - **Checks:** the manifest records that the video stream hashes the same as the original (footage unchanged), that the file decodes, and that the caption track is there.
   - **Docs:** a fixture recipe in `platform-testing/references/platform-steps.md` §"Captioned recording"; `evidence-video.md` §"Device recordings"; the evidence-capture platform table.
+- **`achilles-device-unlock`: unlock a locked Android test device with the PIN from the project's `.env`.** A real
+  phone locks itself when idle, which until now left every platform run and inspection `BLOCKED`. The command reads
+  the PIN from the variable the app context names (default `ANDROID_UNLOCK_PIN`; environment first, then `.env`),
+  wakes the device, swipes up from mid-screen (clear of an under-display fingerprint reader, which would open the
+  fingerprint prompt instead of the PIN pad) and types the PIN over adb, on adb's stdin, never on a command line. The PIN never goes through
+  Appium, so no WebDriver request or server log carries it, and it is never printed. A run calls it from the
+  fixture's `session.onSessionStarted` (platform-steps.md §"Fixture options"); an inspection calls it before `open`
+  (platform-inspection-protocol.md §3.5). Exit codes: 0 unlocked, 1 still locked, 2 usage, 3 no adb, device or PIN;
+  `--check` reports the state. iOS passcodes stay a person's job.
+- **`achilles-device-unlock` types the PIN at most once, and never when the swipe unlocks.** It swipes to the PIN pad first and retries only the swipe when the pad did not come up (read from `uiautomator dump`), so a wrong PIN counts as one failed attempt toward the device's lockout; a swipe that unlocks the device on its own types nothing, so the PIN cannot land in the launcher. The pad is read with `uiautomator dump`, except with `--no-ui-dump` (one swipe, then the PIN once), which the documented `onSessionStarted` hook uses because the running session's UiAutomator2 holds the device's one UiAutomation connection. That hook passes `--serial` only when `ANDROID_SERIAL` is set (a bare `--serial` exited 2; an exported empty `ANDROID_SERIAL` now counts as unset), and a test runs the recipe as written against the fake adb. A failed swipe exits 3 (environment). The inspector, author and reviewer may run it on platform targets; the README and the site list it.
+- **Documented calls of Achilles commands run the local one: `npx --no-install achilles-…`.** None of the command names is a package on npm, so a plain `npx achilles-video` in a project without Achilles installed would fetch and run whatever package of that name someone publishes. Every call in the README, the site, the skills, the agent definitions, the harness docs and the CLIs' usage comments now carries `--no-install`; a test keeps it so.
 
 ### Fixed
 

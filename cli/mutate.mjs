@@ -4,13 +4,13 @@
 //
 // Consumers reach this through the `achilles-mutate` bin:
 //
-//   npx achilles-mutate                          # uses .achilles/mutations.mjs
-//   npx achilles-mutate --config path/to/muts.mjs
-//   npx achilles-mutate --only pills-hidden      # one mutation, for iterating
-//   npx achilles-mutate --only a,b,c             # the mutants a fix touched, after a fix cycle
-//   npx achilles-mutate --calibrate              # prove the applied-checks discriminate
-//   npx achilles-mutate --repeat 3               # flake control: owner must fail 2 of 3
-//   npx achilles-mutate --concurrency 4          # run mutations in parallel
+//   npx --no-install achilles-mutate                          # uses .achilles/mutations.mjs
+//   npx --no-install achilles-mutate --config path/to/muts.mjs
+//   npx --no-install achilles-mutate --only pills-hidden      # one mutation, for iterating
+//   npx --no-install achilles-mutate --only a,b,c             # the mutants a fix touched, after a fix cycle
+//   npx --no-install achilles-mutate --calibrate              # prove the applied-checks discriminate
+//   npx --no-install achilles-mutate --repeat 3               # flake control: owner must fail 2 of 3
+//   npx --no-install achilles-mutate --concurrency 4          # run mutations in parallel
 //
 // WHY THIS EXISTS. A green suite proves nothing until you have seen it go red
 // for the right reason. Mutation testing injects the broken state an acceptance

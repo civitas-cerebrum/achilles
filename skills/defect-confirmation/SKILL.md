@@ -49,7 +49,7 @@ with what is missing. Do not fill the gap from the suite.
    network request and response, the downloaded file.
 5. **Record the reproduction when the verdict is `bug` and the defect shows in the UI** (no other
    verdict gets a recording), with a storyboard played
-   by `npx achilles-video` (format and quality bar:
+   by `npx --no-install achilles-video` (format and quality bar:
    [`../evidence-capture/references/evidence-video.md`](../evidence-capture/references/evidence-video.md)).
    Write `<run dir>/<defect-id>.video.json`: an off-camera login, one captioned step per reproduction
    step (the same steps as your return), an evidence page with the decisive text highlighted, and the

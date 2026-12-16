@@ -4,9 +4,9 @@ A reproduction video shows a developer with no context what was done, what happe
 have happened, at a pace they can follow. One storyboard file describes it, and one command plays it:
 
 ```
-npx achilles-video <storyboard.json>            # record: <name>.webm, <name>.mp4, <name>.json
-npx achilles-video <storyboard.json> --check    # validate only
-npx achilles-video <storyboard.json> --headed   # watch it while it records
+npx --no-install achilles-video <storyboard.json>            # record: <name>.webm, <name>.mp4, <name>.json
+npx --no-install achilles-video <storyboard.json> --check    # validate only
+npx --no-install achilles-video <storyboard.json> --headed   # watch it while it records
 ```
 
 The format is [`schemas/evidence-video.schema.json`](../../../schemas/evidence-video.schema.json); an
