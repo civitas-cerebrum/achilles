@@ -30,7 +30,7 @@ export function runSpec({ root, runner = DEFAULT_RUNNER, target, repeat = 1, tim
   const cmd = `${runner} ${shq(target)} --reporter=json${repeat > 1 ? ` --repeat-each=${repeat}` : ''}`;
   const limitMs = timeoutMs * Math.max(1, repeat);
   // the supervisor ends by itself after the timeout and the grace period; this bound only covers a supervisor that hangs
-  const r = spawnSync(process.execPath, [SUPERVISOR, JSON.stringify({ cmd, cwd: root, timeoutMs: limitMs, graceMs, ...files })], { encoding: 'utf8', timeout: limitMs + graceMs + 60000, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: out, PLAYWRIGHT_JSON_OUTPUT_FILE: out, FORCE_COLOR: '0' } });
+  const r = spawnSync(process.execPath, [SUPERVISOR, JSON.stringify({ cmd, cwd: root, timeoutMs: limitMs, graceMs, caller: process.pid, ...files })], { encoding: 'utf8', timeout: limitMs + graceMs + 60000, killSignal: 'SIGKILL', env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: out, PLAYWRIGHT_JSON_OUTPUT_FILE: out, FORCE_COLOR: '0' } });
   const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
   let st = null;
   try { st = JSON.parse(read(files.status)); } catch { /* reported below */ }

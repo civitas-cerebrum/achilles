@@ -241,3 +241,17 @@ test('a SIGKILL to the caller\'s whole group still stops the run gracefully: its
     assert.ok(await until(() => inGroup() === 0, 5000), 'nothing of the run is left');
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test('a watchdog whose supervisor died before it looked still stops the run', { skip: !POSIX && 'process groups are POSIX', timeout: 60000 }, async () => {
+  const root = project();
+  const mark = path.join(root, 'mark');
+  try {
+    // the supervisor named itself as the parent and is gone: the leader has another parent from its first moment
+    const gone = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout;
+    const cmd = `${RUNNER} '${SPEC}' --reporter=json`;
+    const leader = spawn(process.execPath, [path.join(REPO, 'cli/lib/compliance-refactor/run-group.mjs'), JSON.stringify({ cmd, cwd: root, graceMs: 20000, stdout: path.join(root, 'out.txt'), stderr: path.join(root, 'err.txt'), parent: Number(gone) })], { detached: true, stdio: 'ignore', env: { ...process.env, FAKE_HANG: 'full', FAKE_MARK: mark, PLAYWRIGHT_JSON_OUTPUT_NAME: path.join(root, 'report.json') } });
+    leader.unref();
+    assert.ok(await until(() => marks(mark) === 'teardown\n', 15000), 'the teardown ran');
+    assert.ok(await until(() => !alive(leader.pid), 5000), 'the watchdog is gone too');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

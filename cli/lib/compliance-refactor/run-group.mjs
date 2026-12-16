@@ -3,17 +3,18 @@
 // SIGKILL to that whole group (a tool timeout, a task stopped) ends the supervisor with its timer; the leader is then
 // orphaned, notices, and stops the run as the supervisor would have: SIGINT to the group, so the teardown runs, and
 // SIGKILL after the grace period. It ignores the group's SIGINT itself and is ended by the group's SIGKILL.
-// Called as: node run-group.mjs <json { cmd, cwd, graceMs, stdout, stderr }>
+// Called as: node run-group.mjs <json { cmd, cwd, graceMs, stdout, stderr, parent }>
 import { spawn, spawnSync } from 'node:child_process';
-import { openSync } from 'node:fs';
+import { appendFileSync, openSync } from 'node:fs';
 import os from 'node:os';
 
-const { cmd, cwd, graceMs, stdout, stderr } = JSON.parse(process.argv[2]);
+const { cmd, cwd, graceMs, stdout, stderr, parent } = JSON.parse(process.argv[2]);
 const POSIX = process.platform !== 'win32';
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => { /* the group's signal is for the command */ });
 const child = spawn(cmd, { cwd, shell: true, stdio: ['ignore', openSync(stdout, 'a'), openSync(stderr, 'a')], env: process.env });
 
-const parent = process.ppid;
+// the parent is the pid the supervisor gave, not the ppid read here: a supervisor that died before this line ran
+// would already have left this process with another parent
 let orphaned = false;
 /** Is any process but the leader left in its group? (`ps` runs in the group too and is not counted) */
 const othersInGroup = () => {
@@ -30,7 +31,7 @@ if (POSIX) {
     setTimeout(() => group('SIGKILL'), graceMs);
   }, 500);
 }
-child.on('error', (e) => { process.stderr.write(String(e && e.message)); process.exit(127); });
+child.on('error', (e) => { appendFileSync(stderr, String(e && e.message)); process.exit(127); });
 child.on('exit', (code, signal) => {
   // orphaned, nobody else watches what the command left behind (a worker still in its teardown): the leader stays
   // until the group holds nothing but itself, or the grace period is over and the group's SIGKILL ends it with them

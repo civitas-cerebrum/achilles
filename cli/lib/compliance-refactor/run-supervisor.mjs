@@ -6,19 +6,19 @@
 // the caller's process group, the run is not); and this process stops the run if its own caller goes away.
 // The outcome goes to a status file, so the command's own exit code is never mistaken for it:
 //   { exit, signal, timedOut, stopped, killed, graceMs }
-// Called as: node run-supervisor.mjs <json { cmd, cwd, timeoutMs, graceMs, status, stdout, stderr }>
+// Called as: node run-supervisor.mjs <json { cmd, cwd, timeoutMs, graceMs, status, stdout, stderr, caller }>
 import { spawn } from 'node:child_process';
 import { openSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-const { cmd, cwd, timeoutMs, graceMs, status, stdout, stderr } = JSON.parse(process.argv[2]);
+const { cmd, cwd, timeoutMs, graceMs, status, stdout, stderr, caller } = JSON.parse(process.argv[2]);
 const POSIX = process.platform !== 'win32';
 const LEADER = fileURLToPath(new URL('./run-group.mjs', import.meta.url));
 // the command's output goes to files: a process left behind holding a pipe could never keep the caller waiting
 writeFileSync(stdout, ''); writeFileSync(stderr, '');
 // (on Windows, which has no process groups, the command runs as before: the shell itself, ended at the limit)
 const child = POSIX
-  ? spawn(process.execPath, [LEADER, JSON.stringify({ cmd, cwd, graceMs, stdout, stderr })], { detached: true, stdio: 'ignore', env: process.env })
+  ? spawn(process.execPath, [LEADER, JSON.stringify({ cmd, cwd, graceMs, stdout, stderr, parent: process.pid })], { detached: true, stdio: 'ignore', env: process.env })
   : spawn(cmd, { cwd, shell: true, stdio: ['ignore', openSync(stdout, 'a'), openSync(stderr, 'a')], env: process.env });
 
 let timedOut = false; let stopped = false; let killed = false; let exited = null;
@@ -44,7 +44,6 @@ const stop = () => {
 const timer = setTimeout(() => { timedOut = true; stop(); }, timeoutMs);
 for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, stop);
 // the caller is gone (killed, or ended without waiting): nobody reads the run any more, stop it
-const caller = process.ppid;
 const watch = setInterval(() => { if (process.ppid !== caller) stop(); }, 500);
 
 child.on('error', (e) => { exited = { code: null, signal: null }; writeFileSync(stderr, String(e && e.message)); clearTimeout(timer); clearInterval(watch); finish(); });
