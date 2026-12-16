@@ -88,7 +88,7 @@ npx --no-install achilles-caption <captions.json> --check            # validate 
   step's caption as it starts it (recipe:
   [`../../platform-testing/references/platform-steps.md`](../../platform-testing/references/platform-steps.md)
   §"Captioned recording").
-- **What it writes:** a `.vtt` sidecar, and a `.captioned.mp4` that copies the recording's streams and adds
+- **What it writes:** a `.vtt` sidecar, and a `.captioned.mp4` that copies the recording's video and audio (not its data streams) and adds
   a default caption track. Players and trackers that show caption tracks show them; the `.vtt` is for
   the rest.
 - **Footage unchanged, checked:** the manifest's `checks.footageUnchanged` compares a hash of the video

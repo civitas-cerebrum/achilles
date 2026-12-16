@@ -14,7 +14,9 @@
 //
 // WHAT IT WRITES (next to the recording, or in --out):
 //   <name>.vtt            the captions as WebVTT, for players and trackers that take a sidecar file;
-//   <name>.captioned.mp4  the recording's streams copied unchanged plus a default caption track (mov_text);
+//   <name>.captioned.mp4  the recording's video and audio copied unchanged (a data stream, such as the metadata
+//                         track Android's screenrecord adds, cannot go into an mp4 and is left out) plus a
+//                         default caption track (mov_text);
 //   <name>.captions.json  the manifest: the cues, the recording's duration, the decode check, and the
 //                         footage check (the video stream of the captioned file hashes the same as the
 //                         original's, so not a frame was changed).
@@ -81,7 +83,7 @@ export function buildCues(c, durationMs) {
  */
 export function layoutCues(c, durationMs) {
   const closingMs = c.closingMs ?? 4000;
-  // numbering as achilles-video does it: a caption that does not start with "Step" gets the next number
+  // numbering: a caption that does not start with "Step" gets "Step N:", N counting the distinct captions so far
   let n = 0; let prev;
   const steps = [];
   for (const s of c.steps) {
@@ -119,8 +121,10 @@ const stamp = (ms) => {
 };
 /** The cues as a WebVTT document. */
 export function toVtt(cues) {
-  // a blank line ends a cue in WebVTT, so the text never carries one
-  return `WEBVTT\n\n${cues.map((q, i) => `${i + 1}\n${stamp(q.startMs)} --> ${stamp(q.endMs)}\n${cleanText(q.text).replace(/-->/g, '->')}\n`).join('\n')}`;
+  // a blank line ends a cue in WebVTT, so the text never carries one; '<' opens a tag and '&' an entity, so both are
+  // escaped (and '>', which also keeps a '-->' in the text from reading as a timing line)
+  const escape = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `WEBVTT\n\n${cues.map((q, i) => `${i + 1}\n${stamp(q.startMs)} --> ${stamp(q.endMs)}\n${escape(cleanText(q.text))}\n`).join('\n')}`;
 }
 
 function ffmpegBinary() {
