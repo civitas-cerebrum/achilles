@@ -27,6 +27,7 @@ const CASES = [
   ['a raw count of 0', "await expect(page.locator('#dialog')).toHaveCount(0);"],
   ['a Steps count of 0', "await steps.expect('dialog', 'P').count.toBe(0);"],
   ['verifyCount exactly 0', "await steps.verifyCount('dialog', 'P', { exactly: 0 });"],
+  ['a polled count of 0', "await expect.poll(() => page.locator('#dialog').count()).toBe(0);"],
 ];
 const SPEC_TEXT = `import { test, expect } from './fixtures/base';\nconst HTML = ${JSON.stringify(HTML)};\n${CASES.map(([title, body], i) => `test('ZERO-000${i + 1} · ${title}', async ({ page, steps }) => {\n  await page.setContent(HTML);\n  await page.click('#close');\n  ${body}\n});\n`).join('')}`;
 
@@ -47,6 +48,16 @@ test('a retrying count-0 check is seeded with a count nothing reaches', () => {
   try {
     const r = recordOf(root);
     assert.deepEqual(r.tests.map((t) => t.entries.find((e) => e.type === 'check').bite.text), Array(CASES.length).fill('Number.MAX_SAFE_INTEGER'));
+    // a negated count-0 check may be a wait and is not seeded; a count read once keeps the seed one more
+    const more = project(`import { test, expect } from './fixtures/base';
+test('ZERO-0101 · negated', async ({ page }) => { await expect(page.locator('#dialog')).not.toHaveCount(0); });
+test('ZERO-0102 · negated matcher', async ({ steps }) => { await steps.expect('dialog', 'P').count.not.toBe(0); });
+test('ZERO-0103 · read once', async ({ page }) => { expect(await page.locator('#dialog').count()).toBe(0); });
+`);
+    try {
+      const b = recordOf(more).tests.map((t) => t.entries.find((e) => e.type === 'check').bite);
+      assert.deepEqual([b[0], b[1], b[2] && b[2].text], [undefined, undefined, '1']);
+    } finally { rmSync(more, { recursive: true, force: true }); }
     // a count of 2 keeps its seed one more
     const two = project(SPEC_TEXT.replace("toHaveCount(0)", 'toHaveCount(2)'));
     try { assert.equal(recordOf(two).tests[0].entries.find((e) => e.type === 'check').bite.text, '3'); } finally { rmSync(two, { recursive: true, force: true }); }

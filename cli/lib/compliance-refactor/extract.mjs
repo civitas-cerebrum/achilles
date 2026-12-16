@@ -985,6 +985,8 @@ export class Extractor {
       }
       if (fam === 'count' || (fam === 'texts' && matcher === 'toHaveLength')) {
         const ops = { toBe: '==', toEqual: '==', toStrictEqual: '==', toHaveLength: '==', toBeGreaterThan: '>', toBeGreaterThanOrEqual: '>=', toBeLessThan: '<', toBeLessThanOrEqual: '<=' };
+        // a polled count of 0 retries too: a closing element still counts 1 for a while
+        if (e.poll && ops[matcher] === '==' && litv === 0) { this.check(cx, node, { family: 'count', target: t, expected: '0', strength: 3, negated: e.not, guards, ref: s.ref }, this.zeroCountSeed(node.arguments[0])); return L(undefined); }
         if (ops[matcher] && typeof litv === 'number') { count(t, ops[matcher], litv, s.ref); return L(undefined); }
       }
       if (fam.startsWith('state:') && (exact || matcher === 'toBeTruthy' || matcher === 'toBeFalsy')) {
