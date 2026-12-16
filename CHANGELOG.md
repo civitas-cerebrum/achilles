@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor compare` takes one claim per old check.** Where a test had two identical old checks (the same unreadable check after each of two steps), both took the first `checks` claim that named them: the second found its claimed counterparts already used and was refused. Each claim now answers for one old check in a test, so two identical old checks take two claims, and a claim may name the old check's `line` to say which. This changes what an existing claims file covers: one claim no longer answers for every repetition of a check, so the second gets `claim-refused` ("needs its own claim") until it has its own; `audit`, which compares done specs again, shows it. A claim that answers no old check (an extra one, a wrong or repeated `line`) is now reported unused, and an unused `added` action claim is no longer reported as `action undefined` or hidden by a used one.
+
 ## 0.2.9 — 2026-12-15
 
 ### Fixed
