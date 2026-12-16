@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor prove` proves a check that a closing element is gone.** A retrying check that an element's count is 0 (`expect(loc).toHaveCount(0)`, `steps.expect(el, page).count.toBe(0)`, `verifyCount(…, { exactly: 0 })`), typically a dialog closing, was seeded with a count of 1, which passes at once while the dialog is still closing: the check "survived" unless the test waited for the close first. It is now seeded with a count nothing reaches (`Number.MAX_SAFE_INTEGER`, which element-interactions accepts), so it fails at the check. Other counts keep the seed one more.
+
 ## 0.2.9 — 2026-12-15
 
 ### Fixed
