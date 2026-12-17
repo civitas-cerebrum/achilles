@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`compliance-refactor` reads a refactored check as the same check where only its recording changed** (`cli/lib/compliance-refactor/extract.mjs`, `compare.mjs`).
+  - **Why:** a suite's close audit, run read-only over 31 refactored spec files, found 411 new problems under 0.2.10 where 0.2.8 found none beyond the known ones. Most came from #147: a helper's check is written with the caller's names (`list.rows[0].employee_id toBe(employee.id)`), so a refactor that inlines the helper and keeps its parameter names as locals (`served.rows[0].employee_id toBe(passed.id)`) read as a dropped check and an added one. Since 0.2.9 follows callbacks, the checks inside nested `withAppApi` bodies are compared too, and a check a refactor reaches another way (`probe.status` of a helper given `await api.get(PATH)`; `reads.list.status` of a helper that returns the answers) read as dropped.
+  - **How:** each check also records the helper's own names, and a check with no partner as recorded is read with them when that pairs it. Each check also records its values as the calls that made them (a method call names its receiver, so the session that asked is part of it; a helper's parameter is read as the caller's argument; the page and the steps object by kind), and a check with no partner is paired by that reading: same value, same matcher, same expected value. A check whose expected value, path or session changed is still reported, and a claim that names a check is read as written.
+  - **Undeclared branch:** a call the reader stops in (a client's recursive `maskSecrets`) is no branch of the planned piece that reaches it, unless the recursion performs an action: a retry that calls itself is still reported.
+  - **Effect on the audit:** 558 problems under 0.2.10 over the 31 files, 209 now; 0.2.8 found 147. What is left shows refactors that need claims (tests split, reads merged, API checks moved before the other session's page) and checks inside nested callbacks, which 0.2.8 did not compare.
+  - **Known limits:** a value held in a `let` that is reassigned between checks keeps its name, so a check of it pairs only as recorded.
+
 ## 0.2.11 — 2026-12-17
 
 ### Added

@@ -400,6 +400,18 @@ test('compare: with the plan, a helper the plan lacks, a single-use helper and a
   assert.equal(cmp(BEFORE, branchy, { plan: plan([{ kind: 'verb', name: 'maybePay', holds: 'branch' }]) }, files).ok, true);
 });
 
+test('compare: a recursive helper the reader stops in is no branch of the piece, unless the recursion performs an action', () => {
+  // a client's recursive masking under a planned verb (the suite's `maskSecrets` inside its api client)
+  const files = { 'tests/e2e/flows/cart.ts': `function mask(o) {\n  for (const k of Object.keys(o)) if (o[k] && typeof o[k] === 'object') mask(o[k]);\n  return o;\n}\nexport async function payMasked(steps) {\n  mask({ a: { b: 1 } });\n  await steps.click('pay', 'CartPage');\n}\nexport async function payRetry(steps, n = 2) {\n  await steps.click('pay', 'CartPage');\n  if (n > 0 && await steps.isVisible('banner', 'CartPage')) return payRetry(steps, n - 1);\n}\n` };
+  const using = (name) => `import { test } from './fixtures/base';\nimport { ${name} } from './flows/cart';\n${T(`  await steps.navigateTo('/cart');\n  await steps.fill('coupon', 'CartPage', 'SAVE10');\n  await ${name}(steps);\n${GOOD}`)}`;
+  const plan = (name) => ({ plan: { shared: [{ kind: 'verb', name, holds: null }] } });
+  const masked = cmp(BEFORE, using('payMasked'), plan('payMasked'), files);
+  assert.ok(record(using('payMasked'), files).tests[0].entries.some((e) => /not followed/.test(e.text) && e.guards.length), 'the masking is recorded as a guarded call the reader stopped in');
+  assert.equal(masked.ok, true, JSON.stringify(masked.problems));
+  // a retry that calls itself is a branch the plan must declare, though its own recursion is where the reader stops
+  assert.deepEqual(kinds(cmp(BEFORE, using('payRetry'), plan('payRetry'), files)), ['undeclared-branch']);
+});
+
 // ── the ledger and the plan ──
 
 const SPEC = (n, extra = '') => `${HEAD}test('CRT-000${n} · t${n}', async ({ page }) => {\n  await page.goto('/cart');\n  await page.locator('[data-testid="coupon"]').fill('C${n}');\n  await page.locator('#pay').click();\n${extra}  await expect(page.locator('[data-testid="total"]')).toHaveText('${n}');\n});\n`;
