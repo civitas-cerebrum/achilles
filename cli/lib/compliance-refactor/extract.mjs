@@ -108,15 +108,40 @@ class Scope {
   get(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.vars.get(name); return undefined; }
   has(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return true; return false; }
   set(name, v) { this.vars.set(name, v); }
-  assign(name, v) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); return; } this.vars.set(name, v); }
+  assign(name, v, text) {
+    for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); (s.bound || (s.bound = new Map())).set(name, text ?? ''); return; }
+    this.vars.set(name, v);
+  }
+  /** Record that a name declared here was given this name or property chain (`const res = r2`). */
+  bindText(name, text) { (this.bound || (this.bound = new Map())).set(name, text); }
+  /**
+   * What a name was last given as written: the chain it was declared or assigned as, '' where an assignment gave it
+   * something else; undefined where nothing was recorded (a declaration from a call).
+   */
+  boundTo(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.bound ? s.bound.get(name) : undefined; return undefined; }
   /** The caller's text for a parameter (set when a helper is called with an expression), where `name` is that parameter. */
   alias(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.aliases ? s.aliases.get(name) : undefined; return undefined; }
+  /** The argument a helper's parameter was given at a direct call (its node and the caller's context), if it was. */
+  given(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.givenArgs ? s.givenArgs.get(name) : undefined; return undefined; }
   aliasNames() {
     if (this.names !== undefined && this.namesAt === (this.aliases ? this.aliases.size : 0)) return this.names;
     const out = this.parent ? [...this.parent.aliasNames()] : [];
     if (this.aliases) out.push(...this.aliases.keys());
     this.namesAt = this.aliases ? this.aliases.size : 0;
     return (this.names = out);
+  }
+  /**
+   * Each parameter name in effect with the caller's text that replaced it, longest text first, as a pattern that finds
+   * that text where it stands as a whole: to read an entry back with the helper's own names (`plainOf`).
+   */
+  aliasPairs() {
+    const names = this.aliasNames();
+    if (this.pairsOf === names) return this.pairs;
+    const pairs = [...new Set(names)].map((n) => [n, this.alias(n)]).filter(([, t]) => t !== undefined)
+      .sort((x, y) => y[1].length - x[1].length)
+      .map(([n, t]) => [n, new RegExp(`(?<![\\w$.])${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'g')]);
+    this.pairsOf = names;
+    return (this.pairs = pairs);
   }
   /** The element read a variable was declared from (`const v = (await el.textContent()) ?? ''`), where `name` is it. */
   origin(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.origins ? s.origins.get(name) : undefined; return undefined; }
@@ -161,6 +186,35 @@ function isChain(n) {
  * declared name, a label) or anything inside a nested function (whose own parameters may shadow it). A shorthand
  * property's value comes with `shorthand` set, so it can be written out as `key: value`.
  */
+/** The fields of an entry that carry source text, so a parameter written as the caller's text. */
+const PLAIN_FIELDS = ['text', 'target', 'expected', 'value'];
+/** `{ a: x, b: y }.a` written as `x` (a reading that went through an object the code builds and reads at once). */
+function picks(text) {
+  const re = /\{ ([^{}]*) \}\.([A-Za-z_$][\w$]*)/;
+  for (let n = 0; n < 64; n++) {
+    const m = re.exec(text);
+    if (!m) return text;
+    const pairs = m[1].split(', ').map((p) => /^([\w$]+): (.+)$/.exec(p));
+    const hit = pairs.every(Boolean) && pairs.find((p) => p[1] === m[2]);
+    if (!hit) return text;
+    text = text.slice(0, m.index) + hit[2] + text.slice(m.index + m[0].length);
+  }
+  return text;
+}
+
+/**
+ * The actions that change nothing the application keeps (a value read after one of them was read after the same
+ * state): a read, a navigation, a pointer or focus move, a wait.
+ */
+const READS = /^(requestGet|requestHead|navigateTo|refresh|backOrForward|hover|focus|blur|scroll\w*|wait\w*|mouse\.move|screenshot)$/;
+/** A call the reader did not follow, by a name that writes (`api.post`, `request.delete`, `client.updateUser`). */
+const WRITE_CALL = /^call:(?:[\w$.]*\.)?(post|put|patch|delete|del|create|update|remove|send|submit|save|upload|approve|reject|activate|deactivate|reset|clear|set)(?![a-z])/;
+
+/** Does this entry change the application's state (an action that is not a read, or a call not followed by a name that writes)? */
+function isWrite(e) {
+  if (e.type === 'action') return !READS.test(e.kind || '');
+  return e.type === 'opaque' && WRITE_CALL.test(e.text);
+}
 const FUNCTION_NODES = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration', 'ObjectMethod', 'ClassMethod', 'ClassPrivateMethod']);
 function variableRefs(node, out = [], parent = null, key = null) {
   if (!node || typeof node !== 'object') return out;
@@ -197,6 +251,7 @@ export class Extractor {
     this.read = (rel) => { if (!seen.has(rel)) seen.set(rel, read(rel) ?? null); return seen.get(rel); };
     this.parser = parserFor(root);
     this.modules = new Map();
+    this.results = new WeakMap(); // a call node → the value it gave last (`prov`)
     this.repositoryPath = repository;
     this.helperHomes = new Map();
     this.repo = undefined;
@@ -358,6 +413,45 @@ export class Extractor {
     if (!own || e.guards.length || cx.mod.rel !== cx.spec || !e.bite || e.bite.start === undefined) delete e.bite;
     else e.bite = { ...e.bite, line: node.loc.start.line, endLine: node.loc.end.line };
     delete e.sync;
+    // where a parameter was written as the caller's text, the entry as the helper itself writes it: the comparison
+    // falls back to it when the caller's text finds no partner (a refactor that names the value as the helper did)
+    const pairs = cx.scope ? cx.scope.aliasPairs() : [];
+    if (pairs.length) {
+      const plain = {}; const of = {};
+      for (const f of PLAIN_FIELDS) {
+        if (typeof e[f] !== 'string') continue;
+        let v = e[f];
+        for (const [name, re] of pairs) v = v.replace(re, () => { of[name] = cx.scope.alias(name); return name; });
+        if (v !== e[f]) plain[f] = v;
+      }
+      // and which caller's text each of those names stood for
+      if (Object.keys(plain).length) { e.plain = plain; e.aliasOf = of; }
+    }
+    // the other names in scope that hold the very value a name of the entry holds (`const res = r2`: `res` is `r2`):
+    // a reading with a helper's names pairs a check only where the name stands for what the helper was given
+    if (e.type === 'check' && cx.scope) {
+      const twins = {}; const rebound = {};
+      for (const name of new Set(String(e.text).match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) || [])) {
+        const to = cx.scope.boundTo(name);
+        if (to !== undefined) rebound[name] = to;
+        const v = cx.scope.has(name) ? cx.scope.get(name) : undefined;
+        if (!v || typeof v !== 'object' || isStatic(v)) continue;
+        const same = [];
+        for (let s = cx.scope; s; s = s.parent) for (const [k, x] of s.vars) if (x === v && k !== name && !same.includes(k)) same.push(k);
+        if (same.length) twins[name] = same;
+      }
+      if (Object.keys(twins).length) e.twins = twins;
+      if (Object.keys(rebound).length) e.rebound = rebound;
+    }
+    // the writes so far (any action or call the reader did not follow but a read), and the last: what a value read
+    // later was read after
+    // (as the writes so far, each with how often, in no order: which writes the state a later read saw had been through)
+    if (isWrite(e)) {
+      const w = e.type === 'opaque' ? e.text : [e.kind, e.target, e.value].filter((x) => x !== null && x !== undefined && x !== '').join(' ');
+      const seen = cx.out.writesOf || (cx.out.writesOf = new Map());
+      seen.set(w, (seen.get(w) || 0) + 1);
+      cx.out.lastWrite = [...seen].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([t, n]) => (n > 1 ? `${t} ×${n}` : t)).join('; ');
+    }
     cx.out.push(e);
   }
 
@@ -462,8 +556,15 @@ export class Extractor {
       case 'AssignmentExpression': {
         const v = this.ev(node.right, cx);
         const left = unwrap(node.left);
-        if (left.type === 'Identifier') cx.scope.assign(left.name, cx.mod.assigned.has(left.name) ? U(left.name) : v);
-        else if (left.type === 'ArrayPattern' || left.type === 'ObjectPattern') for (const name of patternNames(left)) cx.scope.assign(name, U(name));
+        // what the name was last given, as written (`[row, employee] = [served.rows[1], other]`): a reading with a
+        // helper's names pairs a check of a reassigned name only where that is what the helper was given
+        const right = unwrap(node.right);
+        if (left.type === 'Identifier') cx.scope.assign(left.name, cx.mod.assigned.has(left.name) ? U(left.name) : v, node.operator === '=' && isChain(right) ? this.src(cx, right) : '');
+        else if (left.type === 'ArrayPattern' || left.type === 'ObjectPattern') {
+          const byPlace = left.type === 'ArrayPattern' && right.type === 'ArrayExpression' && node.operator === '=';
+          left.elements && byPlace && left.elements.forEach((el, i) => { const r = unwrap(right.elements[i]); if (el && el.type === 'Identifier' && r && r.type !== 'SpreadElement') cx.scope.assign(el.name, U(el.name), isChain(r) ? this.src(cx, r) : ''); });
+          for (const name of patternNames(left)) if (!byPlace || !left.elements.some((el) => el && el.type === 'Identifier' && el.name === name)) cx.scope.assign(name, U(name));
+        }
         else if (isMember(left)) { const o = this.ev(left.object, cx); const k = propName(left); if (k !== null && o.t === 'inst') o.fields.set(k, v); else if (k !== null && o.t === 'obj') o.props.set(k, v); }
         return v;
       }
@@ -558,7 +659,7 @@ export class Extractor {
     // (through another module or a callback) stays bounded
     const reentries = cx.stack.filter((n, i) => cx.stack.indexOf(n) < i).length;
     if (cx.stack.length >= MAX_DEPTH || (again && (!freshCallback || reentries >= 2))) {
-      this.push(cx, { type: 'opaque', text: `call:${label || 'function'} (not followed: too deep or recursive)` }, node);
+      this.push(cx, { type: 'opaque', text: `call:${label || 'function'} (not followed: too deep or recursive)`, ...(again && cx.stack.length < MAX_DEPTH ? { recursive: true } : {}) }, node);
       return U(label || 'call');
     }
     const scope = new Scope(f.scope);
@@ -575,6 +676,8 @@ export class Extractor {
       const v = args[i]; const an = unwrap(argNodes[i]);
       // after a spread the arguments no longer line up with the parameters
       if (spreadAt >= 0 && spreadAt <= i) return;
+      // what the caller handed in, for the reading of the helper's checks as their values were made (`prov`)
+      if (p.type === 'Identifier' && an && !(v && ['page', 'steps'].includes(v.t)) && !reassigns(f.node, p.name)) (scope.givenArgs || (scope.givenArgs = new Map())).set(p.name, { node: an, cx: { ...cx, record: false } });
       if (p.type !== 'Identifier' || !an || !isChain(an) || !v || isStatic(v) || ['fn', 'loc', 'page', 'steps', 'stepsEl', 'inst', 'cls'].includes(v.t) || reassigns(f.node, p.name)) return;
       const text = this.src(cx, an);
       if (text !== p.name) (scope.aliases || (scope.aliases = new Map())).set(p.name, text);
@@ -630,6 +733,12 @@ export class Extractor {
           let v;
           try { v = d.init ? this.ev(d.init, cx) : L(undefined); } finally { if (floating) cx.pos.floating = false; }
           this.bind(d.id, v, cx);
+          // the name or property chain each name was declared as (`let [row, employee] = [served.rows[0], passed]`)
+          const init = unwrap(d.init);
+          if (init && d.id.type === 'Identifier' && isChain(init)) cx.scope.bindText(d.id.name, this.src(cx, init));
+          if (init && d.id.type === 'ArrayPattern' && init.type === 'ArrayExpression') d.id.elements.forEach((el, i) => { const r = unwrap(init.elements[i]); if (el && el.type === 'Identifier' && r && isChain(r)) cx.scope.bindText(el.name, this.src(cx, r)); });
+          // (`const { lastName } = profile`: `lastName` is `profile.lastName`)
+          if (init && d.id.type === 'ObjectPattern' && isChain(init)) for (const pr of d.id.properties) if (pr.type === 'ObjectProperty' && !pr.computed && pr.value.type === 'Identifier') cx.scope.bindText(pr.value.name, `${this.src(cx, init)}.${propKeyOf(pr)}`);
           // a variable declared from an element read remembers it (and when it was read): a check against it is circular
           if (st.kind === 'const' && d.id.type === 'Identifier' && d.init) {
             const o = this.readOrigin(cx, d.init);
@@ -682,7 +791,114 @@ export class Extractor {
 
   // ── calls ──
 
+  /** A call's value, which remembers the call that made it (see `prov`). */
   call(node, cx) {
+    const v = this.callValue(node, cx);
+    if (v && typeof v === 'object' && v.t !== 'fn' && v.t !== 'class' && !isStatic(v) && !(v.t === 'member' && this.madeOf(v.obj))) {
+      // the call that made it: a helper function that returns what a call inside it made passes that one on, but a
+      // method call is the value of its receiver's (`api.get(path)` is the answer of that api's session, whatever its
+      // client calls inside)
+      const callee = unwrap(node.callee);
+      const method = isMember(callee) && !['then', 'catch', 'finally'].includes(propName(callee));
+      if (!v.made || method) {
+        // the values the test's own calls made, in the order made, by the call as written: two calls written alike
+        // (`tdms.employee()` twice) made two values, told apart by their order (`origin`)
+        // (only the test's own calls: a helper's are its own, and numbering them would cost a reading of each)
+        const made = cx.out && cx.via.length === 0 && cx.mod.rel === cx.spec ? cx.out.madeBy || (cx.out.madeBy = new Map()) : null;
+        const key = this.src(cx, node);
+        const group = made ? made.get(key) || made.set(key, []).get(key) : null;
+        if (group) group.push(v);
+        v.made = { node, cx: { ...cx, record: false }, at: cx.out ? cx.out.lastWrite || '' : '', group, seq: (this.madeSeq = (this.madeSeq || 0) + 1) };
+        delete v.origin;
+      }
+      this.results.set(node, v);
+    }
+    return v;
+  }
+
+  /**
+   * An expression as its values were made: a name or a property chain whose value a call made is written as that call
+   * (`probe` given `await api.get(HIRES_PATH)`, and `reads.list` of a helper that returned `{ list }`, are both
+   * `api.get("/api/hires")`), a constant as its value; the rest as written. The comparison falls back to it for a
+   * check whose subject a refactor reaches another way: the same value checked the same way is the same check.
+   */
+  prov(cx, node, depth = 0) {
+    node = unwrap(node);
+    if (!node) return '?';
+    if (depth > 24) return this.src(cx, node);
+    if (node.type === 'AwaitExpression') return this.prov(cx, node.argument, depth + 1);
+    if (node.type === 'Identifier' || (isMember(node) && (!node.computed || unwrap(node.property).type !== 'PrivateName'))) {
+      let v = null;
+      try { v = this.ev(node, { ...cx, record: false }); } catch { v = null; }
+      if (v && isStatic(v)) return JSON.stringify(toJs(v));
+      // the page and the steps object are the test's own, however the test reaches them (`steps`, `view.steps`)
+      if (v && (v.t === 'page' || v.t === 'steps')) return v.t;
+      const o = v && this.made(v, depth + 1);
+      if (o) return o;
+      if (node.type === 'Identifier') {
+        const g = cx.scope && cx.scope.given(node.name);
+        return g ? this.prov(g.cx, g.node, depth + 1) : node.name;
+      }
+      // `a?.b` reads the same value as `a.b` where both are read
+      const k = node.computed ? `[${this.prov(cx, node.property, depth + 1)}]` : `.${propName(node) ?? '?'}`;
+      return `${this.prov(cx, node.object, depth + 1)}${k}`;
+    }
+    if (node.type === 'CallExpression' || node.type === 'OptionalCallExpression') {
+      // a call written in place is its value as well: what made that value, as for a name that holds it
+      const v = this.results.get(node);
+      if (v && v.made && v.made.node !== node) return this.origin(v, depth + 1);
+      return `${this.prov(cx, node.callee, depth + 1)}(${node.arguments.map((a) => this.prov(cx, a, depth + 1)).join(', ')})`;
+    }
+    const p = (n) => this.prov(cx, n, depth + 1);
+    // a literal as its value: `'/r'` and a parameter given "/r" are the same
+    if (['StringLiteral', 'NumericLiteral', 'BooleanLiteral'].includes(node.type)) return JSON.stringify(node.value);
+    if (node.type === 'NullLiteral') return 'null';
+    if (node.type === 'LogicalExpression' || node.type === 'BinaryExpression') return `${p(node.left)} ${node.operator} ${p(node.right)}`;
+    if (node.type === 'UnaryExpression') return `${node.operator}${/^[a-z]/.test(node.operator) ? ' ' : ''}${p(node.argument)}`;
+    if (node.type === 'ConditionalExpression') return `${p(node.test)} ? ${p(node.consequent)} : ${p(node.alternate)}`;
+    if (node.type === 'TemplateLiteral') return `\`${node.quasis.map((q, i) => q.value.raw + (i < node.expressions.length ? `\${${p(node.expressions[i])}}` : '')).join('')}\``;
+    if (node.type === 'ArrayExpression') return `[${node.elements.map((e) => (e ? (e.type === 'SpreadElement' ? `...${p(e.argument)}` : p(e)) : '')).join(', ')}]`;
+    if (node.type === 'ObjectExpression' && node.properties.every((x) => x.type === 'SpreadElement' || (x.type === 'ObjectProperty' && !x.computed))) {
+      return `{ ${node.properties.map((x) => (x.type === 'SpreadElement' ? `...${p(x.argument)}` : `${propKeyOf(x)}: ${p(x.value)}`)).join(', ')} }`;
+    }
+    if (node.type === 'NewExpression') return `new ${this.prov(cx, node.callee, depth + 1)}(${node.arguments.map((a) => this.prov(cx, a, depth + 1)).join(', ')})`;
+    return this.src(cx, node);
+  }
+
+  /** When the call behind a value made it: the last write before that call ('' before any, or for a value no call made). */
+  stamp(v) {
+    for (let n = 0; v && n < 32; n++, v = v.t === 'member' ? v.obj : null) if (v.made) return v.made.at;
+    return '';
+  }
+
+  /** Does a call's value stand behind this value (it, or the value it is a property of)? */
+  madeOf(v) { for (let n = 0; v && n < 32; n++, v = v.t === 'member' ? v.obj : null) if (v.made) return true; return false; }
+
+  /** A value as the call that made it and the properties read from it (`probe.json.data`), or null. */
+  made(v, depth) {
+    if (v.made) return this.origin(v, depth);
+    if (v.t === 'member') { const base = this.made(v.obj, depth); return base === null ? null : `${base}.${v.prop}`; }
+    return null;
+  }
+
+  /** The call that made a value, as `prov` writes it (once per value; a value whose making names itself is written as its source). */
+  origin(v, depth) {
+    const base = this.baseOrigin(v, depth);
+    // the n-th value of the test made by a call that reads alike (`tdms.employee()` twice: `#2` for the second)
+    const group = v.made.group;
+    if (!group || group.length < 2) return base;
+    const alike = group.filter((u) => u.made && u.made.group === group && u.made.seq <= v.made.seq && this.baseOrigin(u, depth) === base);
+    return alike.length > 1 ? `${base}#${alike.length}` : base;
+  }
+
+  /** The call that made a value, as `prov` writes it (once per value; a value whose making names itself is written as its source). */
+  baseOrigin(v, depth) {
+    if (v.origin === undefined) { v.origin = null; v.origin = this.prov(v.made.cx, v.made.node, depth); }
+    return v.origin ?? this.src(v.made.cx, v.made.node);
+  }
+
+
+  callValue(node, cx) {
     const callee = unwrap(node.callee);
     const args = () => node.arguments.map((a) => this.ev(a, cx));
     if (isMember(callee)) {
@@ -872,7 +1088,9 @@ export class Extractor {
     // action and checked after it is a real oracle of what the action left unchanged)
     if (m && m.readFrom && this.circular(cx, c, m)) { m = null; noSeed = CIRCULAR; }
     const text = `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.target} ${c.expected}`.trim();
-    this.push(cx, { type: 'check', ...(cx.pos.syncExpect ? { sync: true } : {}), family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : noSeed ? { noSeed } : {}) }, node);
+    const canonValue = c.canon ? `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.canon.target} ${c.canon.expected}`.trim() : text;
+    const canonText = c.canon && c.canon.at ? `${canonValue} @after ${c.canon.at}` : canonValue;
+    this.push(cx, { type: 'check', ...(cx.pos.syncExpect ? { sync: true } : {}), family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : noSeed ? { noSeed } : {}), ...(canonText !== text ? { canon: { text: canonText, target: c.canon.target, expected: c.canon.expected } } : {}) }, node);
   }
 
   /**
@@ -1160,7 +1378,11 @@ export class Extractor {
     }
     // any other expectation is kept as text: the same subject and the same matcher call must be there after the edit
     const subject = s.t === 'read' ? `${s.family}${s.derived || ''}(${s.target})` : s.t === 'loc' ? s.sel : isStatic(s) ? JSON.stringify(toJs(s)) : `expr:${e.node ? src(e.node) : '?'}`;
-    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards }, this.boundSeed(cx, matcher, node.arguments[0]) || (['toBe', 'toEqual', 'toStrictEqual', 'toContain', 'toContainEqual', 'toMatch'].includes(matcher) ? this.textSeed(cx, node.arguments[0]) : this.mutation(cx, node.arguments[0])));
+    // the same check as its values were made (`prov`): a subject or an expected value a refactor reaches another way
+    const made = (n) => this.prov(cx, n);
+    // (and when it was made: after which write, so a read moved to before the action it proved is another value)
+    const canon = !cx.record || s.t === 'read' || s.t === 'loc' || isStatic(s) || !e.node ? null : { target: `expr:${picks(made(e.node))}`, expected: picks(`${matcher}(${node.arguments.map((n, i) => expectedText(a[i], n, made)).join(', ')})`), at: this.stamp(s) };
+    this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards, ...(canon ? { canon } : {}) }, this.boundSeed(cx, matcher, node.arguments[0]) || (['toBe', 'toEqual', 'toStrictEqual', 'toContain', 'toContainEqual', 'toMatch'].includes(matcher) ? this.textSeed(cx, node.arguments[0]) : this.mutation(cx, node.arguments[0])));
     return L(undefined);
   }
 
