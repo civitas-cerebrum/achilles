@@ -178,6 +178,22 @@ function isChain(n) {
  */
 /** The fields of an entry that carry source text, so a parameter written as the caller's text. */
 const PLAIN_FIELDS = ['text', 'target', 'expected', 'value'];
+/** `{ a: x, b: y }.a` written as `x` (a reading that went through an object the code builds and reads at once). */
+function picks(text) {
+  const re = /\{ ([^{}]*) \}\.([A-Za-z_$][\w$]*)/;
+  for (let n = 0; n < 64; n++) {
+    const m = re.exec(text);
+    if (!m) return text;
+    const pairs = m[1].split(', ').map((p) => /^([\w$]+): (.+)$/.exec(p));
+    const hit = pairs.every(Boolean) && pairs.find((p) => p[1] === m[2]);
+    if (!hit) return text;
+    text = text.slice(0, m.index) + hit[2] + text.slice(m.index + m[0].length);
+  }
+  return text;
+}
+
+/** The actions that read and change nothing (a value read after one of them was read after the same state). */
+const READS = /^(requestGet|requestHead)$/;
 const FUNCTION_NODES = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration', 'ObjectMethod', 'ClassMethod', 'ClassPrivateMethod']);
 function variableRefs(node, out = [], parent = null, key = null) {
   if (!node || typeof node !== 'object') return out;
@@ -380,15 +396,31 @@ export class Extractor {
     // falls back to it when the caller's text finds no partner (a refactor that names the value as the helper did)
     const pairs = cx.scope ? cx.scope.aliasPairs() : [];
     if (pairs.length) {
-      const plain = {};
+      const plain = {}; const of = {};
       for (const f of PLAIN_FIELDS) {
         if (typeof e[f] !== 'string') continue;
         let v = e[f];
-        for (const [name, re] of pairs) v = v.replace(re, () => name);
+        for (const [name, re] of pairs) v = v.replace(re, () => { of[name] = cx.scope.alias(name); return name; });
         if (v !== e[f]) plain[f] = v;
       }
-      if (Object.keys(plain).length) e.plain = plain;
+      // and which caller's text each of those names stood for
+      if (Object.keys(plain).length) { e.plain = plain; e.aliasOf = of; }
     }
+    // the other names in scope that hold the very value a name of the entry holds (`const res = r2`: `res` is `r2`):
+    // a reading with a helper's names pairs a check only where the name stands for what the helper was given
+    if (e.type === 'check' && cx.scope) {
+      const twins = {};
+      for (const name of new Set(String(e.text).match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) || [])) {
+        const v = cx.scope.has(name) ? cx.scope.get(name) : undefined;
+        if (!v || typeof v !== 'object' || isStatic(v)) continue;
+        const same = [];
+        for (let s = cx.scope; s; s = s.parent) for (const [k, x] of s.vars) if (x === v && k !== name && !same.includes(k)) same.push(k);
+        if (same.length) twins[name] = same;
+      }
+      if (Object.keys(twins).length) e.twins = twins;
+    }
+    // the last write so far (any action but a read): what a value read later was read after
+    if (e.type === 'action' && !READS.test(e.kind || '')) cx.out.lastWrite = [e.kind, e.target, e.value].filter((x) => x !== null && x !== undefined && x !== '').join(' ');
     cx.out.push(e);
   }
 
@@ -589,7 +621,7 @@ export class Extractor {
     // (through another module or a callback) stays bounded
     const reentries = cx.stack.filter((n, i) => cx.stack.indexOf(n) < i).length;
     if (cx.stack.length >= MAX_DEPTH || (again && (!freshCallback || reentries >= 2))) {
-      this.push(cx, { type: 'opaque', text: `call:${label || 'function'} (not followed: too deep or recursive)` }, node);
+      this.push(cx, { type: 'opaque', text: `call:${label || 'function'} (not followed: too deep or recursive)`, ...(again && cx.stack.length < MAX_DEPTH ? { recursive: true } : {}) }, node);
       return U(label || 'call');
     }
     const scope = new Scope(f.scope);
@@ -724,7 +756,7 @@ export class Extractor {
       // client calls inside)
       const callee = unwrap(node.callee);
       const method = isMember(callee) && !['then', 'catch', 'finally'].includes(propName(callee));
-      if (!v.made || method) { v.made = { node, cx: { ...cx, record: false } }; delete v.origin; }
+      if (!v.made || method) { v.made = { node, cx: { ...cx, record: false }, at: cx.out ? cx.out.lastWrite || '' : '' }; delete v.origin; }
       this.results.set(node, v);
     }
     return v;
@@ -779,6 +811,12 @@ export class Extractor {
     return this.src(cx, node);
   }
 
+  /** When the call behind a value made it: the last write before that call ('' before any, or for a value no call made). */
+  stamp(v) {
+    for (let n = 0; v && n < 32; n++, v = v.t === 'member' ? v.obj : null) if (v.made) return v.made.at;
+    return '';
+  }
+
   /** Does a call's value stand behind this value (it, or the value it is a property of)? */
   madeOf(v) { for (let n = 0; v && n < 32; n++, v = v.t === 'member' ? v.obj : null) if (v.made) return true; return false; }
 
@@ -794,6 +832,7 @@ export class Extractor {
     if (v.origin === undefined) { v.origin = null; v.origin = this.prov(v.made.cx, v.made.node, depth); }
     return v.origin ?? this.src(v.made.cx, v.made.node);
   }
+
 
   callValue(node, cx) {
     const callee = unwrap(node.callee);
@@ -985,7 +1024,8 @@ export class Extractor {
     // action and checked after it is a real oracle of what the action left unchanged)
     if (m && m.readFrom && this.circular(cx, c, m)) { m = null; noSeed = CIRCULAR; }
     const text = `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.target} ${c.expected}`.trim();
-    const canonText = c.canon ? `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.canon.target} ${c.canon.expected}`.trim() : text;
+    const canonValue = c.canon ? `${c.family}${c.negated ? '!' : ''}${c.strength >= 3 ? '==' : c.strength === 2 ? '~' : '?'} ${c.canon.target} ${c.canon.expected}`.trim() : text;
+    const canonText = c.canon && c.canon.at ? `${canonValue} @after ${c.canon.at}` : canonValue;
     this.push(cx, { type: 'check', ...(cx.pos.syncExpect ? { sync: true } : {}), family: c.family, target: c.target, expected: c.expected, strength: c.strength, negated: !!c.negated, text, ...(c.ref ? { ref: c.ref } : {}), ...(c.guards ? { guards: c.guards } : {}), ...(m ? { bite: m } : noSeed ? { noSeed } : {}), ...(canonText !== text ? { canon: { text: canonText, target: c.canon.target, expected: c.canon.expected } } : {}) }, node);
   }
 
@@ -1276,7 +1316,8 @@ export class Extractor {
     const subject = s.t === 'read' ? `${s.family}${s.derived || ''}(${s.target})` : s.t === 'loc' ? s.sel : isStatic(s) ? JSON.stringify(toJs(s)) : `expr:${e.node ? src(e.node) : '?'}`;
     // the same check as its values were made (`prov`): a subject or an expected value a refactor reaches another way
     const made = (n) => this.prov(cx, n);
-    const canon = s.t === 'read' || s.t === 'loc' || isStatic(s) || !e.node ? null : { target: `expr:${made(e.node)}`, expected: `${matcher}(${node.arguments.map((n, i) => expectedText(a[i], n, made)).join(', ')})` };
+    // (and when it was made: after which write, so a read moved to before the action it proved is another value)
+    const canon = !cx.record || s.t === 'read' || s.t === 'loc' || isStatic(s) || !e.node ? null : { target: `expr:${picks(made(e.node))}`, expected: picks(`${matcher}(${node.arguments.map((n, i) => expectedText(a[i], n, made)).join(', ')})`), at: this.stamp(s) };
     this.check(cx, node, { family: 'expect', target: subject, expected: `${matcher}(${node.arguments.map((n, i) => exp(i)).join(', ')})`, strength: 3, negated: e.not, guards, ...(canon ? { canon } : {}) }, this.boundSeed(cx, matcher, node.arguments[0]) || (['toBe', 'toEqual', 'toStrictEqual', 'toContain', 'toContainEqual', 'toMatch'].includes(matcher) ? this.textSeed(cx, node.arguments[0]) : this.mutation(cx, node.arguments[0])));
     return L(undefined);
   }

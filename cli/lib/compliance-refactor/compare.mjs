@@ -64,15 +64,31 @@ function settleAliases(bEntries, aEntries, claims, ids) {
   const read = (e) => { e.recorded = entryText(e); Object.assign(e, e.plain); delete e.plain; };
   const bFree = bOpen.filter((e) => e.plain && !named.before.has(key(e)));
   const aFree = aOpen.filter((e) => e.plain && !named.after.has(key(e)));
-  const aOpenBag = bag(aOpen); const bOpenBag = bag(bOpen);
+  // the open entries by text, to take a partner from: one whose value (`canon`, its values as the calls that made
+  // them) differs is no partner, though the names match (a helper's `res` given another response)
+  const index = (es) => { const m = new Map(); for (const e of es) (m.get(key(e)) || m.set(key(e), []).get(key(e))).push(e); return m; };
+  const aIdx = index(aOpen); const bIdx = index(bOpen);
+  // `x`, read with the helper's names, against `y`: where `y` holds a helper's name as another name of its own test
+  // (`const res = r2`), that must be the name the helper was given (`r1` is no partner of `res` holding `r2`)
+  const rootOf = (t) => (/^[A-Za-z_$][\w$]*/.exec(t) || [t])[0];
+  const sameValue = (x, y) => Object.entries(x.aliasOf || {}).every(([n, t]) => {
+    const tw = y.twins && y.twins[n];
+    return !tw || tw.includes(rootOf(t));
+  });
+  const partner = (idx, k, e) => { const q = idx.get(k); const i = q ? q.findIndex((y) => y !== e && sameValue(e, y)) : -1; return i < 0 ? null : q.splice(i, 1)[0]; };
+  const bothPlain = (x, y) => sameValue(x, y) && sameValue(y, x);
+  const drop = (idx, e) => { const q = idx.get(key(e)); const i = q ? q.indexOf(e) : -1; if (i >= 0) q.splice(i, 1); };
   // before read with the helper's names against an after as recorded, or one a claim names
-  for (const e of bFree) { const k = plainKey(e); if (take(aOpenBag, k) || named.before.has(k)) { take(bOpenBag, key(e)); read(e); } }
+  for (const e of bFree) { const k = plainKey(e); if (partner(aIdx, k, e) || named.before.has(k)) { drop(bIdx, e); read(e); } }
   // after read with the helper's names against a before as recorded, or one a claim names
-  for (const e of aFree.filter((x) => x.plain)) { const k = plainKey(e); if (take(bOpenBag, k) || named.after.has(k)) { take(aOpenBag, key(e)); read(e); } }
+  for (const e of aFree.filter((x) => x.plain)) { const k = plainKey(e); if (partner(bIdx, k, e) || named.after.has(k)) { drop(aIdx, e); read(e); } }
   // both read with the helper's names (one helper, called with other names before and after)
   const bPlain = new Map();
   for (const e of bFree.filter((x) => x.plain)) { const k = plainKey(e); (bPlain.get(k) || bPlain.set(k, []).get(k)).push(e); }
-  for (const e of aFree.filter((x) => x.plain)) { const q = bPlain.get(plainKey(e)); if (q && q.length) { read(q.shift()); read(e); } }
+  for (const e of aFree.filter((x) => x.plain)) {
+    const q = bPlain.get(plainKey(e)); const i = q ? q.findIndex((y) => bothPlain(y, e)) : -1;
+    if (i >= 0) { read(q.splice(i, 1)[0]); read(e); }
+  }
 }
 
 /**
@@ -109,7 +125,6 @@ function settleValues(bEntries, aEntries, claims, ids) {
     const q = byReading.get(reading(e));
     if (!q || !q.length) continue;
     const a = q.shift();
-    if (!e.canon && !a.canon) continue;
     a.recorded = a.text;
     for (const f of ['text', 'target', 'expected']) a[f] = e[f];
     delete a.canon;
@@ -513,7 +528,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         // a call the reader did not follow (a recursive helper the piece reaches, a client's `maskSecrets`) marks where
         // the record stops, not a step the piece takes: its guards are that helper's own. Not where the recursion
         // performs an action (a retry that calls itself): that is the branch the plan must declare
-        if (e.type === 'opaque' && NOT_FOLLOWED.test(e.text) && !recursesThroughAction(e, aEntries)) continue;
+        if (e.type === 'opaque' && e.recursive && NOT_FOLLOWED.test(e.text) && !recursesThroughAction(e, aEntries)) continue;
         const v = e.via.map(pieceOf).find(Boolean);
         if (v && e.guards.length && !holds.get(v) && !seen.has(`g:${v}`)) { seen.add(`g:${v}`); problem('undeclared-branch', v, `the plan says ${v} holds no branch, retry or poll, and "${entryText(e)}" runs under ${e.guards.join(', ')} inside it`); }
       }

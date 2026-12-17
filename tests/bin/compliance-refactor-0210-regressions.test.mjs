@@ -25,6 +25,7 @@ export async function readProbes(api, hires) {
   const other = await api.get('/api/hire/' + hires.other.id);
   return { list, other };
 }
+export function expectOk(res) { expect(res.status).toBe(200); }
 export async function readList(api, path) {
   const res = await api.get(path);
   expect(res.status).toBe(200);
@@ -34,11 +35,11 @@ export async function readList(api, path) {
 const rec = (body) => {
   const files = {
     'tests/e2e/fixtures/base.ts': FIX, 'tests/e2e/fixtures/h.ts': HELP, 'tests/e2e/page-repository.json': '{"pages":[]}',
-    'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectFirstRow, expectForbidden, readProbes, readList } from './fixtures/h';\ntest('A-0001 · t', async ({ api, owner, tdms }) => {\n${body}\n});\n`,
+    'tests/e2e/a.spec.ts': `import { test, expect } from './fixtures/base';\nimport { expectFirstRow, expectForbidden, readProbes, readList, expectOk } from './fixtures/h';\ntest('A-0001 · t', async ({ api, owner, tdms, page }) => {\n${body}\n});\n`,
   };
   return new Extractor({ root: '/tmp', read: (p) => files[p] ?? null }).record('tests/e2e/a.spec.ts');
 };
-const problems = (before, after) => compareRecords(rec(before), rec(after), {}).problems.map((p) => `${p.kind} ${p.subject ?? p.entry ?? ''}`.trim());
+const problems = (before, after) => compareRecords(rec(before), rec(after), {}).problems.map((p) => `${p.kind} ${p.text ?? ''}`.trim());
 const kinds = (before, after) => compareRecords(rec(before), rec(after), {}).problems.map((p) => p.kind).sort();
 
 test('j14-widgets: a helper inlined with its own names kept as locals is the same check', () => {
@@ -51,7 +52,7 @@ test('j14-widgets: a helper inlined with its own names kept as locals is the sam
   assert.deepEqual(problems(before, renamed), []);
   // a changed expected value is still reported, under either name
   const changed = "  const list = await readList(api, '/w');\n  const employee = await tdms.employee();\n  const [served, passed] = [list, employee];\n  expect(served.total).toBe(2);\n  expect(served.rows[0].employee_id).toBe(passed.id);";
-  assert.ok(['check-changed', 'check-dropped'].includes(kinds(before, changed)[0]), JSON.stringify(kinds(before, changed)));
+  assert.deepEqual(kinds(before, changed).filter((k) => k === 'check-changed' || k === 'check-dropped').length, 1, JSON.stringify(kinds(before, changed)));
   // a check of another value is no partner
   const other = "  const list = await readList(api, '/w');\n  const employee = await tdms.employee();\n  const [served, passed] = [list, employee];\n  expect(served.total).toBe(1);\n  expect(served.rows[0].hire_id).toBe(passed.id);";
   assert.ok(kinds(before, other).includes('check-dropped'), JSON.stringify(kinds(before, other)));
@@ -77,4 +78,33 @@ test('j12: a property read from a helper\'s answer is read as the call that made
   const before = "  const data = await readList(api, '/r');\n  expect(data.state).toBe('in_review');";
   const after = "  const res = await api.get('/r');\n  expect(res.status).toBe(200);\n  const answer = res.json?.data;\n  expect(answer.state).toBe('in_review');";
   assert.deepEqual(problems(before, after), []);
+});
+
+test('the same reading at another time is another value: a read moved before the action it proved is reported', () => {
+  // the delete proof (the writes are page actions here; in a suite the api client's own requests): the 404 is read
+  // after the delete; moved to before the create it holds whatever the delete does
+  const before = "  const r0 = await api.get('/items/7');\n  await page.goto('/create-7');\n  await page.goto('/delete-7');\n  const r2 = await api.get('/items/7');\n  expect(r2.status).toBe(404);";
+  const moved = "  const a0 = await api.get('/items/7');\n  expect(a0.status).toBe(404);\n  await page.goto('/create-7');\n  await page.goto('/delete-7');\n  const a2 = await api.get('/items/7');";
+  assert.ok(kinds(before, moved).includes('check-dropped'), JSON.stringify(problems(before, moved)));
+  // renamed in place it is the same check
+  const renamed = "  const a0 = await api.get('/items/7');\n  await page.goto('/create-7');\n  await page.goto('/delete-7');\n  const gone = await api.get('/items/7');\n  expect(gone.status).toBe(404);";
+  assert.deepEqual(problems(before, renamed), []);
+  // two reads of one path around a write that swap their expected values
+  const two = "  const r1 = await api.get('/items/7');\n  expect(r1.status).toBe(200);\n  await page.goto('/delete-7');\n  const r2 = await api.get('/items/7');\n  expect(r2.status).toBe(404);";
+  const swapped = "  const x1 = await api.get('/items/7');\n  expect(x1.status).toBe(404);\n  await page.goto('/delete-7');\n  const x2 = await api.get('/items/7');\n  expect(x2.status).toBe(200);";
+  assert.ok(kinds(two, swapped).length > 0, 'a swap of expected values is reported');
+});
+
+test('a helper\'s name read for another response is no partner', () => {
+  // the helper is given /x before; the refactor writes the helper's name for /y and checks /x nowhere
+  const before = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  expectOk(r1);";
+  const after = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  const res = r2;\n  expect(res.status).toBe(200);";
+  assert.ok(kinds(before, after).includes('check-dropped'), JSON.stringify(problems(before, after)));
+  // the helper on both responses before; after, /y checked twice and /x never
+  const both = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  expectOk(r1);\n  expectOk(r2);";
+  const twice = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  expectOk(r2);\n  const res = r2;\n  expect(res.status).toBe(200);";
+  assert.ok(kinds(both, twice).includes('check-dropped'), JSON.stringify(problems(both, twice)));
+  // the helper's name kept for the response it was given is the same check
+  const kept = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  const res = r1;\n  expect(res.status).toBe(200);";
+  assert.deepEqual(problems(before, kept), []);
 });

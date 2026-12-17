@@ -410,6 +410,11 @@ test('compare: a recursive helper the reader stops in is no branch of the piece,
   assert.equal(masked.ok, true, JSON.stringify(masked.problems));
   // a retry that calls itself is a branch the plan must declare, though its own recursion is where the reader stops
   assert.deepEqual(kinds(cmp(BEFORE, using('payRetry'), plan('payRetry'), files)), ['undeclared-branch']);
+  // a call the reader stops at for depth, not recursion, was never read: a guarded one is still a branch
+  const deep = Array.from({ length: 20 }, (_, i) => `export async function d${i}(steps, go) {\n  if (go) await d${i + 1}(steps, go);\n}\n`).join('') + 'export async function d20(steps) { await steps.click(\'pay\', \'CartPage\'); }\nexport async function payDeep(steps) { await d0(steps, true); }\n';
+  const deepFiles = { 'tests/e2e/flows/cart.ts': deep };
+  assert.ok(record(using('payDeep'), deepFiles).tests[0].entries.some((e) => /not followed/.test(e.text) && !e.recursive), 'the depth limit is reached');
+  assert.ok(kinds(cmp(BEFORE, using('payDeep'), plan('payDeep'), deepFiles)).includes('undeclared-branch'));
 });
 
 // ── the ledger and the plan ──
