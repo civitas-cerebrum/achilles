@@ -75,13 +75,15 @@ function settleAliases(bEntries, aEntries, claims, ids) {
   // (`canon`) part where each writes a literal (`api.get("/x")`, `api.get("/y")`), the two read other values: a
   // renamed function of the shared layer parts them at a name, never inside a literal
   const rootOf = (t) => (/^[A-Za-z_$][\w$]*/.exec(t) || [t])[0];
-  const sameValue = (x, y) => Object.entries(x.aliasOf || {}).every(([n, t]) => {
-    // (holding the very value the helper was given settles it: `probe = await put(…); const badUnit = probe`)
+  // Positive evidence only: the name holds the very value the helper was given (`probe = await put(…); const badUnit =
+  // probe`), or was declared or last assigned as that very text, or both readings by value are the same value
+  // (for checks: an action keeps its helper's names as #147 reads them, `f.browser.newContext` as `browser.newContext`)
+  const sameValue = (x, y) => x.type !== 'check' || Object.entries(x.aliasOf || {}).every(([n, t]) => {
     const tw = y.twins && y.twins[n];
     if (tw && tw.includes(rootOf(t))) return true;
     if (y.rebound && n in y.rebound) return y.rebound[n] === t;
-    return !tw;
-  }) && !partInLiteral(x, y);
+    return !!(x.canon && y.canon && x.canon.target === y.canon.target && x.canon.expected === y.canon.expected);
+  });
   const partner = (idx, k, e) => { const q = idx.get(k); const i = q ? q.findIndex((y) => y !== e && sameValue(e, y)) : -1; return i < 0 ? null : q.splice(i, 1)[0]; };
   const bothPlain = (x, y) => sameValue(x, y) && sameValue(y, x);
   const drop = (idx, e) => { const q = idx.get(key(e)); const i = q ? q.indexOf(e) : -1; if (i >= 0) q.splice(i, 1); };

@@ -202,14 +202,18 @@ function picks(text) {
   return text;
 }
 
-/** The actions that read and change nothing (a value read after one of them was read after the same state). */
-const READS = /^(requestGet|requestHead)$/;
-/** A call the reader did not follow, by a name that reads (`api.get`, `client.list`, `readUser`). */
-const READ_CALL = /^call:(?:[\w$.]*\.)?(get|head|list|find|read|fetch|load|query|search|count|is|has)[A-Z\w$]*(?:\(|$)/;
-/** Does this entry change the application's state (an action that is not a read, or a call not followed that is not a read)? */
+/**
+ * The actions that change nothing the application keeps (a value read after one of them was read after the same
+ * state): a read, a navigation, a pointer or focus move, a wait.
+ */
+const READS = /^(requestGet|requestHead|navigateTo|refresh|backOrForward|hover|focus|blur|scroll\w*|wait\w*|mouse\.move|screenshot)$/;
+/** A call the reader did not follow, by a name that writes (`api.post`, `request.delete`, `client.updateUser`). */
+const WRITE_CALL = /^call:(?:[\w$.]*\.)?(post|put|patch|delete|del|create|update|remove|send|submit|save|upload|approve|reject|activate|deactivate|reset|clear|set)(?![a-z])/;
+
+/** Does this entry change the application's state (an action that is not a read, or a call not followed by a name that writes)? */
 function isWrite(e) {
   if (e.type === 'action') return !READS.test(e.kind || '');
-  return e.type === 'opaque' && /^call:/.test(e.text) && !/\(not followed/.test(e.text) && !READ_CALL.test(e.text) && !/^call:(expect|assert|verify|check|should)/i.test(e.text);
+  return e.type === 'opaque' && WRITE_CALL.test(e.text);
 }
 const FUNCTION_NODES = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration', 'ObjectMethod', 'ClassMethod', 'ClassPrivateMethod']);
 function variableRefs(node, out = [], parent = null, key = null) {
@@ -441,13 +445,12 @@ export class Extractor {
     }
     // the writes so far (any action or call the reader did not follow but a read), and the last: what a value read
     // later was read after
-    // (by its text and how many writes of that text came before: an unrelated write added earlier moves nothing, two
-    // writes of one text stay two moments)
+    // (as the writes so far, each with how often, in no order: which writes the state a later read saw had been through)
     if (isWrite(e)) {
       const w = e.type === 'opaque' ? e.text : [e.kind, e.target, e.value].filter((x) => x !== null && x !== undefined && x !== '').join(' ');
       const seen = cx.out.writesOf || (cx.out.writesOf = new Map());
       seen.set(w, (seen.get(w) || 0) + 1);
-      cx.out.lastWrite = `${w} #${seen.get(w)}`;
+      cx.out.lastWrite = [...seen].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([t, n]) => (n > 1 ? `${t} ×${n}` : t)).join('; ');
     }
     cx.out.push(e);
   }
@@ -734,6 +737,8 @@ export class Extractor {
           const init = unwrap(d.init);
           if (init && d.id.type === 'Identifier' && isChain(init)) cx.scope.bindText(d.id.name, this.src(cx, init));
           if (init && d.id.type === 'ArrayPattern' && init.type === 'ArrayExpression') d.id.elements.forEach((el, i) => { const r = unwrap(init.elements[i]); if (el && el.type === 'Identifier' && r && isChain(r)) cx.scope.bindText(el.name, this.src(cx, r)); });
+          // (`const { lastName } = profile`: `lastName` is `profile.lastName`)
+          if (init && d.id.type === 'ObjectPattern' && isChain(init)) for (const pr of d.id.properties) if (pr.type === 'ObjectProperty' && !pr.computed && pr.value.type === 'Identifier') cx.scope.bindText(pr.value.name, `${this.src(cx, init)}.${propKeyOf(pr)}`);
           // a variable declared from an element read remembers it (and when it was read): a check against it is circular
           if (st.kind === 'const' && d.id.type === 'Identifier' && d.init) {
             const o = this.readOrigin(cx, d.init);
@@ -795,7 +800,17 @@ export class Extractor {
       // client calls inside)
       const callee = unwrap(node.callee);
       const method = isMember(callee) && !['then', 'catch', 'finally'].includes(propName(callee));
-      if (!v.made || method) { v.made = { node, cx: { ...cx, record: false }, at: cx.out ? cx.out.lastWrite || '' : '' }; delete v.origin; }
+      if (!v.made || method) {
+        // the values the test's own calls made, in the order made, by the call as written: two calls written alike
+        // (`tdms.employee()` twice) made two values, told apart by their order (`origin`)
+        // (only the test's own calls: a helper's are its own, and numbering them would cost a reading of each)
+        const made = cx.out && cx.via.length === 0 && cx.mod.rel === cx.spec ? cx.out.madeBy || (cx.out.madeBy = new Map()) : null;
+        const key = this.src(cx, node);
+        const group = made ? made.get(key) || made.set(key, []).get(key) : null;
+        if (group) group.push(v);
+        v.made = { node, cx: { ...cx, record: false }, at: cx.out ? cx.out.lastWrite || '' : '', group, seq: (this.madeSeq = (this.madeSeq || 0) + 1) };
+        delete v.origin;
+      }
       this.results.set(node, v);
     }
     return v;
@@ -868,6 +883,16 @@ export class Extractor {
 
   /** The call that made a value, as `prov` writes it (once per value; a value whose making names itself is written as its source). */
   origin(v, depth) {
+    const base = this.baseOrigin(v, depth);
+    // the n-th value of the test made by a call that reads alike (`tdms.employee()` twice: `#2` for the second)
+    const group = v.made.group;
+    if (!group || group.length < 2) return base;
+    const alike = group.filter((u) => u.made && u.made.group === group && u.made.seq <= v.made.seq && this.baseOrigin(u, depth) === base);
+    return alike.length > 1 ? `${base}#${alike.length}` : base;
+  }
+
+  /** The call that made a value, as `prov` writes it (once per value; a value whose making names itself is written as its source). */
+  baseOrigin(v, depth) {
     if (v.origin === undefined) { v.origin = null; v.origin = this.prov(v.made.cx, v.made.node, depth); }
     return v.origin ?? this.src(v.made.cx, v.made.node);
   }

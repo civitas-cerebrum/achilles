@@ -90,15 +90,15 @@ test('j12: a property read from a helper\'s answer is read as the call that made
 test('the same reading at another time is another value: a read moved before the action it proved is reported', () => {
   // the delete proof (the writes are page actions here; in a suite the api client's own requests): the 404 is read
   // after the delete; moved to before the create it holds whatever the delete does
-  const before = "  const r0 = await api.get('/items/7');\n  await page.goto('/create-7');\n  await page.goto('/delete-7');\n  const r2 = await api.get('/items/7');\n  expect(r2.status).toBe(404);";
-  const moved = "  const a0 = await api.get('/items/7');\n  expect(a0.status).toBe(404);\n  await page.goto('/create-7');\n  await page.goto('/delete-7');\n  const a2 = await api.get('/items/7');";
+  const before = "  const r0 = await api.get('/items/7');\n  await page.click('#create-7');\n  await page.click('#delete-7');\n  const r2 = await api.get('/items/7');\n  expect(r2.status).toBe(404);";
+  const moved = "  const a0 = await api.get('/items/7');\n  expect(a0.status).toBe(404);\n  await page.click('#create-7');\n  await page.click('#delete-7');\n  const a2 = await api.get('/items/7');";
   assert.ok(kinds(before, moved).includes('check-dropped'), JSON.stringify(problems(before, moved)));
   // renamed in place it is the same check
-  const renamed = "  const a0 = await api.get('/items/7');\n  await page.goto('/create-7');\n  await page.goto('/delete-7');\n  const gone = await api.get('/items/7');\n  expect(gone.status).toBe(404);";
+  const renamed = "  const a0 = await api.get('/items/7');\n  await page.click('#create-7');\n  await page.click('#delete-7');\n  const gone = await api.get('/items/7');\n  expect(gone.status).toBe(404);";
   assert.deepEqual(problems(before, renamed), []);
   // two reads of one path around a write that swap their expected values
-  const two = "  const r1 = await api.get('/items/7');\n  expect(r1.status).toBe(200);\n  await page.goto('/delete-7');\n  const r2 = await api.get('/items/7');\n  expect(r2.status).toBe(404);";
-  const swapped = "  const x1 = await api.get('/items/7');\n  expect(x1.status).toBe(404);\n  await page.goto('/delete-7');\n  const x2 = await api.get('/items/7');\n  expect(x2.status).toBe(200);";
+  const two = "  const r1 = await api.get('/items/7');\n  expect(r1.status).toBe(200);\n  await page.click('#delete-7');\n  const r2 = await api.get('/items/7');\n  expect(r2.status).toBe(404);";
+  const swapped = "  const x1 = await api.get('/items/7');\n  expect(x1.status).toBe(404);\n  await page.click('#delete-7');\n  const x2 = await api.get('/items/7');\n  expect(x2.status).toBe(200);";
   assert.ok(kinds(two, swapped).length > 0, 'a swap of expected values is reported');
 });
 
@@ -135,4 +135,18 @@ test('a helper\'s name is no partner where it holds another response in any shap
   // a name given another value later
   const rebound = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  let res = r1;\n  res = r2;\n  expect(res.status).toBe(200);";
   assert.ok(kinds(before, rebound).includes('check-dropped'), JSON.stringify(problems(before, rebound)));
+});
+
+test('another session, another id or writes in another order: the same text is another value', () => {
+  const before = "  const r1 = await api.get('/x');\n  const r2 = await owner.get('/x');\n  expectOk(r1);";
+  const otherSession = "  const r1 = await api.get('/x');\n  const res = await owner.get('/x');\n  expect(res.status).toBe(200);";
+  assert.ok(kinds(before, otherSession).includes('check-dropped'), JSON.stringify(problems(before, otherSession)));
+  // two values made by calls written alike are two values
+  const ids = "  const a = await tdms.employee();\n  const b = await tdms.employee();\n  const r1 = await api.get('/u/' + a.id);\n  const r2 = await api.get('/u/' + b.id);\n  expectOk(r1);";
+  const otherId = "  const a = await tdms.employee();\n  const b = await tdms.employee();\n  const r1 = await api.get('/u/' + a.id);\n  const res = await api.get('/u/' + b.id);\n  expect(res.status).toBe(200);";
+  assert.ok(kinds(ids, otherId).includes('check-dropped'), JSON.stringify(problems(ids, otherId)));
+  // the state a read saw is the writes before it: a delete moved after the read, with another write still before it
+  const writes = "  await api.delete('/items/7');\n  await api.patch('/other');\n  const r = await api.get('/items/7');\n  expect(r.status).toBe(404);";
+  const reordered = "  await api.patch('/other');\n  const a = await api.get('/items/7');\n  expect(a.status).toBe(404);\n  await api.delete('/items/7');";
+  assert.ok(kinds(writes, reordered).includes('check-dropped'), JSON.stringify(problems(writes, reordered)));
 });
