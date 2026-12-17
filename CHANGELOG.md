@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.11 — 2026-12-17
+
 ### Added
 
 - **The reporter can archive every test's evidence, not only failures** (`reporter/index.js`, `reporter/lib/archive.js`).
