@@ -50,6 +50,13 @@ test('j14-widgets: a helper inlined with its own names kept as locals is the sam
   // and with the caller's names
   const renamed = "  const list = await readList(api, '/w');\n  const employee = await tdms.employee();\n  expect(list.total).toBe(1);\n  expect(list.rows[0].employee_id).toBe(employee.id);";
   assert.deepEqual(problems(before, renamed), []);
+  // the suite's own shape: one pair of names reassigned for each row, each time to what the helper was given
+  const twoRows = "  const list = await readList(api, '/w');\n  const a = await tdms.employee();\n  const b = await tdms.employee();\n  expectFirstRow(list, a);\n  expectFirstRow(list, b);";
+  const reassigned = "  const list = await readList(api, '/w');\n  const a = await tdms.employee();\n  const b = await tdms.employee();\n  let [served, passed] = [list, a];\n  let row = served.rows[0];\n  expect(served.total).toBe(1);\n  expect(row.employee_id).toBe(passed.id);\n  [served, passed] = [list, b];\n  row = served.rows[0];\n  expect(served.total).toBe(1);\n  expect(row.employee_id).toBe(passed.id);";
+  assert.deepEqual(problems(twoRows, reassigned), []);
+  // reassigned to the other employee for the second row: the second check reads another value
+  const swapped = "  const list = await readList(api, '/w');\n  const a = await tdms.employee();\n  const b = await tdms.employee();\n  let [served, passed] = [list, a];\n  let row = served.rows[0];\n  expect(served.total).toBe(1);\n  expect(row.employee_id).toBe(passed.id);\n  [served, passed] = [list, a];\n  row = served.rows[0];\n  expect(served.total).toBe(1);\n  expect(row.employee_id).toBe(passed.id);";
+  assert.ok(kinds(twoRows, swapped).some((k) => k === 'check-dropped' || k === 'check-changed'), JSON.stringify(problems(twoRows, swapped)));
   // a changed expected value is still reported, under either name
   const changed = "  const list = await readList(api, '/w');\n  const employee = await tdms.employee();\n  const [served, passed] = [list, employee];\n  expect(served.total).toBe(2);\n  expect(served.rows[0].employee_id).toBe(passed.id);";
   assert.deepEqual(kinds(before, changed).filter((k) => k === 'check-changed' || k === 'check-dropped').length, 1, JSON.stringify(kinds(before, changed)));
@@ -107,4 +114,25 @@ test('a helper\'s name read for another response is no partner', () => {
   // the helper's name kept for the response it was given is the same check
   const kept = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  const res = r1;\n  expect(res.status).toBe(200);";
   assert.deepEqual(problems(before, kept), []);
+});
+
+test('a write through the api is a write: a read moved before an api delete is reported', () => {
+  const before = "  const r0 = await api.get('/items/7');\n  await api.post('/items', { id: 7 });\n  await api.delete('/items/7');\n  const r2 = await api.get('/items/7');\n  expect(r2.status).toBe(404);";
+  const moved = "  const a0 = await api.get('/items/7');\n  expect(a0.status).toBe(404);\n  await api.post('/items', { id: 7 });\n  await api.delete('/items/7');\n  const a2 = await api.get('/items/7');";
+  assert.ok(kinds(before, moved).includes('check-dropped'), JSON.stringify(problems(before, moved)));
+  const renamed = "  const a0 = await api.get('/items/7');\n  await api.post('/items', { id: 7 });\n  await api.delete('/items/7');\n  const gone = await api.get('/items/7');\n  expect(gone.status).toBe(404);";
+  assert.deepEqual(problems(before, renamed), []);
+});
+
+test('a helper\'s name is no partner where it holds another response in any shape', () => {
+  const before = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  expectOk(r1);";
+  // a fresh read under the helper's name
+  const fresh = "  const r1 = await api.get('/x');\n  const res = await api.get('/y');\n  expect(res.status).toBe(200);";
+  assert.ok(kinds(before, fresh).includes('check-dropped'), JSON.stringify(problems(before, fresh)));
+  // an object built from the other response
+  const prop = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  const res = { status: r2.status };\n  expect(res.status).toBe(200);";
+  assert.ok(kinds(before, prop).includes('check-dropped'), JSON.stringify(problems(before, prop)));
+  // a name given another value later
+  const rebound = "  const r1 = await api.get('/x');\n  const r2 = await api.get('/y');\n  let res = r1;\n  res = r2;\n  expect(res.status).toBe(200);";
+  assert.ok(kinds(before, rebound).includes('check-dropped'), JSON.stringify(problems(before, rebound)));
 });

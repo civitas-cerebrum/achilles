@@ -70,11 +70,18 @@ function settleAliases(bEntries, aEntries, claims, ids) {
   const aIdx = index(aOpen); const bIdx = index(bOpen);
   // `x`, read with the helper's names, against `y`: where `y` holds a helper's name as another name of its own test
   // (`const res = r2`), that must be the name the helper was given (`r1` is no partner of `res` holding `r2`)
+  // and a name the test declared or reassigned as a name or a chain must last have been given that very text (one it
+  // reassigned to anything else is no partner); and where both readings by value
+  // (`canon`) part where each writes a literal (`api.get("/x")`, `api.get("/y")`), the two read other values: a
+  // renamed function of the shared layer parts them at a name, never inside a literal
   const rootOf = (t) => (/^[A-Za-z_$][\w$]*/.exec(t) || [t])[0];
   const sameValue = (x, y) => Object.entries(x.aliasOf || {}).every(([n, t]) => {
+    // (holding the very value the helper was given settles it: `probe = await put(…); const badUnit = probe`)
     const tw = y.twins && y.twins[n];
-    return !tw || tw.includes(rootOf(t));
-  });
+    if (tw && tw.includes(rootOf(t))) return true;
+    if (y.rebound && n in y.rebound) return y.rebound[n] === t;
+    return !tw;
+  }) && !partInLiteral(x, y);
   const partner = (idx, k, e) => { const q = idx.get(k); const i = q ? q.findIndex((y) => y !== e && sameValue(e, y)) : -1; return i < 0 ? null : q.splice(i, 1)[0]; };
   const bothPlain = (x, y) => sameValue(x, y) && sameValue(y, x);
   const drop = (idx, e) => { const q = idx.get(key(e)); const i = q ? q.indexOf(e) : -1; if (i >= 0) q.splice(i, 1); };
@@ -89,6 +96,28 @@ function settleAliases(bEntries, aEntries, claims, ids) {
     const q = bPlain.get(plainKey(e)); const i = q ? q.findIndex((y) => bothPlain(y, e)) : -1;
     if (i >= 0) { read(q.splice(i, 1)[0]); read(e); }
   }
+}
+
+/** Do the two checks' readings by value part inside a literal both write there (another path, another id, another body)? */
+function partInLiteral(x, y) {
+  if (!x.canon || !y.canon) return false;
+  for (const f of ['target', 'expected']) {
+    const a = x.canon[f]; const b = y.canon[f];
+    if (a === b) continue;
+    let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    if (inLiteral(a, i) && inLiteral(b, i)) return true;
+  }
+  return false;
+}
+
+/** Is position `i` of a reading inside a string (an odd number of unescaped quotes before it) or a number? */
+function inLiteral(t, i) {
+  let q = 0;
+  for (let k = 0; k < i; k++) if (t[k] === '"' && t[k - 1] !== '\\') q++;
+  if (q % 2 === 1) return true;
+  // a number: digits (and a point) back to a character no name holds
+  let k = i; while (k > 0 && /[\d.]/.test(t[k - 1])) k--;
+  return /\d/.test(t[i] || '') && !/[\w$]/.test(t[k - 1] || '');
 }
 
 /**

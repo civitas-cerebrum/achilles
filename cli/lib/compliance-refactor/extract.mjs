@@ -108,7 +108,17 @@ class Scope {
   get(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.vars.get(name); return undefined; }
   has(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return true; return false; }
   set(name, v) { this.vars.set(name, v); }
-  assign(name, v) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); return; } this.vars.set(name, v); }
+  assign(name, v, text) {
+    for (let s = this; s; s = s.parent) if (s.vars.has(name)) { s.vars.set(name, v); (s.bound || (s.bound = new Map())).set(name, text ?? ''); return; }
+    this.vars.set(name, v);
+  }
+  /** Record that a name declared here was given this name or property chain (`const res = r2`). */
+  bindText(name, text) { (this.bound || (this.bound = new Map())).set(name, text); }
+  /**
+   * What a name was last given as written: the chain it was declared or assigned as, '' where an assignment gave it
+   * something else; undefined where nothing was recorded (a declaration from a call).
+   */
+  boundTo(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.bound ? s.bound.get(name) : undefined; return undefined; }
   /** The caller's text for a parameter (set when a helper is called with an expression), where `name` is that parameter. */
   alias(name) { for (let s = this; s; s = s.parent) if (s.vars.has(name)) return s.aliases ? s.aliases.get(name) : undefined; return undefined; }
   /** The argument a helper's parameter was given at a direct call (its node and the caller's context), if it was. */
@@ -194,6 +204,13 @@ function picks(text) {
 
 /** The actions that read and change nothing (a value read after one of them was read after the same state). */
 const READS = /^(requestGet|requestHead)$/;
+/** A call the reader did not follow, by a name that reads (`api.get`, `client.list`, `readUser`). */
+const READ_CALL = /^call:(?:[\w$.]*\.)?(get|head|list|find|read|fetch|load|query|search|count|is|has)[A-Z\w$]*(?:\(|$)/;
+/** Does this entry change the application's state (an action that is not a read, or a call not followed that is not a read)? */
+function isWrite(e) {
+  if (e.type === 'action') return !READS.test(e.kind || '');
+  return e.type === 'opaque' && /^call:/.test(e.text) && !/\(not followed/.test(e.text) && !READ_CALL.test(e.text) && !/^call:(expect|assert|verify|check|should)/i.test(e.text);
+}
 const FUNCTION_NODES = new Set(['ArrowFunctionExpression', 'FunctionExpression', 'FunctionDeclaration', 'ObjectMethod', 'ClassMethod', 'ClassPrivateMethod']);
 function variableRefs(node, out = [], parent = null, key = null) {
   if (!node || typeof node !== 'object') return out;
@@ -409,8 +426,10 @@ export class Extractor {
     // the other names in scope that hold the very value a name of the entry holds (`const res = r2`: `res` is `r2`):
     // a reading with a helper's names pairs a check only where the name stands for what the helper was given
     if (e.type === 'check' && cx.scope) {
-      const twins = {};
+      const twins = {}; const rebound = {};
       for (const name of new Set(String(e.text).match(/(?<![\w$.])[A-Za-z_$][\w$]*/g) || [])) {
+        const to = cx.scope.boundTo(name);
+        if (to !== undefined) rebound[name] = to;
         const v = cx.scope.has(name) ? cx.scope.get(name) : undefined;
         if (!v || typeof v !== 'object' || isStatic(v)) continue;
         const same = [];
@@ -418,9 +437,18 @@ export class Extractor {
         if (same.length) twins[name] = same;
       }
       if (Object.keys(twins).length) e.twins = twins;
+      if (Object.keys(rebound).length) e.rebound = rebound;
     }
-    // the last write so far (any action but a read): what a value read later was read after
-    if (e.type === 'action' && !READS.test(e.kind || '')) cx.out.lastWrite = [e.kind, e.target, e.value].filter((x) => x !== null && x !== undefined && x !== '').join(' ');
+    // the writes so far (any action or call the reader did not follow but a read), and the last: what a value read
+    // later was read after
+    // (by its text and how many writes of that text came before: an unrelated write added earlier moves nothing, two
+    // writes of one text stay two moments)
+    if (isWrite(e)) {
+      const w = e.type === 'opaque' ? e.text : [e.kind, e.target, e.value].filter((x) => x !== null && x !== undefined && x !== '').join(' ');
+      const seen = cx.out.writesOf || (cx.out.writesOf = new Map());
+      seen.set(w, (seen.get(w) || 0) + 1);
+      cx.out.lastWrite = `${w} #${seen.get(w)}`;
+    }
     cx.out.push(e);
   }
 
@@ -525,8 +553,15 @@ export class Extractor {
       case 'AssignmentExpression': {
         const v = this.ev(node.right, cx);
         const left = unwrap(node.left);
-        if (left.type === 'Identifier') cx.scope.assign(left.name, cx.mod.assigned.has(left.name) ? U(left.name) : v);
-        else if (left.type === 'ArrayPattern' || left.type === 'ObjectPattern') for (const name of patternNames(left)) cx.scope.assign(name, U(name));
+        // what the name was last given, as written (`[row, employee] = [served.rows[1], other]`): a reading with a
+        // helper's names pairs a check of a reassigned name only where that is what the helper was given
+        const right = unwrap(node.right);
+        if (left.type === 'Identifier') cx.scope.assign(left.name, cx.mod.assigned.has(left.name) ? U(left.name) : v, node.operator === '=' && isChain(right) ? this.src(cx, right) : '');
+        else if (left.type === 'ArrayPattern' || left.type === 'ObjectPattern') {
+          const byPlace = left.type === 'ArrayPattern' && right.type === 'ArrayExpression' && node.operator === '=';
+          left.elements && byPlace && left.elements.forEach((el, i) => { const r = unwrap(right.elements[i]); if (el && el.type === 'Identifier' && r && r.type !== 'SpreadElement') cx.scope.assign(el.name, U(el.name), isChain(r) ? this.src(cx, r) : ''); });
+          for (const name of patternNames(left)) if (!byPlace || !left.elements.some((el) => el && el.type === 'Identifier' && el.name === name)) cx.scope.assign(name, U(name));
+        }
         else if (isMember(left)) { const o = this.ev(left.object, cx); const k = propName(left); if (k !== null && o.t === 'inst') o.fields.set(k, v); else if (k !== null && o.t === 'obj') o.props.set(k, v); }
         return v;
       }
@@ -695,6 +730,10 @@ export class Extractor {
           let v;
           try { v = d.init ? this.ev(d.init, cx) : L(undefined); } finally { if (floating) cx.pos.floating = false; }
           this.bind(d.id, v, cx);
+          // the name or property chain each name was declared as (`let [row, employee] = [served.rows[0], passed]`)
+          const init = unwrap(d.init);
+          if (init && d.id.type === 'Identifier' && isChain(init)) cx.scope.bindText(d.id.name, this.src(cx, init));
+          if (init && d.id.type === 'ArrayPattern' && init.type === 'ArrayExpression') d.id.elements.forEach((el, i) => { const r = unwrap(init.elements[i]); if (el && el.type === 'Identifier' && r && isChain(r)) cx.scope.bindText(el.name, this.src(cx, r)); });
           // a variable declared from an element read remembers it (and when it was read): a check against it is circular
           if (st.kind === 'const' && d.id.type === 'Identifier' && d.init) {
             const o = this.readOrigin(cx, d.init);
