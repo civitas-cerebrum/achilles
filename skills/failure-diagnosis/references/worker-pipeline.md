@@ -124,7 +124,9 @@ to `fix`; app-side cause → high-confidence bug exit (below); mechanism
 not established → `unresolved`/`operator-pending` exit. Confidence in an
 app-bug claim must be HIGH: mechanism demonstrated, test-side causes
 excluded by experiment, evidence bundle complete (including the
-slow-motion recording per the bug-evidence standard).
+slow-motion recording per the bug-evidence standard, and the captioned
+reproduction MP4 of [`../../evidence-capture/references/evidence-video.md`](../../evidence-capture/references/evidence-video.md),
+or `video-skipped` when the run opted out).
 
 **Output:** expected/actual/causal-chain in the report;
 knowledge-base entry appended.

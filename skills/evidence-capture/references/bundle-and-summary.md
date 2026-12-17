@@ -12,14 +12,16 @@ tests/e2e/evidence/<slug>-<YYYYMMDD-HHMMSS>/
 │   ├── 01-navigate.png
 │   ├── 02-fill-email.png
 │   └── …
-├── video.webm           ← full recording
+├── video.mp4            ← the captioned evidence video (H.264, Full HD; skipped only under the opt-out)
+├── video.json           ← its achilles-video manifest (step timings, expectations, decode check)
+├── run-video.webm       ← the spec run's own uncaptioned recording (forensic)
 ├── trace.zip            ← Playwright trace (open with `npx playwright show-trace`)
 ├── network.har          ← HAR file
 ├── console.log          ← browser console output
 └── run-output/          ← raw playwright output (kept for forensic use)
 ```
 
-**One run per environment, one path per run.** `video.webm`, `trace.zip`
+**One run per environment, one path per run.** `video.mp4`, `run-video.webm`, `trace.zip`
 and `network.har` are fixed names. If the same task is verified against
 more than one environment, viewport, or locale in one pass, the second
 run overwrites the first at every one of them, silently, because
@@ -48,7 +50,8 @@ one set of files is citing evidence that no longer exists.
 <one short paragraph stating what actually happened, written for a human reader>
 
 ## Evidence
-- Video: [video.webm](video.webm)
+- Video: [video.mp4](video.mp4), captioned, one caption per step (or `Video: skipped (opted out: <reason>)`)
+- Run recording: [run-video.webm](run-video.webm)
 - Trace: [trace.zip](trace.zip) — open with `npx playwright show-trace trace.zip`
 - HAR: [network.har](network.har)
 - Console: [console.log](console.log)
@@ -76,7 +79,7 @@ The bundle's `summary.md` carries one of three verdicts. These are not interchan
 
 ## Output discipline
 
-- **No fabricated evidence.** Every link in `summary.md` MUST point to a file that exists. If video/HAR/trace failed to record (browser quirk, permission), the link is removed and a `## Capture gaps` section names what's missing. Never link a placeholder.
+- **No fabricated evidence.** Every link in `summary.md` MUST point to a file that exists. If the run recording, HAR or trace failed to record (browser quirk, permission), the link is removed and a `## Capture gaps` section names what's missing. Never link a placeholder. A missing `video.mp4` is not a capture gap that completes the bundle: record it, or return `BLOCKED` with the cause; only the opt-out ([`evidence-video.md`](evidence-video.md) §"Always on, and the opt-out") replaces it, with the line above.
 - **No paraphrasing the user's criterion.** Copy it verbatim with quotes. The reader needs to confirm the test answered the question they asked.
 - **Bundle is self-contained.** Anyone with the directory and a Playwright install can reproduce: no extra config files outside the bundle are required.
 - **Verdict is determined by the runtime, not by the agent's aesthetic judgment.** Read the assertion outcomes from the Playwright run output; do not invent INCONCLUSIVE because "the screenshots look weird."

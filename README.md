@@ -1,6 +1,6 @@
 # Achilles
 
-**Point your coding agent at a web app. Get back a Playwright suite you own.**
+**Point your coding agent at a web or native app. Get back a test suite you own: Playwright for the web, Appium for Android and iOS.**
 
 [![NPM Version](https://img.shields.io/npm/v/@civitas-cerebrum/achilles?color=rgb(88%2C%20171%2C%2070))](https://www.npmjs.com/package/@civitas-cerebrum/achilles)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -28,7 +28,7 @@ you    /achilles onboard this project; the app runs at http://localhost:3000, lo
 
 ## Quick start
 
-You need Node 20+, a web app with a reachable URL, and Claude Code 2.1.287+ (or [pi](docs/harness/pi.md)).
+You need Node 20+, a web app with a reachable URL (or a native app, below), and Claude Code 2.1.287+ (or [pi](docs/harness/pi.md)).
 
 A native iOS or Android app needs an Appium server and a capabilities file in place of the URL, and element-interactions 0.4.0 or later (it brings element-repository 0.3.5); see [`platform-testing`](skills/platform-testing/SKILL.md).
 
@@ -110,7 +110,7 @@ The full contract is in [`skills/achilles-orchestrator/SKILL.md`](skills/achille
 | `npx --no-install achilles-show <spec>` | Replays a spec headed and slowed down (`slowMo` 1500) with video and trace, and saves an mp4 to `show-recordings/<timestamp>/` (webm without `ffmpeg`). |
 | `npx --no-install achilles-self-repair` | Unattended repair. Baselines the suite, separates flake from real failures, sends one `claude -p` worker per red spec file and verifies each heal. The scaffold wires it as `npm run test:repair`. |
 | `npx --no-install achilles-selector-evidence` | Writes the selector evidence note for one page-repository entry. On the web it resolves the entry live with the framework and records the count, outline and screenshot. With `--platform android\|ios` it works offline from a page source and element screenshot saved in a `wdio session`, and refuses an element that was not visible at capture or that it cannot resolve offline (that entry stays `provisional`). |
-| `npx --no-install achilles-video` | Plays a JSON storyboard into a captioned reproduction video (`.webm` and `.mp4`): an off-camera login, one caption per step at a readable pace, an evidence page with the decisive text highlighted, expected and actual. Writes a manifest with step timings, expectations and a decode check. |
+| `npx --no-install achilles-video` | Plays a JSON storyboard into the captioned evidence video every verdict and every confirmed defect carries: an H.264 `.mp4` at Full HD (never below 1280x720), an off-camera login, one caption per step at a readable pace, an evidence page with the decisive text highlighted, expected and actual. Writes a manifest with step timings, expectations and the codec, size and decode check; `--verify <mp4>` checks a file, `--policy` prints whether videos are on (the default) or switched off with `ACHILLES_EVIDENCE_VIDEO=off`. Needs `ffmpeg` (`ffmpeg-static` ships as an optional dependency). |
 | `npx --no-install achilles-caption` | Adds a caption track to a device recording without changing its footage: the title, one "Step N:" caption per step from the steps' start times, and Expected and Actual; writes a `.vtt` and a `.captioned.mp4` and checks the video stream is unchanged. |
 | `npx --no-install achilles-device-unlock` | Unlocks a locked Android test device with the PIN from the project's `.env` (default variable `ANDROID_UNLOCK_PIN`), over adb: the PIN goes on adb's stdin, never on a command line, through Appium or into output. It swipes to the PIN pad, types the PIN at most once, and types nothing when the swipe alone unlocks. `--check` reports the lock state. |
 | `npx --no-install achilles-scenario-lint` | Lints `#### <ID> — <title>` scenario blocks against your project's factory rules. |
@@ -200,7 +200,7 @@ Rename the variables to match your `.env`. The commands are Playwright's own; th
 | `test-composer` | author | The full variant set for one journey |
 | `bug-discovery` | author | Adversarial probing of one journey or page set |
 | `failure-diagnosis` | author | Evidence-based triage of a failing test, local or from CI |
-| `evidence-capture` | author | One spec with per-step screenshots, video, trace, HAR and console, frozen as a redacted bundle |
+| `evidence-capture` | author | One spec with per-step screenshots, video, trace, HAR and console, plus the captioned MP4, frozen as a redacted bundle |
 | `contract-testing` | author | Status, schema, error-envelope and header assertions for every `steps.api*` call |
 | `database-testing` | author | Row, cell, column and transaction assertions for `steps.sql*` |
 | `performance-testing` | author | k6 load, stress, spike, soak and breakpoint tests with SLO thresholds |

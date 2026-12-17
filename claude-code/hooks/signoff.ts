@@ -12,6 +12,7 @@ import {
   note,
   readJson,
   readReceiptHashes,
+  readRuns,
   readText,
   run,
   under,
@@ -57,6 +58,31 @@ const REPORTS_DEFECTS = /\bdefects?\b|\bbugs?\b|known.?defect|\brework\b/i
 const VERDICTS = new Set(['bug', 'real-in-source', 'spec-ambiguity', 'not-a-bug'])
 const DISPATCH_REPRODUCER = 'Dispatch an achilles-reproducer for it (verify-change step 7a, the defect-confirmation skill): its report ends with the defect-repro JSON block, which the adapter records under'
 
+const VIDEO_REF = 'skills/evidence-capture/references/evidence-video.md'
+// The opt-out line as a brief may render it: plain, a list item (`-`, `*`, `1.`), a quote, the label in bold.
+const OPT_OUT_LINE = /^[ \t]*(?:>[ \t]*)?(?:[-*+][ \t]+|\d+[.)][ \t]+)?(?:\*\*|__)?evidence video:(?:\*\*|__)?[ \t]*(?:\*\*|__)?off(?![\w-])(?:\*\*|__)?[ \t]*(?:\((.*)\))?[ \t]*$/im
+/** What a bundle's summary.md says when its run opted out (bundle-and-summary.md). */
+const SUMMARY_SKIPPED = /video:[^\n]*skipped[^\n]*opted out/i
+
+/** The evidence-video opt-out a task, context or brief carries (`Evidence video: off (<reason>)`), as the reason a return records. */
+export function videoOptOut(text: string): string | undefined {
+  const m = OPT_OUT_LINE.exec(text)
+  return m ? `opted out: ${m[1]?.trim() || 'Evidence video: off'}` : undefined
+}
+
+/** Whether evidence videos are switched off for this agent's work: ACHILLES_EVIDENCE_VIDEO=off, the run's delegate line, or its brief's. */
+export async function videoOptedOut($: EngineInterface, opts: { agentId?: string; brief?: string; run?: { videoOptOut?: string } } = {}): Promise<boolean> {
+  const env = String((await $.env.get('ACHILLES_EVIDENCE_VIDEO').catch(() => undefined)) ?? '').trim().toLowerCase()
+  if (['off', '0', 'false', 'no'].includes(env)) return true
+  if (opts.run?.videoOptOut) return true
+  if (opts.agentId) {
+    const runs = await readRuns($)
+    if (runs.some(r => r.videoOptOut && (r.agentId === opts.agentId || r.experts.some(x => x.agentId === opts.agentId)))) return true
+  }
+  if (opts.brief && videoOptOut((await readText($, opts.brief)) ?? '')) return true
+  return false
+}
+
 type Receipt = { ticket?: unknown; negativeControl?: unknown; review?: { reviewer?: unknown; uiReviewed?: unknown; coverageSufficient?: unknown; scores?: Record<string, unknown>; total?: unknown } }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : typeof v === 'object' && v !== null ? String((v as { name?: unknown; id?: unknown }).name ?? (v as { id?: unknown }).id ?? '') : '')
@@ -96,17 +122,19 @@ async function findReceipt($: EngineInterface, top: string, key: string): Promis
   return undefined
 }
 
-async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: string[]; console: string[]; any: boolean }> {
+async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: string[]; console: string[]; any: boolean; mp4: boolean }> {
   const har: string[] = []
   const cons: string[] = []
   let any = false
+  let mp4 = false
   const visit = async (d: string, level: number) => {
     for (const e of await listDir($, d)) {
       const full = `${d}/${e.name}`
       if (e.kind === 'file') {
         if (e.name.endsWith('.har')) (har.push(full), (any = true))
         else if (e.name === 'console.log') (cons.push(full), (any = true))
-        else if (e.name === 'video.webm' || e.name === 'trace.zip') any = true
+        else if (e.name.endsWith('.mp4')) (mp4 = true), (any = true)
+        else if (e.name === 'video.webm' || e.name === 'run-video.webm' || e.name === 'trace.zip') any = true
       } else if (e.kind === 'dir') {
         if (e.name === 'screenshots') {
           if ((await listDir($, full)).length > 0) any = true
@@ -115,7 +143,7 @@ async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: 
     }
   }
   await visit(dir, 0)
-  return { har, console: cons, any }
+  return { har, console: cons, any, mp4 }
 }
 
 async function findBundle($: EngineInterface, top: string, key: string): Promise<string | undefined> {
@@ -263,6 +291,8 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
     const newest = await newestSpec($, top)
     if (st && newest > st.mtimeMs) problems.push('the receipt is OLDER than the most recently edited spec')
   }
+  if (bundle && !(await bundleArtifacts($, bundle)).mp4 && !SUMMARY_SKIPPED.test((await readText($, `${bundle}/summary.md`)) ?? '') && !(await videoOptedOut($, { agentId })))
+    problems.push(`the evidence bundle ${bundle.slice(top.length + 1)} has no captioned MP4 (video.mp4): every verdict carries one unless the run opted out (ACHILLES_EVIDENCE_VIDEO=off, or "Evidence video: off (<reason>)" in the delegate context); record it with npx --no-install achilles-video (${VIDEO_REF})`)
   if (!bundle) problems.push(`no evidence bundle for ${key} (an evidence/<${surface.branchBound ? 'branch' : 'ticket'}>-… directory with summary.md and a screenshot, video, trace or HAR)${surface.branchBound ? '; a PR with no ticket binds the bundle to the BRANCH' : ''}`)
   if (problems.length > 0) {
     const what = surface.kind === 'comment' ? 'this verdict-shaped comment reads as verified, but' : surface.kind === 'pr' ? 'this PR publishes the work as verified, but' : 'this transition signs the ticket off, but'
@@ -355,19 +385,24 @@ export function confirmationBlocks(text: string): Record<string, unknown>[] {
   return out
 }
 
-/** What a bug verdict's reproduction evidence lacks: no evidence, a cited file that does not exist, and for a ui defect no recording. */
-export async function evidenceGaps($: EngineInterface, cwd: string, block: Record<string, unknown>): Promise<string[]> {
+/** What a bug verdict's reproduction evidence lacks: no evidence, a cited file that does not exist, and no captioned MP4 unless the run opted out. */
+export async function evidenceGaps($: EngineInterface, cwd: string, block: Record<string, unknown>, optedOut = false): Promise<string[]> {
   const gaps: string[] = []
   const at = (p: string) => (p.startsWith('/') ? p : `${cwd}/${p}`)
   const evidence = Array.isArray(block.evidence) ? block.evidence.filter((x): x is string => typeof x === 'string') : []
   if (evidence.length === 0) gaps.push('a bug verdict with no reproduction evidence (evidence is empty)')
   for (const f of evidence) if (!(await $.fs.stat(at(f)).catch(() => undefined))) gaps.push(`the evidence ${f} does not exist`)
-  if (block.surface === 'ui') {
-    const video = typeof block.video === 'string' ? block.video : ''
-    const st = video !== '' ? await $.fs.stat(at(video)).catch(() => undefined) : undefined
-    if (!/\.(webm|mp4)$/.test(video)) gaps.push('a ui bug with no reproduction video (video: <path>.webm or .mp4; record it with playwright-cli video-start / video-chapter / video-stop)')
-    else if (!st || st.size === 0) gaps.push(`the reproduction video ${video} does not exist or is empty`)
-  } else if (block.surface === undefined) gaps.push('a bug verdict that names no surface (ui, api, backend, data); a ui bug needs its reproduction video')
+  if (block.surface === undefined) gaps.push('a bug verdict that names no surface (ui, api, backend, data)')
+  const video = typeof block.video === 'string' ? block.video : ''
+  const skipped = typeof block['video-skipped'] === 'string' ? block['video-skipped'] : ''
+  if (video === 'skipped') {
+    if (!optedOut) gaps.push(`a bug with video: skipped, and the run did not opt out of evidence videos (ACHILLES_EVIDENCE_VIDEO=off, or "Evidence video: off (<reason>)" in the brief); record the captioned MP4 with npx --no-install achilles-video (${VIDEO_REF})`)
+    else if (!/^opted out/.test(skipped)) gaps.push('a bug with video: skipped and no video-skipped reason ("opted out: <why>")')
+  } else if (!/\.mp4$/.test(video)) gaps.push(`a bug with no captioned reproduction MP4 (video: <path>.mp4, recorded with npx --no-install achilles-video; a .webm alone is not one) (${VIDEO_REF})`)
+  else {
+    const st = await $.fs.stat(at(video)).catch(() => undefined)
+    if (!st || st.size === 0) gaps.push(`the reproduction video ${video} does not exist or is empty`)
+  }
   return gaps
 }
 
@@ -379,6 +414,8 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const blocks = confirmationBlocks(`${e.answer}\n${report ?? ''}`)
   const top = await checkoutRoot($, cwd)
   const refused: string[] = []
+  const optedOut = await videoOptedOut($, { agentId: w.expert.agentId, run: w.run, brief: w.expert.brief ? under(cwd, w.expert.brief) : undefined })
+  let gaps: string[] = []
   for (const block of blocks) {
     const id = String(block['defect-id'])
     const ticket = String(block.ticket ?? '')
@@ -386,7 +423,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*-D[0-9]+$/.test(id) || id.replace(/-D[0-9]+$/, '') !== ticket) refused.push(`"${id}": the defect id must be <ticket>-D<n> for its ticket ("${ticket}")`)
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
     else if (verdict === 'bug' && !(Number((block.reproduction as { observed?: unknown })?.observed) >= 1)) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
-    else if (verdict === 'bug' && (await evidenceGaps($, cwd, block)).length > 0) refused.push(...(await evidenceGaps($, cwd, block)).map(g => `${id}: ${g}`))
+    else if (verdict === 'bug' && (gaps = await evidenceGaps($, cwd, block, optedOut)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
     else {
       const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
       const record = { ...block, report: w.expert.report, recordedBy: { agentId: w.expert.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }
