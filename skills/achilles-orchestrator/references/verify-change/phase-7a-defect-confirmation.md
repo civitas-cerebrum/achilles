@@ -59,7 +59,9 @@ Each brief carries:
    suggested name untouched.
 2. **The acceptance criteria verbatim**, and the ticket text they come from.
 3. **The environment**: URL, the account and role to use (by `.env` key name, never the value),
-   the flags and add-ons that must be on, any fixture file to upload.
+   the flags and add-ons that must be on, any fixture file to upload. It names the change under
+   test as `Change under test: <PR or branch>`; the reproducer records the same name as
+   `change-build.under-test`, and the adapter refuses a change build recorded as another one.
 4. **Read access to the application source**, frontend and backend where both exist, and where
    that source lives (a checkout, a branch, a container image and its build date).
 5. **What the reproducer must not read**: the suite, the run's knowledge base, the scenario files,

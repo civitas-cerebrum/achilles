@@ -14,7 +14,9 @@ baseline:
   criterion: none
   method: source
   platform: web
-  main-build: origin/main 9b07e3d
+  main-build:
+    id: origin/main
+    commit: 9b07e3d
   attempts: 1
   observed: 1
   reason: the same unchecked index at src/app/save/merge.ts:41 on main; the PR does not touch the file

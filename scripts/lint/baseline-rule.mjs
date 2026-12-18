@@ -54,5 +54,16 @@ export function run(report) {
   if (!/## Other platforms: where else it happens/.test(rule)) detail.push(`${RULE}: the cross-platform section is missing`);
   if (!baseline['main-commit-source'] || !baseline.criterion) detail.push(`${SCHEMA}: baseline has no main-commit-source or criterion field`);
   if (!baseline['main-verified'] || !baseline.drift) detail.push(`${SCHEMA}: baseline has no main-verified or drift field (the proof the main build is main)`);
+  // Which builds they are: both recorded as builds tied to a commit, the change build to the PR under test.
+  const cb = baseline['change-build'] ?? {};
+  const mb = baseline['main-build'] ?? {};
+  if (cb.type !== 'object' || !['commit', 'source', 'under-test', 'head', 'head-check', 'target'].every((k) => (cb.required ?? []).includes(k)) || !cb.properties?.['merge-ref'])
+    detail.push(`${SCHEMA}: baseline.change-build is not a build record (commit, source, under-test, head, head-check, target required; merge-ref allowed)`);
+  if (mb.type !== 'object' || !(mb.required ?? []).includes('commit') || !mb.properties?.target) detail.push(`${SCHEMA}: baseline.main-build is not a build record (commit required, target allowed)`);
+  for (const k of ['build-job', 'deploy-job', 'served-version']) if (!baseline['main-commit-source']?.properties?.[k]) detail.push(`${SCHEMA}: main-commit-source has no ${k} (ci-metadata on the web)`);
+  if (!baseline['outside-git'] || !baseline['target-mismatch']) detail.push(`${SCHEMA}: baseline has no outside-git or target-mismatch field`);
+  for (const re of [/\*\*Which build each one is\.\*\*/, /\*\*Drift outside git\.\*\*/]) if (!re.test(rule)) detail.push(`${RULE}: lost ${re}`);
+  const ladder = 'skills/achilles-orchestrator/references/verify-change/phase-8-negative-control.md';
+  if (!existsSync(ladder) || !/staging environment built from main's tip/.test(readFileSync(ladder, 'utf8'))) detail.push(`${ladder}: the web ladder has no staging built from main's tip`);
   report(`baseline-reproduction rule: web and platform how-to, schema origin, ${CITERS.length} citing files`, detail.length === 0, detail);
 }

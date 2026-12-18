@@ -15,8 +15,20 @@ baseline:
   origin: introduced
   method: live
   platform: web
-  change-build: https://pr-1234.preview.example.test (commit 4f2a9c1)
-  main-build: https://main.preview.example.test (commit 9b07e3d, the merge-base)
+  change-build:
+    id: https://pr-1234.preview.example.test
+    commit: 4f2a9c1
+    source:
+      kind: embedded
+      ref: the version endpoint of the preview environment, field commit
+    under-test: PR 1234
+    head: 4f2a9c1
+    head-check: gh pr view 1234 --json headRefOid
+    target: preview deploy
+  main-build:
+    id: https://main.preview.example.test
+    commit: 9b07e3d
+    target: preview deploy
   main-commit: 9b07e3d
   main-commit-date: 2026-12-10
   tip-overlap:

@@ -16,7 +16,10 @@ baseline:
   criterion: none
   method: live
   platform: web
-  main-build: https://main.preview.example.test (commit 9b07e3d)
+  main-build:
+    id: https://main.preview.example.test
+    commit: 9b07e3d
+    target: preview deploy
   main-commit: 9b07e3d
   main-commit-date: 2026-12-10
   main-commit-source:

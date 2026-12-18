@@ -210,7 +210,12 @@ const DRIFT_NONE = { 'merge-base': '9b07e3d', direction: 'same', ahead: 0, behin
 const TIP = { against: '2c4e8a1', files: ['src/app/save/save-step.component.html'], 'resolved-by': 'git grep -l SaveStepComponent', hunks: [] }
 const MAIN_PROOF = { 'tip-overlap': TIP, 'main-commit': '9b07e3d', 'main-commit-date': '2026-12-10', 'main-commit-source': { kind: 'embedded', ref: 'the version endpoint, field commit' }, 'main-verified': { command: 'git merge-base --is-ancestor 9b07e3d origin/main', exit: 0, against: '2c4e8a1' }, drift: DRIFT_NONE }
 const GRANT = { brief: '.achilles/runs/x/briefs/grant.md', line: 'Main build: you may install the main debug build on this device, then reinstall the PR build.', 'granted-by': 'the user, in the delegate context' }
-const WEB_BASELINE = { result: 'not-reproduced', origin: 'introduced', method: 'live', platform: 'web', 'change-build': 'https://pr-1.preview.test (4f2a9c1)', 'main-build': 'https://main.preview.test (9b07e3d)', ...MAIN_PROOF, attempts: 4, observed: 0 }
+/** The build under test, proven like main: the commit seen in it, where it was read, and the head of the PR it claims to be. */
+const CHANGE_WEB = { id: 'https://pr-1.preview.test', commit: '4f2a9c1', source: { kind: 'embedded', ref: 'the version endpoint, field commit' }, 'under-test': 'PR 1', head: '4f2a9c1', 'head-check': 'gh pr view 1 --json headRefOid', target: 'full server-rendered deploy' }
+const MAIN_WEB = { id: 'https://main.preview.test', commit: '9b07e3d', target: 'full server-rendered deploy' }
+const CHANGE_DEVICE = { ...CHANGE_WEB, id: 'com.example.app 5.12.0 (51203)', source: { kind: 'embedded', ref: 'the about screen, build commit' }, target: 'debug build' }
+const MAIN_DEVICE = { id: 'com.example.app 5.12.0 (51190)', commit: '9b07e3d', target: 'debug build' }
+const WEB_BASELINE = { result: 'not-reproduced', origin: 'introduced', method: 'live', platform: 'web', 'change-build': CHANGE_WEB, 'main-build': MAIN_WEB, ...MAIN_PROOF, attempts: 4, observed: 0 }
 /** Where else the defect happens: a web-only product checks no other platform. */
 const SINGLE = { platforms: ['web'], own: 'web', source: 'tests/e2e/docs/app-context.md: a web application, no native clients' }
 const BUG = { 'cross-platform': SINGLE, ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4, 'identified-by': 'paragraph 3 shows the address in the birth-month blank' }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4', baseline: WEB_BASELINE }
@@ -223,6 +228,9 @@ async function reproduce($: EngineInterface, h: Harness, orchestrator: string, v
   h.write(`${ROOT}/.achilles/runs/x/repro/04.png`, 'png')
   h.write(`${ROOT}/.achilles/runs/x/repro/ABC-1-D1.webm`, 'webm')
   h.write(`${ROOT}/.achilles/runs/x/repro/ABC-1-D1.mp4`, 'mp4')
+  // The brief puts a change under test, as phase 7a's brief does; the change build's record names the same PR.
+  const brief = `${ROOT}/.achilles/runs/x/briefs/${slug}.md`
+  if (!h.files.has(brief)) h.write(brief, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nChange under test: PR 1, its preview build.\n')
   const reproducer = await spawnExpert($, h, 'reproducer', orchestrator, `Read \`.achilles/runs/x/briefs/${slug}.md\` first; write your report to \`.achilles/runs/x/reports/${slug}.md\`.`)
   await $.tool.call({ tool: 'Skill', skill: 'achilles:defect-confirmation', agentId: reproducer } as never)
   h.write(`${ROOT}/.achilles/runs/x/reports/${slug}.md`, `# Reproduction\n\n\`\`\`json\n${JSON.stringify(verdict)}\n\`\`\`\n`)
@@ -385,7 +393,7 @@ test('the opt-out line in a reproducer brief counts as the opt-out', async ($, o
   const h = engine(on)
   mock.session(on)
   const { orchestrator } = await setup($, h)
-  h.write(`${ROOT}/.achilles/runs/x/briefs/repro-dev.md`, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nEvidence video: off (developer machine: screenshots only)\n')
+  h.write(`${ROOT}/.achilles/runs/x/briefs/repro-dev.md`, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nChange under test: PR 1.\n\nEvidence video: off (developer machine: screenshots only)\n')
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D4', video: 'skipped', 'video-skipped': 'opted out: developer machine: screenshots only' }, 'repro-dev')
   expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D4.json`)).toBe(true)
 })
@@ -446,7 +454,7 @@ test('a bug or real-in-source verdict is recorded only with its baseline on the 
   const recorded = (id: string) => h.files.has(`${CONFIRM_DIR}/ABC-1/${id}.json`)
   const last = () => notes(session, orchestrator).join('\n')
   h.write(`${ROOT}/.achilles/runs/x/briefs/grant.md`, 'brief')
-  const DEVICE = { ...WEB_BASELINE, platform: 'android', 'change-build': 'com.example.app 5.12.0 (51203)', 'main-build': 'com.example.app 5.12.0 (51190), main-branch debug build', restored: true, 'install-grant': GRANT }
+  const DEVICE = { ...WEB_BASELINE, platform: 'android', 'change-build': CHANGE_DEVICE, 'main-build': MAIN_DEVICE, restored: true, 'install-grant': GRANT }
   let n = 20
   const run = async (fields: Record<string, unknown>) => {
     const id = `ABC-1-D${++n}`
@@ -477,6 +485,12 @@ test('a bug or real-in-source verdict is recorded only with its baseline on the 
   id = await run({ reproduction: { attempts: 3, observed: 1 }, baseline: WEB_BASELINE })
   expect(recorded(id)).toBe(false)
   expect(last()).toContain('it needs at least 9')
+
+  // The change build is the PR the brief put under test, not another one.
+  h.write(`${ROOT}/.achilles/runs/x/briefs/repro-other.md`, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nChange under test: PR 2, its preview build.\n')
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D80' }, 'repro-other')
+  expect(recorded('ABC-1-D80')).toBe(false)
+  expect(last()).toContain('the brief does not name PR 1')
 
   // Device: the change build must be reinstalled and verified after the swap.
   id = await run({ baseline: { ...DEVICE, restored: undefined } })
@@ -516,8 +530,8 @@ test('a bug or real-in-source verdict is recorded only with its baseline on the 
   await ok({ reproduction: { attempts: 3, observed: 1, 'identified-by': 'paragraph 3, the claimed blank' }, baseline: { ...WEB_BASELINE, attempts: 9 } }, 'introduced')
   await ok({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'android', reason: 'baseline not checked: no main-branch debug build is published' } }, 'undetermined')
   await ok({ baseline: { result: 'not-applicable', origin: 'not-applicable', reason: 'no change under test: exploratory run on staging' } }, 'not-applicable')
-  await ok({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'ios', 'main-build': 'com.example.app 5.12.0 (409)', restored: true, reason: 'baseline not checked: the main build crashed on launch; PR build reinstalled', 'install-grant': GRANT, ...MAIN_PROOF } }, 'undetermined')
-  await ok({ verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 }, baseline: { result: 'reproduced', origin: 'pre-existing', method: 'source', platform: 'web', criterion: 'none', 'main-build': 'origin/main 9b07e3d', attempts: 1, observed: 1 } }, 'pre-existing')
+  await ok({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'ios', 'main-build': { ...MAIN_DEVICE, id: 'com.example.app 5.12.0 (409)' }, 'change-build': CHANGE_DEVICE, restored: true, reason: 'baseline not checked: the main build crashed on launch; PR build reinstalled', 'install-grant': GRANT, ...MAIN_PROOF } }, 'undetermined')
+  await ok({ verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 }, baseline: { result: 'reproduced', origin: 'pre-existing', method: 'source', platform: 'web', criterion: 'none', 'main-build': { id: 'origin/main', commit: '9b07e3d' }, attempts: 1, observed: 1 } }, 'pre-existing')
   await ok({ verdict: 'not-a-bug', baseline: undefined })
   await ok({ verdict: 'spec-ambiguity', baseline: undefined, evidence: [], video: undefined })
 })
@@ -533,7 +547,7 @@ test('baseline attempts: as many as the change build when it always showed, enou
 test('baselineGaps, called directly: goal not met, the main build proven and close to the merge-base, counts on both builds, the failure identified, the device grant', async () => {
   const exists = async (p: string) => p === '.achilles/runs/x/repro/main-04.png' || p === GRANT.brief
   const SEEN = { ...WEB_BASELINE, result: 'reproduced', observed: 4, criterion: 'none', 'identified-by': 'the same blank on main', 'signature-match': 'full', evidence: ['.achilles/runs/x/repro/main-04.png'] }
-  const DEVICE = { ...WEB_BASELINE, platform: 'android', 'main-build': 'com.example.app (51190), main debug build', restored: true, 'install-grant': GRANT }
+  const DEVICE = { ...WEB_BASELINE, platform: 'android', 'change-build': CHANGE_DEVICE, 'main-build': MAIN_DEVICE, restored: true, 'install-grant': GRANT }
   const gaps = (baseline: Record<string, unknown> | undefined, extra: Record<string, unknown> = {}) => baselineGaps({ ...BUG, ...extra, baseline }, exists)
   const one = async (baseline: Record<string, unknown> | undefined, needle: string, extra: Record<string, unknown> = {}) => expect((await gaps(baseline, extra)).join('\n')).toContain(needle)
 
@@ -589,8 +603,8 @@ test('baselineGaps, called directly: goal not met, the main build proven and clo
   await one({ ...DEVICE, 'main-commit-source': { ...CI, 'installed-sha256': 'b'.repeat(64) } }, 'is not the file installed')
   await one({ ...DEVICE, 'main-commit-source': { kind: 'ci-metadata', ref: 'run 1' } }, 'no SHA-256 of the CI artifact')
   await one({ ...DEVICE, 'main-commit-source': undefined }, 'does not say where its commit was read')
-  // Live test 4: the pre-install check of main's tip is recorded when the merge-base build is used, with the root-cause paths resolved.
-  await one({ ...WEB_BASELINE, 'tip-overlap': undefined }, 'no record of the pre-install check against main')
+  // Live test 4: the check of main's tip, made before deploying or installing, is recorded when the merge-base build is used, with the root-cause paths resolved.
+  await one({ ...WEB_BASELINE, 'tip-overlap': undefined }, 'no record of the check against main')
   await one({ ...WEB_BASELINE, 'tip-overlap': { ...TIP, files: [] } }, 'names no root-cause file paths')
   await one({ ...WEB_BASELINE, 'tip-overlap': { ...TIP, 'resolved-by': '' } }, 'how the class and resource names were resolved')
   await one({ ...WEB_BASELINE, 'tip-overlap': { ...TIP, hunks: HUNKS } }, 'tip-overlap hunks with no judgement')
@@ -630,6 +644,71 @@ test('baselineGaps, called directly: goal not met, the main build proven and clo
   // 6. A device swap names its grant.
   await one({ ...DEVICE, 'install-grant': undefined }, 'names no grant for the install')
   expect((await gaps({ ...DEVICE, method: 'source' })).join('\n')).not.toContain('install-grant')
+})
+
+// Web live test: the change build is proven to be the PR under test, and the main build is main, not the change build.
+// Shaped after the tester's records (a feature host built from the PR merge ref, staging built from main's tip), with the names made generic.
+const MAIN_TIP = 'd4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3'
+const MERGE_BASE = '7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b'
+const MERGE_REF = 'e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0'
+const PR_HEAD = '3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d'
+const FEATURE_HOST = 'https://abc-1-dialog-stacking.feature.example.test'
+const WEB_CI = (version: string, deploy: string) => ({ kind: 'ci-metadata', ref: `CI run for ${version}`, 'build-job': `build job: version ${version}`, 'deploy-job': `deploy job: ${deploy}, image tag ${version}`, 'served-version': `the page served ${version} at the start and end of every attempt` })
+const FEATURE_BUILD = { id: FEATURE_HOST, commit: MERGE_REF.slice(0, 8), source: WEB_CI(`abc-1-dialog-stacking-${MERGE_REF.slice(0, 8)}`, 'feature environment'), 'under-test': 'PR 77', head: PR_HEAD, 'head-check': 'gh pr view 77 --json headRefOid', 'merge-ref': MERGE_REF, base: MERGE_BASE, target: 'full server-rendered deploy' }
+const STAGING_BUILD = { id: 'https://staging.example.test', commit: MAIN_TIP, target: 'full server-rendered deploy' }
+const WEB_RECORD = {
+  ...BUG,
+  reproduction: { attempts: 9, observed: 8, 'identified-by': 'the delete control of the second saved method is named after the first, the claimed signature' },
+  baseline: {
+    result: 'reproduced', origin: 'pre-existing', method: 'live', platform: 'web', 'change-build': FEATURE_BUILD, 'main-build': STAGING_BUILD,
+    'main-commit': MAIN_TIP, 'main-commit-date': '2026-12-18T13:50:03Z', 'main-commit-source': WEB_CI('0.1.500', 'staging'),
+    'main-verified': { command: `git fetch origin +refs/heads/main:refs/remotes/origin/main && git merge-base --is-ancestor ${MAIN_TIP} origin/main`, exit: 0, against: MAIN_TIP },
+    drift: { 'merge-base': MERGE_BASE, direction: 'ahead', ahead: 47, behind: 0, days: 8, overlap: { hunks: [] }, checked: 'git rev-list --count both ways; git diff on the root-cause files: no hunks' },
+    'outside-git': [{ what: 'the translation dictionary, served by a translations service at runtime', checked: 'fetched the key on both hosts and compared the text', same: 'yes' }],
+    criterion: 'none', 'signature-match': 'full', 'identified-by': 'the same misnamed delete control on staging', attempts: 9, observed: 9, evidence: ['.achilles/runs/x/repro/main-01.png'],
+  },
+}
+
+test('baselineGaps, web: the change build is the PR under test, and the main build is main and not the change build', async () => {
+  const exists = async () => true
+  const B = WEB_RECORD.baseline
+  const gaps = (baseline: Record<string, unknown>, brief?: string) => baselineGaps({ ...WEB_RECORD, baseline }, exists, brief)
+  const one = async (baseline: Record<string, unknown>, needle: string, brief?: string) => expect((await gaps(baseline, brief)).join('\n')).toContain(needle)
+
+  // The generic web record passes: a merge-ref build of the PR, staging built from main's tip, CI metadata without binary digests.
+  expect(await gaps(B)).toEqual([])
+  expect(await gaps(B, 'Change build: the feature host for PR 77.')).toEqual([])
+
+  // Hole 1, as the tester wrote it: a free-text change build is not a build record.
+  await one({ ...B, 'change-build': `${FEATURE_HOST} (PR 77 head 9e8d7c6b5a; page version abc-1-dialog-stacking-${MERGE_REF.slice(0, 8)})` }, 'baseline.change-build: id, commit')
+  // Hole 1, structured: the commit seen in the build is neither the PR head nor its merge ref.
+  await one({ ...B, 'change-build': { ...FEATURE_BUILD, head: '9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d', 'merge-ref': undefined, base: undefined } }, 'is neither the head 9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d of PR 77 nor its merge ref')
+  expect(await gaps({ ...B, 'change-build': { ...FEATURE_BUILD, commit: PR_HEAD.slice(0, 10), 'merge-ref': undefined, base: undefined } })).toEqual([])
+  await one({ ...B, 'change-build': { ...FEATURE_BUILD, base: undefined } }, 'a merge-ref build with no base')
+  await one({ ...B, 'change-build': { ...FEATURE_BUILD, 'head-check': '' } }, 'how the head of PR 77 was resolved')
+  // ...and a mismatch with the PR or branch the brief puts under test.
+  await one(B, 'the brief does not name PR 77', 'Change build: the feature host for PR 771.')
+
+  // Hole 2, as the tester wrote it: a free-text main build, here the feature host.
+  await one({ ...B, 'main-build': `${FEATURE_HOST} (PR 77, merge ref ${MERGE_REF.slice(0, 8)})` }, 'baseline.main-build: id, commit')
+  // Hole 2, structured: the main build is the feature host, at the merge ref.
+  await one({ ...B, 'main-build': { id: `${FEATURE_HOST}/checkout`, commit: MERGE_REF, target: 'full server-rendered deploy' } }, 'the main build is the change build')
+  await one({ ...B, 'main-build': { ...STAGING_BUILD, id: FEATURE_HOST } }, 'the main build is the change build')
+  await one({ ...B, 'main-build': { ...STAGING_BUILD, commit: MERGE_REF } }, `is not main-commit ${MAIN_TIP}`)
+  // On a device both builds share a package id; the commit tells them apart.
+  expect(await gaps({ ...B, platform: 'android', 'change-build': { ...FEATURE_BUILD, id: 'com.example.app', source: { kind: 'embedded', ref: 'the about screen' } }, 'main-build': { ...STAGING_BUILD, id: 'com.example.app' }, 'main-commit-source': { kind: 'embedded', ref: 'the about screen' }, restored: true, 'install-grant': GRANT })).toEqual([])
+
+  // (c) CI metadata on the web: the build job's version, the deploy job and the version served, not binary digests.
+  await one({ ...B, 'main-commit-source': { ...WEB_CI('0.1.500', 'staging'), 'deploy-job': undefined } }, 'build-job, deploy-job and served-version')
+  await one({ ...B, 'change-build': { ...FEATURE_BUILD, source: { kind: 'ci-metadata', ref: 'run 1' } } }, 'build-job, deploy-job and served-version')
+  // (e) Runtime content held outside git: each dependency says how it was checked.
+  await one({ ...B, 'outside-git': [{ what: 'feature flags' }] }, 'outside-git')
+  await one({ ...B, 'outside-git': [{ what: 'feature flags', checked: 'read both flag sets', same: 'no' }] }, 'outside-git')
+  expect(await gaps({ ...B, 'outside-git': [{ what: 'feature flags', checked: 'read both flag sets', same: 'no', reason: 'the differing flag gates another page' }] })).toEqual([])
+  // (f) The same kind of target on both builds, or the difference stated.
+  await one({ ...B, 'main-build': { ...STAGING_BUILD, target: 'partial server-rendered deploy' } }, 'a different kind of target')
+  expect(await gaps({ ...B, 'main-build': { ...STAGING_BUILD, target: 'partial server-rendered deploy' }, 'target-mismatch': 'the defect is in client markup, rendered the same by both' })).toEqual([])
+  await one({ ...B, 'main-build': { id: 'https://staging.example.test', commit: MAIN_TIP } }, 'a different kind of target')
 })
 
 // Cross-platform: a defect of a product with other client platforms is also checked on their main builds.

@@ -15,8 +15,20 @@ baseline:
   origin: introduced
   method: live
   platform: android
-  change-build: com.example.app 5.12.0 (build 51203), PR build
-  main-build: com.example.app 5.12.0 (build 51190), main-branch debug build
+  change-build:
+    id: com.example.app 5.12.0 (build 51203)
+    commit: 4f2a9c1
+    source:
+      kind: embedded
+      ref: the about screen, build commit
+    under-test: PR 1234
+    head: 4f2a9c1
+    head-check: gh pr view 1234 --json headRefOid
+    target: debug build
+  main-build:
+    id: com.example.app 5.12.0 (build 51190)
+    commit: 9b07e3d
+    target: debug build
   main-commit: 9b07e3d
   main-commit-date: 2026-12-10
   main-commit-source:
