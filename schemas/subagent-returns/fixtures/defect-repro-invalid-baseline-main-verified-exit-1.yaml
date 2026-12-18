@@ -26,6 +26,12 @@ baseline:
     command: git merge-base --is-ancestor 9b07e3d origin/main
     exit: 1
     against: 2c4e8a1
+  tip-overlap:
+    against: 2c4e8a1
+    files:
+      - src/app/save/save-step.component.html
+    resolved-by: git grep -l SaveStepComponent
+    hunks: []
   drift:
     merge-base: 9b07e3d
     direction: same

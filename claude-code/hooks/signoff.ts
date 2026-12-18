@@ -438,6 +438,7 @@ export function mainProofGaps(b: Record<string, unknown>, origin: string): strin
     const art = str(src['artifact-sha256']).toLowerCase()
     const inst = str(src['installed-sha256']).toLowerCase()
     if (!/^[0-9a-f]{64}$/.test(art) || !/^[0-9a-f]{64}$/.test(inst)) gaps.push('a main commit read from CI metadata with no SHA-256 of the CI artifact and of the installed file (main-commit-source.artifact-sha256, installed-sha256)')
+    else if (src['artifact-zip-sha256'] !== undefined && !/^[0-9a-f]{64}$/.test(str(src['artifact-zip-sha256']).toLowerCase())) gaps.push('main-commit-source.artifact-zip-sha256 is not a SHA-256 (the downloaded CI archive; artifact-sha256 is the app binary inside it)')
     else if (art !== inst) gaps.push('the CI artifact the commit was read from is not the file installed (artifact-sha256 differs from installed-sha256), so the commit says nothing about the build under test')
   }
   const v = (b['main-verified'] ?? {}) as Record<string, unknown>
@@ -462,6 +463,19 @@ export function mainProofGaps(b: Record<string, unknown>, origin: string): strin
   const bad = hunks.filter(h => !h || typeof h !== 'object' || !str((h as Record<string, unknown>).file).trim() || !str((h as Record<string, unknown>).summary).trim())
   if (bad.length > 0) gaps.push('an overlap hunk with no file or no summary (drift.overlap.hunks: file and a one-line summary each)')
   if (hunks.length > 0 && (typeof ov.related !== 'boolean' || !str(ov.reason).trim())) gaps.push(`${hunks.length} hunk(s) between the build and the merge-base touch the root-cause files, with no judgement whether they change the defect's code path (drift.overlap.related and reason) (${BASELINE_REF} §"The main build")`)
+  if (direction === 'same') {
+    // The merge-base build is in use: the pre-install check of main's tip (step 1) is part of the record.
+    const t = (b['tip-overlap'] ?? {}) as Record<string, unknown>
+    const files = Array.isArray(t.files) ? t.files.filter((f): f is string => typeof f === 'string' && f.trim() !== '') : []
+    const th = Array.isArray(t.hunks) ? t.hunks : undefined
+    if (typeof b['tip-overlap'] !== 'object' || !SHA.test(str(t.against)) || th === undefined)
+      gaps.push(`a merge-base build with no record of the pre-install check against main's tip (baseline.tip-overlap: against, files, resolved-by, hunks, and related with its reason when there are hunks) (${BASELINE_REF} §"Which build, in order")`)
+    else {
+      if (files.length === 0) gaps.push('tip-overlap names no root-cause file paths (tip-overlap.files: resolve the classes and resources the root cause names to paths)')
+      if (!str(t['resolved-by']).trim()) gaps.push('tip-overlap does not say how the class and resource names were resolved to paths (tip-overlap.resolved-by: e.g. git grep -l <name>)')
+      if (th.length > 0 && (typeof t.related !== 'boolean' || !str(t.reason).trim())) gaps.push(`tip-overlap hunks with no judgement whether they change the defect's code path (tip-overlap.related and reason)`)
+    }
+  }
   if (!Number.isInteger(days)) gaps.push(`drift.days ${days} is not a whole number: round the time between the two commit dates up (3.01 is 4)`)
   const far = days > MAX_DRIFT_DAYS
   const where = direction === 'ahead' ? `${ahead} commits ahead of` : `${behind} commits behind`

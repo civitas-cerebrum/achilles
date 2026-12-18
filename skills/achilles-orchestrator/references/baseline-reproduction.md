@@ -29,7 +29,7 @@ The main build is the product at the main branch (the merge-base of the change, 
 
 1. **Read the commit the build was made from**, from one of these sources, recorded as `main-commit-source`:
    - `embedded`: the build's own metadata (a version endpoint or build footer on the web; a build-info field, `BuildConfig` value or `Info.plist` key compiled into an app);
-   - `ci-metadata`: the CI run that produced the build (its run URL and commit). An app often does not carry its commit, so this is the usual source on a device, and it counts only when the SHA-256 of the CI run's artifact equals the SHA-256 of the file you install (`artifact-sha256`, `installed-sha256`);
+   - `ci-metadata`: the CI run that produced the build (its run URL and commit). An app often does not carry its commit, so this is the usual source on a device, and it counts only when the SHA-256 of the app binary in the CI run's artifact (the APK, IPA or `.app` itself, not the downloaded archive around it) equals the SHA-256 of the file you install (`artifact-sha256`, `installed-sha256`). A CI API rarely gives a digest, so hash the binary you extracted; the archive's own hash may go in `artifact-zip-sha256`;
    - `deployment-record`: the deployment history of the environment (web only);
    - `local-build`: a build you made from a checkout of the commit. No artifact hash exists to compare, so the proof is the checkout itself: `git rev-parse HEAD` equal to `main-commit`, `git status --porcelain` empty before the build (`clean: true`), and the build `command` recorded; on a device, record the SHA-256 of the file the build produced and install that file (`installed-sha256`).
    Never the name the tool was asked for. Record the commit's date as `main-commit-date`.
@@ -48,7 +48,7 @@ A build more than 30 days from the merge-base, or whose overlap is related, cann
 
 **Which build, in order.** The merge-base build comes first; a build at main's tip is the fallback, because install tooling usually reaches the tip.
 
-1. **Before installing anything**, measure the drift from the diff alone: `git diff <merge-base> origin/main -- <root-cause files>`. If those hunks are related to the defect's code path, do not install the tip: go straight to step 3.
+1. **Before installing anything**, measure the drift from the diff alone: `git diff <merge-base> origin/main -- <root-cause files>`. The root cause often names classes, string keys or resources rather than files: resolve each to its path first (`git grep -l <name>`, the resource directory for a key) and record the paths and how you found them. If those hunks are related to the defect's code path, do not install the tip: go straight to step 3. When the build used is the merge-base, this check is recorded as `tip-overlap` (`against`: the tip's commit, `files`, `resolved-by`, `hunks`, and `related` with its `reason` when there are hunks).
 2. Otherwise use the build at hand (the tip, a cached artifact), measure its drift and judge its overlap as above.
 3. When the build at hand has related overlap or is more than 30 days away, the next step is a build **of the merge-base** (the CI artifact of the merge-base commit, or a `local-build` of it), installed in its place: one more swap. Only when no merge-base build can be had is the origin `undetermined`, and `merge-base-build` says why (`available: false`, `reason`).
 
@@ -108,6 +108,7 @@ The reproducer's return carries a `baseline` object ([`schemas/subagent-returns/
 | `criterion` | for a defect seen on main: the criterion (or ticket goal) it maps to, or `none`; a `pre-existing` defect that maps to one needs `not-the-goal`: why that criterion does not ask this change to fix it |
 | `criterion-reading` | with a criterion: `change-goal` (the criterion states what this change is to do) or `still-works` (it states behaviour the change must keep) |
 | `signature-match`, `signature-diff`, `claim-reproduced` | on main: `full`, `partial` or `none` (§"Is it this defect?"); the differing part for `partial` and `none`; `true` when a partial match's claim reproduces against its oracle |
+| `tip-overlap` | when the build used is the merge-base: the pre-install check of step 1 (§"Which build, in order"): `against`, `files`, `resolved-by`, `hunks`, `related`, `reason` |
 | `merge-base-build` | when related overlap or age left the origin `undetermined`: `available` (whether a merge-base build could be had) and `reason` |
 | `install-grant` | android and ios: `brief` (the brief file), `line` (the line that grants the swap, quoted) and `granted-by` (who it came from); required whenever a main build is named for a device |
 | `attempts`, `observed` | the counts on main |

@@ -207,7 +207,8 @@ test('receipt rules: a review must name its reviewer, look at the UI, judge cove
 const CONFIRM_DIR = `${ROOT}/.achilles/defect-confirmations`
 /** The same reproduction on the main build: a web environment without the change, where the defect does not show. */
 const DRIFT_NONE = { 'merge-base': '9b07e3d', direction: 'same', ahead: 0, behind: 0, days: 0, overlap: { hunks: [] }, checked: 'git rev-list --count both ways' }
-const MAIN_PROOF = { 'main-commit': '9b07e3d', 'main-commit-date': '2026-12-10', 'main-commit-source': { kind: 'embedded', ref: 'the version endpoint, field commit' }, 'main-verified': { command: 'git merge-base --is-ancestor 9b07e3d origin/main', exit: 0, against: '2c4e8a1' }, drift: DRIFT_NONE }
+const TIP = { against: '2c4e8a1', files: ['src/app/save/save-step.component.html'], 'resolved-by': 'git grep -l SaveStepComponent', hunks: [] }
+const MAIN_PROOF = { 'tip-overlap': TIP, 'main-commit': '9b07e3d', 'main-commit-date': '2026-12-10', 'main-commit-source': { kind: 'embedded', ref: 'the version endpoint, field commit' }, 'main-verified': { command: 'git merge-base --is-ancestor 9b07e3d origin/main', exit: 0, against: '2c4e8a1' }, drift: DRIFT_NONE }
 const GRANT = { brief: '.achilles/runs/x/briefs/grant.md', line: 'Main build: you may install the main debug build on this device, then reinstall the PR build.', 'granted-by': 'the user, in the delegate context' }
 const WEB_BASELINE = { result: 'not-reproduced', origin: 'introduced', method: 'live', platform: 'web', 'change-build': 'https://pr-1.preview.test (4f2a9c1)', 'main-build': 'https://main.preview.test (9b07e3d)', ...MAIN_PROOF, attempts: 4, observed: 0 }
 const BUG = { ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4, 'identified-by': 'paragraph 3 shows the address in the birth-month blank' }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4', baseline: WEB_BASELINE }
@@ -586,6 +587,16 @@ test('baselineGaps, called directly: goal not met, the main build proven and clo
   await one({ ...DEVICE, 'main-commit-source': { ...CI, 'installed-sha256': 'b'.repeat(64) } }, 'is not the file installed')
   await one({ ...DEVICE, 'main-commit-source': { kind: 'ci-metadata', ref: 'run 1' } }, 'no SHA-256 of the CI artifact')
   await one({ ...DEVICE, 'main-commit-source': undefined }, 'does not say where its commit was read')
+  // Live test 4: the pre-install check of main's tip is recorded when the merge-base build is used, with the root-cause paths resolved.
+  await one({ ...WEB_BASELINE, 'tip-overlap': undefined }, 'no record of the pre-install check against main')
+  await one({ ...WEB_BASELINE, 'tip-overlap': { ...TIP, files: [] } }, 'names no root-cause file paths')
+  await one({ ...WEB_BASELINE, 'tip-overlap': { ...TIP, 'resolved-by': '' } }, 'how the class and resource names were resolved')
+  await one({ ...WEB_BASELINE, 'tip-overlap': { ...TIP, hunks: HUNKS } }, 'tip-overlap hunks with no judgement')
+  expect(await gaps({ ...WEB_BASELINE, 'tip-overlap': { ...TIP, hunks: HUNKS, related: true, reason: 'a later change rewrites the string the defect names' } })).toEqual([])
+  expect(await gaps({ ...SEEN, origin: 'pre-existing', 'tip-overlap': undefined, drift: { ...AHEAD, overlap: { hunks: [] } } })).toEqual([])
+  // The CI digest is of the installed binary inside the artifact; the zip's digest is optional and separate.
+  expect(await gaps({ ...DEVICE, 'main-commit-source': { ...CI, 'artifact-zip-sha256': 'c'.repeat(64) } })).toEqual([])
+  await one({ ...DEVICE, 'main-commit-source': { ...CI, 'artifact-zip-sha256': 'zip' } }, 'artifact-zip-sha256 is not a SHA-256')
   // 1. A local build: its proof is a clean checkout of the commit and the command.
   const LOCAL = { kind: 'local-build', ref: 'a checkout of 9b07e3d', command: './gradlew assembleDebug', clean: true }
   expect(await gaps({ ...DEVICE, 'main-commit-source': LOCAL })).toEqual([])

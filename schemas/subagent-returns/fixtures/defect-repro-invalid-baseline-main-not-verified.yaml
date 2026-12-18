@@ -19,6 +19,12 @@ baseline:
   main-build: https://main.preview.example.test (commit 9b07e3d, the merge-base)
   main-commit: 9b07e3d
   main-commit-date: 2026-12-10
+  tip-overlap:
+    against: 2c4e8a1
+    files:
+      - src/app/save/save-step.component.html
+    resolved-by: git grep -l SaveStepComponent
+    hunks: []
   drift:
     merge-base: 9b07e3d
     direction: same
