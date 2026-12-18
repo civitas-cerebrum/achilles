@@ -76,8 +76,9 @@ test('a recording gets its captions drawn in a band below the footage, a .vtt, a
   assert.equal(m.status, 'ok');
   assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true });
   assert.equal(m.warnings, undefined);
-  assert.equal(m.footage.framesOriginal, m.footage.framesCaptioned);
-  assert.ok(m.footage.psnr >= 30, `footage matches the original (${m.footage.psnr} dB)`);
+  assert.ok(m.footage.psnr >= 35, `footage matches the original (${m.footage.psnr} dB)`);
+  assert.equal(m.footage.framesBelow, 0);
+  assert.ok(Math.abs(m.footage.durationMs - m.durationMs) <= 250, 'as long as the original');
   assert.match(readFileSync(join(d, 'recording.vtt'), 'utf8'), /Step 2: open the basket/);
   // the band is under the footage: the captioned video is taller by the band, as wide, and has no caption track
   const info = spawnSync(ffmpeg, ['-hide_banner', '-i', join(d, 'recording.captioned.mp4')], { encoding: 'utf8' }).stderr;
@@ -206,7 +207,8 @@ test('decoder warnings the original recording already has do not fail the decode
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.checks.decoded, true, JSON.stringify(m.decodeNotes));
-  assert.ok(Array.isArray(m.decodeNotes) && m.decodeNotes.length > 0, 'the inherited warnings are named');
+  // the constant-rate copy has none of the original's timestamp warnings; any it has are named
+  assert.ok(m.decodeNotes === undefined || m.decodeNotes.length > 0);
   assert.equal(r.status, 0, r.stderr + r.stdout);
 });
 
@@ -233,3 +235,33 @@ test('step 1 starting after the end of a short recording is reported even when t
   const r = layoutCues({ ...base, steps: [{ caption: 'open', atMs: 2400 }] }, 2000);
   assert.deepEqual(r.dropped.map((x) => x.text), ['Step 1: open']);
 });
+
+// A phone sends no frames while its screen is still: a live Pixel 7 recording (2026-12-18) had a step whose 1.3 s
+// held two frames, then nothing for 2.4 s. Captions drawn on those frames changed only with the screen (a step's
+// caption late, or never shown), the encoder snapped frame times to a guessed rate (588 of 1043 frames moved), and
+// the mp4 ended 3 s early, cutting the closing caption. The captioned copy is written at a constant rate instead.
+test('a variable-rate recording with a long still stretch: captions on time, the video as long, the footage kept', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 180000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'cap-vfr-still-'));
+  const rec = join(d, 'recording.mp4');
+  // 10 fps for 3 s, then one frame held 5 s (a still screen), then 10 fps for 2 s
+  const parts = [
+    ['testsrc=duration=3:size=320x240:rate=10', 'a.mp4'],
+    ['testsrc2=duration=0.1:size=320x240:rate=10', 'b.mp4'],
+    ['testsrc=duration=2:size=320x240:rate=10', 'c.mp4'],
+  ];
+  for (const [src, f] of parts) assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', src, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', join(d, f)]).status, 0);
+  writeFileSync(join(d, 'list.txt'), "file 'a.mp4'\nfile 'b.mp4'\nduration 5\nfile 'c.mp4'\n");
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'concat', '-safe', '0', '-i', join(d, 'list.txt'), '-fps_mode', 'passthrough', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
+  // step 2 starts in the middle of the still stretch, where the recording has no frame at all
+  writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'read the screen', atMs: 4500 }, { caption: 'go on', atMs: 8200 }] }));
+  const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true });
+  assert.ok(Math.abs(m.footage.durationMs - m.durationMs) <= 250, `as long as the original (${m.footage.durationMs} of ${m.durationMs} ms)`);
+  // step 2's caption is drawn during the still stretch: its cue starts at 4.5 s, mid-still, and shows from there
+  const cue = m.cues.find((q) => /Step 2: read the screen/.test(q.text));
+  assert.equal(cue.startMs, 4500);
+  assert.ok(captionTrack.bandInked(ffmpeg, join(d, 'recording.captioned.mp4'), { width: 320, height: 240 }, m.band, 4.7), 'step 2 is on screen 0.2 s after it starts, with no new phone frame');
+});
+

@@ -20,8 +20,10 @@
 //                         below it, and the audio copied (a data stream, such as the metadata track Android's
 //                         screenrecord adds, cannot go into an mp4 and is left out);
 //   <name>.captions.json  the manifest: the cues, the band, the recording's duration and checks: decoded; the
-//                         footage kept (every frame carried over, and the picture above the band matches the
-//                         original's); the captions burned (the band carries text during every cue).
+//                         footage kept (the same duration, and at every moment the picture above the band matching
+//                         what the original shows then); the captions burned (the band carries text during every
+//                         cue). The copy is written at a constant 30 fps, so each caption changes on time even
+//                         where the phone sent no frame for seconds.
 //
 // FONT. libass draws the text. Where it finds no system font (a static ffmpeg without fontconfig on Linux) it
 // draws nothing and still exits 0, which `checks.captionsBurned` catches; pass --font <file.ttf> (or set
@@ -163,9 +165,17 @@ function durationMs(ffmpeg, file) {
 // The hash of the video stream's packets: equal hashes mean the footage was carried over unchanged.
 const videoHash = (ffmpeg, file) => (/MD5=([0-9a-f]+)/.exec(run(ffmpeg, ['-v', 'error', '-i', file, '-map', '0:v', '-c', 'copy', '-f', 'md5', '-']).stdout ?? '') || [])[1];
 
-// The footage above the band must match the original's to this PSNR (dB): the re-encode is near-lossless (crf 18),
-// so a real match scores well above it, and a covered, shifted or replaced picture scores far below.
-const FOOTAGE_MIN_PSNR = 30;
+// The captioned copy's frame rate: constant, so captions change on time over a variable-rate recording.
+const OUT_FPS = 30;
+// The footage above the band, compared with what the original shows at the same moment: on average at least this PSNR
+// (dB; the re-encode is near-lossless, crf 18, so a real match scores well above it), and at most this share of frames
+// below FRAME_MIN_PSNR (a burst of phone frames closer together than 1/OUT_FPS shows as one frame). A covered, shifted,
+// retimed or replaced picture fails both.
+const FOOTAGE_MIN_PSNR = 35;
+const FRAME_MIN_PSNR = 30;
+const FOOTAGE_MAX_BELOW = 0.01;
+// The captioned copy lasts as long as the original, within this.
+const DURATION_SLACK_MS = 250;
 
 function frameSize(ffmpeg, file) {
   const v = /Stream #[^\n]*Video: [^\n]*?, (\d{2,5})x(\d{2,5})/.exec(run(ffmpeg, ['-hide_banner', '-i', file]).stderr ?? '');
@@ -199,12 +209,19 @@ export function toAss(cues, size, band, fontName = 'Arial') {
 // a path inside an ffmpeg filter argument: ':' , '\\', ',' and quotes are filter syntax
 const filterPath = (p) => `'${resolve(p).replace(/\\/g, '/').replace(/'/g, "'\\''").replace(/:/g, '\\:')}'`;
 
-const frameCount = (ffmpeg, file) => { const m = [...(run(ffmpeg, ['-v', 'info', '-i', file, '-map', '0:v', '-c', 'copy', '-f', 'null', '-']).stderr ?? '').matchAll(/frame=\s*(\d+)/g)].at(-1); return m ? Number(m[1]) : 0; };
-/** Frame counts of both files, and the PSNR of the captioned file's picture above the band against the original. */
+/**
+ * Whether the footage was kept: each frame of the captioned copy, the picture above the band, against the frame the
+ * original shows at that moment (paired by time, as a player would show them). Returns the frames compared, the
+ * average PSNR and how many frames fall below FRAME_MIN_PSNR.
+ */
 function footageKept(ffmpeg, original, captioned, size) {
-  const r = run(ffmpeg, ['-hide_banner', '-i', captioned, '-i', original, '-lavfi', `[0:v]crop=${size.width}:${size.height}:0:0[a];[a][1:v]psnr`, '-f', 'null', '-']);
+  const tmp = mkdtempSync(join(tmpdir(), 'achilles-psnr-'));
+  const stats = join(tmp, 'psnr.log');
+  const r = run(ffmpeg, ['-hide_banner', '-i', captioned, '-i', original, '-lavfi', `[0:v]crop=${size.width}:${size.height}:0:0[a];[a][1:v]psnr=stats_file=${filterPath(stats)}`, '-f', 'null', '-']);
   const m = /PSNR [^\n]*average:([\d.]+|inf)/.exec(r.stderr ?? '');
-  return { framesOriginal: frameCount(ffmpeg, original), framesCaptioned: frameCount(ffmpeg, captioned), psnr: m ? (m[1] === 'inf' ? 99 : Number(Number(m[1]).toFixed(1))) : null };
+  const per = existsSync(stats) ? [...readFileSync(stats, 'utf8').matchAll(/psnr_avg:([\d.]+|inf)/g)].map((x) => (x[1] === 'inf' ? 99 : Number(x[1]))) : [];
+  rmSync(tmp, { recursive: true, force: true });
+  return { frames: per.length, fps: OUT_FPS, psnr: m ? (m[1] === 'inf' ? 99 : Number(Number(m[1]).toFixed(1))) : null, framesBelow: per.filter((v) => v < FRAME_MIN_PSNR).length };
 }
 
 /** Whether the band carries text at `t` seconds: some share of its pixels is bright on the black band. */
@@ -236,10 +253,15 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   const tmp = mkdtempSync(join(tmpdir(), 'achilles-caption-'));
   const ass = join(tmp, 'captions.ass');
   writeFileSync(ass, toAss(cues, size, band, font ? basename(font, extname(font)) : 'Arial'));
-  const filter = `pad=${size.width}:${size.height + band.height}:0:0:black,subtitles=${filterPath(ass)}${font ? `:fontsdir=${filterPath(dirname(resolve(font)))}` : ''}`;
+  const filter = `fps=${OUT_FPS}:round=up,pad=${size.width}:${size.height + band.height}:0:0:black,subtitles=${filterPath(ass)}${font ? `:fontsdir=${filterPath(dirname(resolve(font)))}` : ''}`;
   // the video re-encoded with the band (every frame kept at its own time), the audio copied, no caption track:
   // the captions are in the picture, and a second, hidden copy would show twice in players that read tracks
-  const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-map', '0:v', '-map', '0:a?', '-vf', filter, '-fps_mode', 'passthrough',
+  // A device recording has a variable frame rate with long still stretches: a static screen sends no frames, so a
+  // caption drawn on its frames would change only when the screen does (a step's caption seconds late, or never shown
+  // when no frame falls inside its time). The captioned copy is written at a constant OUT_FPS: at every moment it shows
+  // the picture the original shows then, and each caption changes on time. No B-frames: with them the mp4's duration
+  // ends early on a long last frame, cutting the closing caption (seen on a live Pixel 7 recording, 2026-12-18).
+  const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-map', '0:v', '-map', '0:a?', '-vf', filter, '-bf', '0',
     '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart',
     '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
   const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, title: cleanText(captions.title), label: captions.label ?? 'run', cues,
@@ -257,7 +279,9 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     // ffmpeg report timestamp warnings for the original itself, and those are the footage's, not the captioning's.
     const problems = (file) => {
       const r = run(ffmpeg, ['-v', 'error', '-i', file, '-f', 'null', '-']);
-      return { ok: r.status === 0, lines: new Set((r.stderr ?? '').split('\n').map((l) => l.replace(/0x[0-9a-f]+/g, '').trim()).filter(Boolean)) };
+      // a warning is compared by kind, not by its numbers: the null muxer's dts complaints about a variable frame
+      // rate name frame numbers that differ between two files of the same footage; "Last message repeated" is a count
+      return { ok: r.status === 0, lines: new Set((r.stderr ?? '').split('\n').map((l) => l.replace(/0x[0-9a-f]+/g, '').replace(/\d+/g, '#').trim()).filter((l) => l && !/^Last message repeated/.test(l))) };
     };
     const before = problems(recording); const after = problems(files.mp4);
     manifest.checks.decoded = after.ok && [...after.lines].every((l) => before.lines.has(l));
@@ -265,7 +289,9 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     // the footage kept: every frame carried over, and the picture above the band matches the original's
     const kept = footageKept(ffmpeg, recording, files.mp4, size);
     manifest.footage = kept;
-    manifest.checks.footageKept = kept.framesOriginal > 0 && kept.framesOriginal === kept.framesCaptioned && kept.psnr != null && kept.psnr >= FOOTAGE_MIN_PSNR;
+    kept.durationMs = durationMs(ffmpeg, files.mp4);
+    manifest.checks.footageKept = kept.frames > 0 && Math.abs((kept.durationMs ?? 0) - dur) <= DURATION_SLACK_MS
+      && kept.psnr != null && kept.psnr >= FOOTAGE_MIN_PSNR && kept.framesBelow / kept.frames <= FOOTAGE_MAX_BELOW;
     // the captions burned: during every cue the band carries text (libass with no font draws nothing and exits 0)
     const blank = cues.filter((q) => !bandInked(ffmpeg, files.mp4, size, band, (q.startMs + q.endMs) / 2000));
     manifest.checks.captionsBurned = blank.length === 0;
@@ -295,7 +321,7 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
   try {
     const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force'), ...(font ? { font } : {}) });
-    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.framesCaptioned}/${m.footage.framesOriginal} frames, PSNR ${m.footage.psnr} dB)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
+    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, ${m.footage.durationMs} ms of ${m.durationMs})` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
     for (const b of m.blankCues ?? []) err(`no caption drawn: ${b} (no font found? pass --font <file.ttf>)`);
     for (const w of m.warnings ?? []) err(`warning: ${w}`);
     return m.status === 'ok' ? 0 : 1;

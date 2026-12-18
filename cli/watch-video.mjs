@@ -14,9 +14,10 @@
 // says what they saw.
 //
 // WHAT IT WRITES, next to the video:
-//   <name>.watch/<role>/NN.png      one frame per caption, at the middle of its time on screen (scaled to at
-//                                   most 1600 px high); for a device video also NN-band.png, the caption band
-//                                   at full resolution;
+//   <name>.watch/<role>/NN.png      one frame per caption, the one on screen at the moment looked at (a device
+//                                   cue's middle; a storyboard step's end, once its action ran), scaled to at
+//                                   most 1600 px high; for a device video also NN-band.png, the caption band at
+//                                   full resolution;
 //   <name>.watch-<role>.json        the frames, each with the caption it should show and `seen: null`.
 //
 // THE WATCHER fills every frame's `seen` after opening the PNGs (never from the caption list alone):
@@ -82,17 +83,29 @@ export function captionPoints(video, durationMs) {
   if (existsSync(story)) {
     const m = JSON.parse(readFileSync(story, 'utf8'));
     if (Array.isArray(m.steps) && m.video) {
-      // each distinct caption: looked at inside its reading time, which starts when the step does
+      // each distinct caption: looked at at the end of its step, once the action ran and settled (the player shows a
+      // caption before its action, so earlier the screen still shows the step before); the last step, with no next
+      // caption to measure from, inside its reading time
       const steps = m.steps.filter((s, i) => s.caption && (i === 0 || s.caption !== m.steps[i - 1].caption));
       const points = steps.map((s, i) => {
-        const next = steps[i + 1]?.atMs ?? durationMs;
-        return { atMs: Math.round(s.atMs + Math.min(1500, Math.max(0, (next - s.atMs) / 2))), caption: clean(s.caption) };
+        const next = steps[i + 1]?.atMs;
+        const at = next != null ? Math.max(s.atMs, next - 400) : s.atMs + Math.min(1500, Math.max(0, (durationMs - s.atMs) / 2));
+        return { atMs: Math.round(at), caption: clean(s.caption) };
       });
       if (m.closing) points.push({ atMs: Math.max(0, durationMs - 1500), caption: clean(`Expected: ${m.closing.expected}\nActual: ${m.closing.actual}`) });
       return { source: 'achilles-video', manifest: story, points };
     }
   }
   return null;
+}
+
+/** The presentation time (s) of every decoded frame, in order. */
+const frameTimes = (ffmpeg, file) => [...(run(ffmpeg, ['-hide_banner', '-i', file, '-map', '0:v:0', '-vf', 'showinfo', '-f', 'null', '-']).stderr ?? '').matchAll(/pts_time:(-?[\d.]+)/g)].map((m) => Number(m[1]));
+/** The start time of the frame a player shows at `t` seconds: the last frame starting at or before it. */
+export function onScreenAt(times, t) {
+  let shown = times.length ? times[0] : 0;
+  for (const x of times) { if (x <= t + 1e-6) shown = x; else break; }
+  return shown;
 }
 
 /** Writes the frames and the watch file for one video. Returns the watch object. */
@@ -113,14 +126,18 @@ export function watchVideo(video, { by = 'author', force = false, ffmpeg = ffmpe
   rmSync(frameDir, { recursive: true, force: true });
   mkdirSync(frameDir, { recursive: true });
   const scale = info.height > MAX_FRAME_H ? `,scale=-2:${MAX_FRAME_H}` : '';
+  const times = frameTimes(ffmpeg, video);
   const frames = caps.points.map((p, i) => {
     const n = String(i + 1).padStart(2, '0');
-    const t = String(Math.min(p.atMs, info.durationMs - 50) / 1000);
+    // the frame on screen at that moment: the last one that starts at or before it (seeking to the moment itself gives
+    // the next frame, which on a variable-rate video can be seconds later and carry the next caption)
+    const shown = onScreenAt(times, Math.min(p.atMs, info.durationMs - 1) / 1000);
+    const t = String(shown);
     const png = join(frameDir, `${n}.png`);
     // a plain decode: no subtitle stream is rendered, so a caption that exists only as a track is not on the frame
     const r = run(ffmpeg, ['-v', 'error', '-y', '-ss', t, '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', `format=rgb24${scale}`, png]);
     if (r.status !== 0 || !existsSync(png)) throw Object.assign(new Error(`${video}: no frame at ${t} s: ${(r.stderr ?? '').split('\n')[0]}`), { exit: 2 });
-    const frame = { n: i + 1, atMs: p.atMs, caption: p.caption, frame: png };
+    const frame = { n: i + 1, atMs: p.atMs, frameAtMs: Math.round(shown * 1000), caption: p.caption, frame: png };
     if (caps.band && caps.band.top + caps.band.height <= info.height) {
       const band = join(frameDir, `${n}-band.png`);
       run(ffmpeg, ['-v', 'error', '-y', '-ss', t, '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', `crop=${info.width}:${caps.band.height}:0:${caps.band.top}`, band]);

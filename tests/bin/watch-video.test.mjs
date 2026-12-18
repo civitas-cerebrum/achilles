@@ -47,7 +47,7 @@ test('checkWatch: unwatched frames, false answers, a misread caption and a chang
   assert.match(checkWatch({ frames: [] }).join('\n'), /no frames/);
 });
 
-test('a storyboard video: one look per distinct caption inside its reading time, and the closing card', () => {
+test('a storyboard video: one look per distinct caption at the end of its step, and the closing card', () => {
   const d = mkdtempSync(join(tmpdir(), 'watch-sb-'));
   writeFileSync(join(d, 'repro.json'), JSON.stringify({
     name: 'repro', video: { mp4: { file: join(d, 'repro.mp4') } },
@@ -56,7 +56,7 @@ test('a storyboard video: one look per distinct caption inside its reading time,
   }));
   const c = captionPoints(join(d, 'repro.mp4'), 12000);
   assert.equal(c.source, 'achilles-video');
-  assert.deepEqual(c.points.map((p) => [p.atMs, p.caption.split('\n')[0]]), [[2500, 'Step 1: open Templates'], [7500, 'Step 2: tap Add'], [10500, 'Expected: The template is saved.']]);
+  assert.deepEqual(c.points.map((p) => [p.atMs, p.caption.split('\n')[0]]), [[5600, 'Step 1: open Templates'], [7500, 'Step 2: tap Add'], [10500, 'Expected: The template is saved.']]);
 });
 
 test('a video with no captions manifest cannot be watched for captions (exit 2); --help exits 0 through a symlinked bin', { skip: NO_FFMPEG, timeout: 60000 }, () => {

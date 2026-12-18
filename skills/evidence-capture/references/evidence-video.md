@@ -127,10 +127,13 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
   [`../../platform-testing/references/platform-steps.md`](../../platform-testing/references/platform-steps.md)
   §"Captioned recording").
 - **What it writes:** `<name>.captioned.mp4`, the file to attach: the footage on top, the captions in a band
-  under it (one font size for the video, the band as tall as the longest cue), the audio copied; and a `.vtt`
-  sidecar.
-- **Checks, in the manifest:** `footageKept` (every frame carried over, and the picture above the band matches
-  the original's, PSNR at least 30 dB), `captionsBurned` (the band carries text during every cue: libass with
+  under it (one font size for the video, the band as tall as the longest cue), the audio copied, at a constant
+  30 fps; and a `.vtt` sidecar. A phone sends no frames while its screen is still, so captions drawn on its own
+  frames would change only when the screen does (a step's caption seconds late, or never shown); at a constant
+  rate each caption changes on time, and at every moment the picture is the one the original shows then.
+- **Checks, in the manifest:** `footageKept` (the same duration, and at every moment the picture above the band
+  matches what the original shows then: PSNR at least 35 dB on average, at most 1% of frames under 30 dB),
+  `captionsBurned` (the band carries text during every cue: libass with
   no font draws nothing and still exits 0, so this is checked, never assumed), `decoded`, `everyStepShown`.
   `status` is `ok` only when all hold. Then watch it (below) before citing it.
 - The caption rules above apply as written: the ticket's steps and words, numbered from 1, up to about
@@ -147,7 +150,9 @@ npx --no-install achilles-watch <video.mp4> --by <role>               # frames: 
 npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 only when every frame was watched clean
 ```
 
-- **The frames:** one per caption, at the middle of its time on screen, from the file that is attached, decoded
+- **The frames:** one per caption, from the file that is attached: for a device video at the middle of its cue,
+  for a storyboard video at the end of its step (the player shows a caption before its action, so the end shows
+  what the step did); always the frame on screen at that moment, decoded
   the way a plain player decodes it (a caption track is never rendered, so a caption that exists only as a
   track is not on the frame). A device video also gets each caption band at full resolution (`NN-band.png`).
   The captions and times come from the manifest beside the video (`<base>.captions.json` or the storyboard's
