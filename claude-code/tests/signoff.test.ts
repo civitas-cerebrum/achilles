@@ -199,6 +199,11 @@ test('receipt rules: a review must name its reviewer, look at the UI, judge cove
   expect(receiptProblems({ ticket: 'A' })).toEqual(['it has no negativeControl result', 'it has no review block'])
   expect(receiptProblems({ negativeControl: {}, review: { ...GREEN.review, reviewer: '' } })).toEqual(['no reviewer is named'])
   expect(receiptProblems({ negativeControl: {}, review: { ...GREEN.review, total: 12 } })[0]).toContain('at or below 12')
+  // a failed reviewer watch of an evidence video is a receipt problem; true, or absent (no video cited), is not
+  const unwatched = receiptProblems({ negativeControl: {}, review: { ...GREEN.review, videosWatched: false } })
+  expect(unwatched.length).toBe(1)
+  expect(unwatched[0]).toContain('review.videosWatched is false')
+  expect(receiptProblems({ negativeControl: {}, review: { ...GREEN.review, videosWatched: true } })).toEqual([])
 })
 
 // Defect confirmation (verify-change step 7a): a reproducer's verdict is recorded by the adapter;
