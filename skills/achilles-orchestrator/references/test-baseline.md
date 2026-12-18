@@ -715,6 +715,30 @@ test('TCSG-000110 · a duplicate email surfaces a conflict @known-defect', async
 test('TCSG-000110 · a duplicate email surfaces a conflict @known-defect', async ({ steps }) => { /* … */ });
 ```
 
+<a id="tb-i5"></a>
+#### TB-I5 Every test states its scenario in plain language
+
+A test carries its scenario as a reader with no code would tell it: the steps in order and the expected result, in its own details.
+
+- **Source** W, R · **Kind** mechanical · **Severity** blocking in new and touched tests; advisory for legacy tests · **Applies to** spec
+- **Detection**: the test's details hold an `annotation` list with one `{ type: 'step', description }` per step, in order, and one `{ type: 'expected', description }`; every description is a string literal; no description holds selector syntax, a locator, a fixed wait or a duration (the step rules of [`scenario-block.md`](scenario-block.md)), or code: a camelCase identifier or element key, a call, an arrow, `await`, `steps.` / `page.` / `driver.`. UI copy in double quotes is not judged.
+- **Why**: the annotations are the scenario a ticket comment, a test-management tool or a run viewer shows next to the result, without opening the spec; Playwright carries them into every report. A step names what the tester does or checks ("Choose the wallet provider and continue to payment"); the expected result names what the user sees when the behaviour is right, for a sentinel the correct behaviour, never the defect. Where a scenario block exists ([TB-I3](#tb-i3)), the steps and the expected result are the block's. On a platform test the `expected` annotation is also the closing card of the captioned recording ([`platform-steps.md`](../../platform-testing/references/platform-steps.md)), and the captions follow the same steps.
+
+```ts
+// Non-compliant
+test('CHK-03 · cancelling the payment modal returns to checkout without an order', async ({ steps }) => { /* … */ });
+// Compliant
+test('CHK-03 · cancelling the payment modal returns to checkout without an order', {
+  tag: ['@e2e', '@checkout'],
+  annotation: [
+    { type: 'step', description: 'Add one item to the basket and go to checkout' },
+    { type: 'step', description: 'Choose the wallet provider and continue to payment' },
+    { type: 'step', description: 'In the payment modal, choose "Cancel and return"' },
+    { type: 'expected', description: 'Checkout is shown again with the basket unchanged, and no confirmation page is reached' },
+  ],
+}, async ({ steps }) => { /* … */ });
+```
+
 ## Family R: readability and the oracle
 
 <a id="tb-r1"></a>

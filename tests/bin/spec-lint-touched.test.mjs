@@ -19,12 +19,12 @@ const json = (r) => { const o = JSON.parse(r.stdout); assert.ok(validate(o), JSO
 const SPEC = [
   "import { test } from './fixtures/base';",
   '',
-  "test('TCAB-0001 · first', async ({ page, steps }) => {",
+  "test('TCAB-0001 · first', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page, steps }) => {",
   "  await page.goto('/one');",
   "  await steps.verifyPresence('heading', 'HomePage');",
   '});',
   '',
-  "test('TCAB-0002 · second', async ({ page, steps }) => {",
+  "test('TCAB-0002 · second', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page, steps }) => {",
   "  await page.goto('/two');",
   "  await steps.verifyPresence('heading', 'HomePage');",
   '});',
@@ -68,7 +68,7 @@ test('--staged: only the touched test is charged; the untouched one is legacy', 
 });
 
 test('--staged: a change confined to a clean test passes although the file has legacy findings; staged content is linted', () => {
-  const clean = "test('TCAB-0003 · third', async ({ steps }) => {\n  await steps.navigateTo('/three');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n";
+  const clean = "test('TCAB-0003 · third', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await steps.navigateTo('/three');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n";
   const root = repo({ 'tests/e2e/a.spec.ts': SPEC });
   try {
     writeFileSync(path.join(root, 'tests/e2e/a.spec.ts'), `${SPEC}${clean}`);
@@ -115,7 +115,7 @@ test('--base <ref>: the working tree and untracked files against the merge-base'
   const root = repo({ 'tests/e2e/a.spec.ts': SPEC });
   try {
     git(root, 'checkout', '-q', '-b', 'feature');
-    writeProject(root, { 'tests/e2e/b.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0009 · new', async ({ page }) => {\n  await page.goto('/new');\n});\n" });
+    writeProject(root, { 'tests/e2e/b.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0009 · new', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page }) => {\n  await page.goto('/new');\n});\n" });
     const rep = json(run(root, ['--base', 'main', '--json']));
     assert.deepEqual(rep.files.map((f) => f.path), ['tests/e2e/b.spec.ts']);
     assert.ok(rep.findings.some((f) => f.rule === 'TB-A2' && f.touched === true));
@@ -165,8 +165,8 @@ test('--suite follows the imports of the linted specs and checks ids across file
   const root = tempRoot();
   try {
     writeProject(root, {
-      'tests/e2e/a.spec.ts': "import { test } from './fixtures/base';\nimport { openCart } from './helpers/cart';\ntest('TCAB-0001 · a', async ({ steps }) => {\n  await openCart(steps);\n  await steps.verifyPresence('cart', 'CartPage');\n});\n",
-      'tests/e2e/b.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0001 · b', async ({ steps }) => {\n  await steps.verifyPresence('cart', 'CartPage');\n});\n",
+      'tests/e2e/a.spec.ts': "import { test } from './fixtures/base';\nimport { openCart } from './helpers/cart';\ntest('TCAB-0001 · a', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await openCart(steps);\n  await steps.verifyPresence('cart', 'CartPage');\n});\n",
+      'tests/e2e/b.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0001 · b', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await steps.verifyPresence('cart', 'CartPage');\n});\n",
       'tests/e2e/helpers/cart.ts': "import type { Steps } from '@civitas-cerebrum/element-interactions';\nexport async function openCart(steps: Steps) {\n  await (steps as any).page.goto('/cart');\n}\n",
     });
     const plain = json(run(root, ['tests/e2e/a.spec.ts', '--json']));
@@ -185,8 +185,8 @@ test('--id-index writes the index; --check passes when it lists every id and fai
   const root = tempRoot();
   try {
     writeProject(root, {
-      'tests/e2e/a.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0001 · a', async ({ steps }) => {\n  await steps.verifyPresence('cart', 'CartPage');\n});\n",
-      'tests/e2e/b.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0002 · b | c', async ({ steps }) => {\n  await steps.verifyPresence('cart', 'CartPage');\n});\n",
+      'tests/e2e/a.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0001 · a', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await steps.verifyPresence('cart', 'CartPage');\n});\n",
+      'tests/e2e/b.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0002 · b | c', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await steps.verifyPresence('cart', 'CartPage');\n});\n",
     });
     assert.equal(run(root, ['--id-index', '--check']).status, 1, 'no index yet');
     const w = run(root, ['--id-index']);
@@ -195,7 +195,7 @@ test('--id-index writes the index; --check passes when it lists every id and fai
     assert.match(index, /\| TCAB-0001 \| a \| `tests\/e2e\/a\.spec\.ts` \|/);
     assert.match(index, /\| TCAB-0002 \| b \\\| c \|/);
     assert.equal(run(root, ['--id-index', '--check']).status, 0);
-    writeProject(root, { 'tests/e2e/c.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0003 · c', async ({ steps }) => {\n  await steps.verifyPresence('cart', 'CartPage');\n});\n" });
+    writeProject(root, { 'tests/e2e/c.spec.ts': "import { test } from './fixtures/base';\ntest('TCAB-0003 · c', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await steps.verifyPresence('cart', 'CartPage');\n});\n" });
     const c = run(root, ['--id-index', '--check']);
     assert.equal(c.status, 1);
     assert.match(c.stderr, /not listed: TCAB-0003/);
@@ -217,7 +217,7 @@ test('--staged: editing the table a loop iterates touches the tests it generates
 });
 
 test('--staged: a change outside the tests that takes no user away leaves a helper finding legacy', () => {
-  const spec = "import { test } from './fixtures/base';\nasync function open(steps) {\n  await steps.click('a', 'HomePage');\n}\n\ntest('TCAB-0001 · one', async ({ steps }) => {\n  await open(steps);\n});\n";
+  const spec = "import { test } from './fixtures/base';\nasync function open(steps) {\n  await steps.click('a', 'HomePage');\n}\n\ntest('TCAB-0001 · one', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await open(steps);\n});\n";
   const root = repo({ 'tests/e2e/a.spec.ts': spec });
   try {
     writeFileSync(path.join(root, 'tests/e2e/a.spec.ts'), `// the header comment changed\n${spec}const ROWS = ['a'];\n`);
@@ -228,10 +228,10 @@ test('--staged: a change outside the tests that takes no user away leaves a help
 });
 
 test('--staged: removing the second user of an in-spec helper charges the helper', () => {
-  const spec = "import { test } from './fixtures/base';\nasync function open(steps) {\n  await steps.click('a', 'HomePage');\n}\n\ntest('TCAB-0001 · one', async ({ steps }) => {\n  await open(steps);\n});\n\ntest('TCAB-0002 · two', async ({ steps }) => {\n  await open(steps);\n});\n";
+  const spec = "import { test } from './fixtures/base';\nasync function open(steps) {\n  await steps.click('a', 'HomePage');\n}\n\ntest('TCAB-0001 · one', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await open(steps);\n});\n\ntest('TCAB-0002 · two', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await open(steps);\n});\n";
   const root = repo({ 'tests/e2e/a.spec.ts': spec });
   try {
-    writeFileSync(path.join(root, 'tests/e2e/a.spec.ts'), spec.replace("\ntest('TCAB-0002 · two', async ({ steps }) => {\n  await open(steps);\n});\n", ''));
+    writeFileSync(path.join(root, 'tests/e2e/a.spec.ts'), spec.replace("\ntest('TCAB-0002 · two', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await open(steps);\n});\n", ''));
     git(root, 'add', '-A');
     const s2 = json(run(root, ['--staged', '--json'])).findings.filter((f) => f.rule === 'TB-S2');
     assert.deepEqual(s2.map((f) => [f.line, f.touched]), [[2, true]]);

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **Every composed test states its scenario in plain language: `TB-I5`** (`cli/lib/spec-lint/rules/identity.mjs`, `skills/achilles-orchestrator/references/test-baseline.md#tb-i5`).
+  - **Why:** a run viewer, a report or a ticket comment showed a scenario's id, title and spec link, but not what the test does; a reader had to open the code.
+  - **The contract:** the test's details carry, in order, one `{ type: 'step', description }` annotation per step and one `{ type: 'expected', description }`, as string literals in user language (no selectors, element keys, code, waits or durations; UI copy in double quotes is not judged). Playwright carries them into every report, and a tool can read them from the spec without running it. A sentinel's expected result is the correct behaviour; its `actual` annotation names the defect, as platform recordings already use it.
+  - **Where it binds:** blocking in new and touched tests (the commit gate, `--staged`, `--ratchet`, `--stdin`), advisory for legacy tests, never counted in a baseline (like `TB-A13`). The composing paths write the annotations: `test-composer` Step 3, author-scenario Stage 3, verify-change phase 7 (sentinels included), the evidence spec of `evidence-capture`; a scenario block's Steps and Expected become them word for word; captions of a platform recording follow them. The judge and the compliance reviewer check that the annotations tell what the body does.
+
 ### Fixed
 
 - **`compliance-refactor` reads a refactored check as the same check where only its recording changed** (`cli/lib/compliance-refactor/extract.mjs`, `compare.mjs`).

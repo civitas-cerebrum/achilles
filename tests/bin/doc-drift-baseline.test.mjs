@@ -161,7 +161,7 @@ test('this repository passes both checks', () => {
   assert.deepEqual(f.restated, []);
   const ids = ruleSections(readFileSync(join(REPO, BASELINE), 'utf8')).map((r) => r.id);
   const range = (f, n) => Array.from({ length: n }, (_, i) => `${f}${i + (f === 'G' ? 0 : 1)}`);
-  const expected = [...range('A', 14), 'A2b', ...range('F', 7), ...range('S', 9), 'S2a', ...range('I', 4), ...range('R', 8),
+  const expected = [...range('A', 14), 'A2b', ...range('F', 7), ...range('S', 9), 'S2a', ...range('I', 5), ...range('R', 8),
     ...range('D', 5), ...range('W', 2), ...range('X', 4), ...range('P', 3), ...range('N', 4), ...range('K', 4), ...range('G', 3)];
   assert.deepEqual([...ids].sort(), [...expected].sort());
 });

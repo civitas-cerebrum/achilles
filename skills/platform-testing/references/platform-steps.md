@@ -329,7 +329,8 @@ export const test = base.extend<{ caption: (text: string) => void }>({
 ```
 
 In the spec, `caption('Step 2: open the basket and tap Checkout')` comes right before that step's actions,
-in the ticket's words. The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
+in the ticket's words: the captions are the test's `step` annotations, in the same order and numbering, and
+the closing card's expected result is its `expected` annotation ([TB-I5](../../achilles-orchestrator/references/test-baseline.md#tb-i5)). The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
 4 s past the last step so the closing caption has the final screen to itself. Android's `screenrecord` adds
 empty metadata streams and a variable frame rate; `achilles-caption` copies only the video and audio, and its
 decode check accepts warnings the original recording already has. A captioning problem never fails the test

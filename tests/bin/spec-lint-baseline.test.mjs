@@ -36,18 +36,18 @@ const commit = (root, msg, ...extra) => { const r = gitRaw(root, 'commit', '-q',
 const SPEC = [
   "import { test } from './fixtures/base';",
   '',
-  "test('TCAB-0001 · first', async ({ page, steps }) => {",
+  "test('TCAB-0001 · first', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page, steps }) => {",
   "  await page.goto('/one');",
   "  await steps.verifyPresence('heading', 'HomePage');",
   '});',
   '',
-  "test('TCAB-0002 · second', async ({ page, steps }) => {",
+  "test('TCAB-0002 · second', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page, steps }) => {",
   "  await page.goto('/two');",
   "  await steps.verifyPresence('heading', 'HomePage');",
   '});',
   '',
 ].join('\n');
-const CLEAN_TEST = "\ntest('TCAB-0003 · third', async ({ steps }) => {\n  await steps.navigateTo('/three');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n";
+const CLEAN_TEST = "\ntest('TCAB-0003 · third', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await steps.navigateTo('/three');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n";
 const BASE = "import { test as base } from '@playwright/test';\nexport const test = base;\n";
 
 /** A repository with the suite committed; `link` puts this package where the hook looks for it. */
@@ -102,7 +102,7 @@ test('--init-baseline reads HEAD only: an uncommitted finding and an untracked s
   const root = repo();
   try {
     write(root, 'tests/e2e/a.spec.ts', SPEC.replace("await page.goto('/two');", "await page.goto('/two');\n  await page.reload();"));
-    write(root, 'tests/e2e/new.spec.ts', "import { test } from './fixtures/base';\ntest('TCAB-0009 · n', async ({ page }) => { await page.goto('/n'); });\n");
+    write(root, 'tests/e2e/new.spec.ts', "import { test } from './fixtures/base';\ntest('TCAB-0009 · n', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page }) => { await page.goto('/n'); });\n");
     const r = run(root, ['--init-baseline']);
     assert.equal(r.status, 0, r.stderr);
     const b = baselineOf(root);
@@ -251,7 +251,7 @@ test('pre-commit: a generated data-table test stays blocked (TB-S1)', () => {
 
 test('pre-commit: a legacy count rising in an untouched file is a ratchet violation', () => {
   const FX = "import { test as base } from '@playwright/test';\nexport const test = base.extend({ helper: async ({ steps }, use) => use(steps) });\n";
-  const spec = "import { test } from './fixtures/base';\ntest('TCAB-0001 · first', async ({ helper }) => {\n  await helper.click('button', 'HomePage');\n});\n";
+  const spec = "import { test } from './fixtures/base';\ntest('TCAB-0001 · first', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ helper }) => {\n  await helper.click('button', 'HomePage');\n});\n";
   const root = optedIn({ 'tests/e2e/fixtures/base.ts': FX, 'tests/e2e/a.spec.ts': spec });
   try {
     assert.deepEqual(baselineOf(root).totals, {});
@@ -404,7 +404,7 @@ test('buckets: describe-scope and file-scope findings are recorded apart from te
     "test.describe.configure({ mode: 'serial' });",
     "test.describe('cart', () => {",
     "  test.describe.configure({ mode: 'serial' });",
-    "  test('TCAB-0001 · adds', async ({ steps }) => { await steps.navigateTo('/'); });",
+    "  test('TCAB-0001 · adds', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => { await steps.navigateTo('/'); });",
     '});',
     '',
   ].join('\n');
@@ -423,7 +423,7 @@ test('buckets: describe-scope and file-scope findings are recorded apart from te
 
 test('--ratchet --base compares with the baseline at the merge-base: a branch that raises its own copy still fails', () => {
   const FX = "import { test as base } from '@playwright/test';\nexport const test = base.extend({ helper: async ({ steps }, use) => use(steps) });\n";
-  const spec = "import { test } from './fixtures/base';\ntest('TCAB-0001 · first', async ({ helper }) => {\n  await helper.click('button', 'HomePage');\n});\n";
+  const spec = "import { test } from './fixtures/base';\ntest('TCAB-0001 · first', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ helper }) => {\n  await helper.click('button', 'HomePage');\n});\n";
   const root = optedIn({ 'tests/e2e/fixtures/base.ts': FX, 'tests/e2e/a.spec.ts': spec });
   try {
     git(root, 'checkout', '-q', '-b', 'feature');
@@ -1250,12 +1250,12 @@ test('budget: --pre-commit over a 200-spec suite (cold, then from the cache)', {
   const files = {};
   for (let i = 0; i < 200; i++) {
     const tests = [];
-    for (let j = 0; j < 6; j++) tests.push(`test('TCAB-${String(i * 10 + j).padStart(4, '0')} · case ${j}', async ({ steps }) => {\n  await steps.navigateTo('/p/${j}');\n  await steps.click('button${j}', 'HomePage');\n  await steps.fill('input', 'HomePage', 'v${j}');\n  await steps.verifyPresence('heading', 'HomePage');\n  await steps.verifyText('heading', 'HomePage', 'Title ${j}');\n});\n`);
+    for (let j = 0; j < 6; j++) tests.push(`test('TCAB-${String(i * 10 + j).padStart(4, '0')} · case ${j}', { annotation: [{ type: 'step', description: 'Fill the form' }, { type: 'expected', description: 'The heading reads the title' }] }, async ({ steps }) => {\n  await steps.navigateTo('/p/${j}');\n  await steps.click('button${j}', 'HomePage');\n  await steps.fill('input', 'HomePage', 'v${j}');\n  await steps.verifyPresence('heading', 'HomePage');\n  await steps.verifyText('heading', 'HomePage', 'Title ${j}');\n});\n`);
     files[`tests/e2e/area${i % 10}/f${i}.spec.ts`] = `import { test } from '../fixtures/base';\n\ntest.describe('file ${i}', () => {\n${tests.join('\n')}});\n`;
   }
   const root = optedIn(files);
   try {
-    write(root, 'tests/e2e/area0/f0.spec.ts', `${read(root, 'tests/e2e/area0/f0.spec.ts')}\ntest('TCAB-9999 · added', async ({ steps }) => { await steps.navigateTo('/x'); });\n`);
+    write(root, 'tests/e2e/area0/f0.spec.ts', `${read(root, 'tests/e2e/area0/f0.spec.ts')}\ntest('TCAB-9999 · added', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => { await steps.navigateTo('/x'); });\n`);
     git(root, 'add', '-A');
     const time = () => { const t0 = Date.now(); const r = run(root, ['--pre-commit', '--json']); assert.equal(r.status, 0, r.stderr); const o = JSON.parse(r.stdout); return { wall: Date.now() - t0, ms: o.elapsedMs, cache: o.cache }; };
     const cold = time();

@@ -4,6 +4,8 @@ Regression tests go in the project's suite, not the bundle. One test per AC, plu
 
 **Start from the flow scripts.** The walk left a runnable script per criterion flow (phase 6, 6f) and the reproducers confirmed the suspect scripts. The author's brief names them. Turn each into a suite test (Steps API, page repository, test ID); do not walk the flow again. Drive the application by hand only for a state no script reaches, and say which.
 
+**Every test states its scenario in plain language** ([TB-I5](../test-baseline.md#tb-i5)): in its details, one `{ type: 'step', description }` annotation per step in order, written as the tracker comment would list it ("Choose PayPal on checkout", "Press back on the PayPal page"), and one `{ type: 'expected', description }`; a sentinel's expected result is the correct behaviour, and its `actual` annotation names the defect. No selector, element key or code in either. They are what a reader sees next to the result in a run viewer, a report or the comment, so write them for someone who will not open the spec; on a platform test the captions follow the same steps.
+
 **Every case the inspector checked by hand in §6 ends up in a test.** A case that belongs to an AC becomes an assertion in that AC's test, not a test of its own. A re-verification round re-checks behaviour by running these tests and does not drive the app again ([`../../workflows/verify-change.md`](../../workflows/verify-change.md) §"Re-verification rounds"), so a case left out here is either re-checked by hand on every round or never checked again.
 
 **Written is not committed.** Whether these tests land in the suite or stay in the evidence
@@ -19,7 +21,14 @@ For each defect whose verdict in [phase-7a-defect-confirmation](phase-7a-defect-
 
 ```ts
 // defect: <TICKET>-D1
-test('TCSG-000110 · [SENTINEL <TICKET>-D1] <correct behaviour> @known-defect', async ({ steps }) => {
+test('TCSG-000110 · [SENTINEL <TICKET>-D1] <correct behaviour> @known-defect', {
+  annotation: [
+    { type: 'step', description: '<what the tester does, in user language>' },
+    { type: 'step', description: '<the next step>' },
+    { type: 'expected', description: '<the correct behaviour the user should see>' },
+    { type: 'actual', description: '<TICKET>-D1: <what the app does instead>' },
+  ],
+}, async ({ steps }) => {
   test.fail(true, '<TICKET>-D1: <what is wrong>. Delete this sentinel once fixed.')
   await steps.verifyCount('stateMarker', 'SomePage', { exactly: 0 })
 })

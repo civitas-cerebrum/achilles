@@ -46,7 +46,7 @@ Restated rules drift into contradictions (inline-selector policy, `test.fail()`,
 | Style-interaction verification (mock-DOM styling tests) | [`verify-change/style-interaction-verification.md`](verify-change/style-interaction-verification.md) |
 | Commit-or-discard gate | [`verify-change/phase-8c-8e-scoring-and-commit.md`](verify-change/phase-8c-8e-scoring-and-commit.md) |
 | Deck print-safety rules | `../../qa-reporting/SKILL.md` §"Print-safety rules" |
-| Test identity (ids on every case; `@known-defect`) | [`test-baseline.md`](test-baseline.md#tb-i1) (TB-I1 to TB-I4); consumers and the no-rerun contract in [`test-identity.md`](test-identity.md) |
+| Test identity (ids on every case; `@known-defect`; the scenario in plain language) | [`test-baseline.md`](test-baseline.md#tb-i1) (TB-I1 to TB-I5); consumers and the no-rerun contract in [`test-identity.md`](test-identity.md) |
 | Stage 4b compliance sweep as every mode's exit gate | rules checked: [`test-baseline.md`](test-baseline.md); when it runs: [`stages-protocol.md`](stages-protocol.md) §"Stage 4b is every mode's exit gate" |
 | Smoke-versus-e2e depth doctrine | §5 of this file |
 | Stage 4c judge loop | §4 of this file |

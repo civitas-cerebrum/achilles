@@ -44,7 +44,7 @@ A spec holds exactly the tests the expectations and the partition analysis deman
 
 Rules:
 
-- Steps API from `./fixtures/base`; every selector in `page-repository.json` (with an evidence note, [`selector-evidence.md`](../achilles-orchestrator/references/selector-evidence.md)); every rule of [`test-baseline.md`](../achilles-orchestrator/references/test-baseline.md) (a stable id on every title: [TB-I1](../achilles-orchestrator/references/test-baseline.md#tb-i1); a timeout budget only where a test needs more than the default: [TB-W2](../achilles-orchestrator/references/test-baseline.md#tb-w2)).
+- Steps API from `./fixtures/base`; every selector in `page-repository.json` (with an evidence note, [`selector-evidence.md`](../achilles-orchestrator/references/selector-evidence.md)); every rule of [`test-baseline.md`](../achilles-orchestrator/references/test-baseline.md) (a stable id on every title: [TB-I1](../achilles-orchestrator/references/test-baseline.md#tb-i1); the scenario in plain language, one `step` annotation per step and one `expected` annotation: [TB-I5](../achilles-orchestrator/references/test-baseline.md#tb-i5); a timeout budget only where a test needs more than the default: [TB-W2](../achilles-orchestrator/references/test-baseline.md#tb-w2)).
 - **File-level serial for tenant-mutating specs**: any POST / PUT / PATCH / DELETE against a mutable endpoint (entity create/update/delete, state transitions, role or permission changes, persisted uploads, password or MFA changes) means the file opens with annotated serial mode ([TB-S7](../achilles-orchestrator/references/test-baseline.md#tb-s7)). Parallel workers sharing a credential race CSRF tokens; serial at file level removes the race without capping global parallelism. Idempotent read-through-POST handlers are exempt; when in doubt, apply it.
 - A test whose data may be in either of two states never branches on it: a fixture resolves the state, or the test skips by name ([TB-F1](../achilles-orchestrator/references/test-baseline.md#tb-f1)); tests that need specific data `test.skip()` **by name** per the premise / app-state / infra taxonomy in `test-data-conventions` Rule 3 (only a premise is skippable).
 - Any `steps.api*` call brings in `contract-testing`'s minimum obligations (status + error-envelope assertion per endpoint); an unasserted `apiGet` is not an oracle.
@@ -131,7 +131,7 @@ Run the new tests; fix every failure; repeat to 3 consecutive greens. Failures g
 
 ## Step 5: document
 
-Write every scenario in plain English (no code, no selectors) to `tests/e2e/docs/test-scenarios.md`:
+Write every scenario in plain English (no code, no selectors) to `tests/e2e/docs/test-scenarios.md`, with the same steps and expected result as the test's `step` and `expected` annotations (Step 3), so the document, the spec and every report that shows the annotations say the same thing:
 
 ```markdown
 ### Test Name

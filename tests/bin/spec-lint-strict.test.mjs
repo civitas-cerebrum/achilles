@@ -27,7 +27,7 @@ const write = (root, rel, text) => { mkdirSync(path.dirname(path.join(root, rel)
 const commit = (root, msg, ...extra) => { const r = gitRaw(root, 'commit', '-q', '-m', msg, ...extra); return { status: r.status, out: `${r.stdout}${r.stderr}` }; };
 const done = (root) => rmSync(root, { recursive: true, force: true });
 
-const test1 = (n, body) => `test('TCAB-000${n} · case ${n}', async ({ steps }) => {\n${body}\n});\n`;
+const test1 = (n, body) => `test('TCAB-000${n} · case ${n}', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n${body}\n});\n`;
 const CLEAN = (n) => test1(n, `  await steps.navigateTo('/${n}');\n  await steps.verifyPresence('heading', 'HomePage');`);
 const RAW = (n) => test1(n, `  await steps.navigateTo('/${n}');\n  await steps.click('heading', 'HomePage');\n  await new Promise((r) => setTimeout(r, 500));`);
 const HEAD_LINE = "import { test } from './fixtures/base';\n\n";
@@ -207,7 +207,7 @@ test('a retirement written by hand is checked: findings left, mixed with test co
 test('strict: the id pattern the baseline pinned stays pinned, so a test without an id still blocks', () => {
   const root = retired();
   try {
-    write(root, 'tests/e2e/e.spec.ts', `${HEAD_LINE}test('no id here', async ({ steps }) => {\n  await steps.navigateTo('/e');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n`);
+    write(root, 'tests/e2e/e.spec.ts', `${HEAD_LINE}test('no id here', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await steps.navigateTo('/e');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n`);
     const r = run(root, ['--json', '--quiet', 'tests/e2e/e.spec.ts']);
     const i1 = JSON.parse(r.stdout).findings.find((f) => f.rule === 'TB-I1');
     assert.ok(i1, 'TB-I1 is reported');

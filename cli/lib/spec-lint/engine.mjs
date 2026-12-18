@@ -16,6 +16,7 @@ import { resolveSurface, SURFACES_DIR } from './surface.mjs';
 import { loadEquivalents } from './equivalents.mjs';
 import { specifiers, resolveRelative, reachable } from './suite.mjs';
 import { markTouched } from './touched.mjs';
+import { TOUCHED_BLOCKING } from './rulesets.mjs';
 import {
   Scope, kindOf, bindParams, bindDeclarator, bindAssignment, bindImports, testBindings, classifyCall, idOfTitle,
   extendFixtures, typedFixtureKinds, typeDeclarations, bindForOf, listElement,
@@ -496,8 +497,9 @@ export function lintProject({ root, paths = null, snapshotsDir = SURFACES_DIR, u
 
   if (change) {
     markTouched(project, change);
-    // a version gap blocks in a touched test (upgrade first); legacy sites stay advisory
-    for (const f of project.findings) if (f.rule === 'TB-A13' && f.touched) f.severity = 'blocking';
+    // a version gap (upgrade first) and a scenario not stated in plain language block in a touched test; legacy
+    // sites stay advisory
+    for (const f of project.findings) if (TOUCHED_BLOCKING.has(f.rule) && f.touched) f.severity = 'blocking';
   }
   project.findings.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line || a.column - b.column || (a.rule < b.rule ? -1 : 1)));
   const charged = (f) => f.severity === 'blocking' && !f.waived && f.touched !== false;
@@ -558,11 +560,11 @@ export function lintWrite({ root, file, before, after, ...opts }) {
     if (f.file !== rel) return false;
     const k = key(f, after);
     const n = left.get(k) || 0;
-    if (n > 0) { left.set(k, n - 1); return f.rule === 'TB-A13' && edited(f); } // a version gap in an edited test is charged
+    if (n > 0) { left.set(k, n - 1); return TOUCHED_BLOCKING.has(f.rule) && edited(f); } // charged again in an edited test
     return true;
   });
-  // a version gap blocks in a new or edited test (upgrade first)
-  for (const f of fresh) if (f.rule === 'TB-A13' && (f.test ? edited(f) : !old)) f.severity = 'blocking';
+  // a version gap (upgrade first) and a scenario not stated in plain language block in a new or edited test
+  for (const f of fresh) if (TOUCHED_BLOCKING.has(f.rule) && (f.test ? edited(f) : !old)) f.severity = 'blocking';
   const blocking = fresh.filter((f) => f.severity === 'blocking' && !f.waived).length;
   return {
     ...now,

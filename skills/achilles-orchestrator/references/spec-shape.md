@@ -136,6 +136,7 @@ Beyond the rules, the tests the baseline was derived from share a look, and a ne
 The author performs this check on every test it wrote or edited, after the lint is clean ([`stages-protocol.md`](stages-protocol.md) §"Stage 4b: API compliance review"); the compliance reviewer performs it again from the code and the scenario and records it ([`test-composition-standards.md`](test-composition-standards.md) §7). Put the scenario next to the test and read down both:
 
 - [ ] One scenario per test, titled and tagged from its block: [TB-S1](test-baseline.md#tb-s1), [TB-I1](test-baseline.md#tb-i1), [TB-I3](test-baseline.md#tb-i3).
+- [ ] Its steps and expected result in plain language, as `step` and `expected` annotations that match what the body does: [TB-I5](test-baseline.md#tb-i5).
 - [ ] The test follows the scenario's steps in order, and a reader who knows the app but not the suite can say what each line does without opening another file: [TB-R1](test-baseline.md#tb-r1).
 - [ ] Every helper and verb is shared or holds what a spec may not, and none holds the outcome check: [TB-R2](test-baseline.md#tb-r2), [TB-R3](test-baseline.md#tb-r3), [TB-S2a](test-baseline.md#tb-s2a).
 - [ ] No page object, inline selector, sleep, `.only`, retry, loop or branch in the spec, and none moved into a helper to hide it: [TB-S3](test-baseline.md#tb-s3), [TB-A5](test-baseline.md#tb-a5), [TB-F5](test-baseline.md#tb-f5), [TB-F6](test-baseline.md#tb-f6), [TB-F4](test-baseline.md#tb-f4), [TB-F2](test-baseline.md#tb-f2), [TB-F1](test-baseline.md#tb-f1).

@@ -36,7 +36,7 @@ const OMITTED = 'omitted-by-ruling';
 const DEFAULT_DOC = 'skills/achilles-orchestrator/references/scenario-block.md#template-and-field-contract';
 
 /** Step lines must read as user language: no selectors, no raw locators, no fixed waits. */
-const STEP_FORBIDDEN = [
+export const STEP_FORBIDDEN = [
   { re: /data-test(?:id)?/i, what: 'a test-id selector' },
   { re: /\[/, what: 'a "[" (selector/attribute syntax)' },
   { re: /#[a-z][\w-]*/, what: 'a "#id" selector' }, // "#" followed by a digit (an order reference) is not a selector
