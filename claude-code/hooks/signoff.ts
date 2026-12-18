@@ -809,8 +809,10 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
         const f = await run($, argv, { timeoutMs: 120000 })
         fetched.push(`${argv.join(' ')} (exit ${f.ok ? f.exitCode : 'error'}, ${(await $.clock.now()) - t0} ms)`)
         if (ref === sha && f.ok && f.exitCode !== 0 && /not our ref|no such commit/i.test(f.stderr)) missing = firstLine(f.stderr.split('\n').find(l => /not our ref|no such commit/i.test(l)) ?? '')
+        r = await run($, command, { timeoutMs: 3000 })
+        // The commit is here: the PR's merge ref need not be fetched as well.
+        if (r.ok && r.exitCode === 0) break
       }
-      r = await run($, command, { timeoutMs: 3000 })
     }
     const ok = r.ok && r.exitCode === 0
     const parents = ok ? r.stdout.trim().split(/\s+/).slice(1) : undefined

@@ -791,11 +791,16 @@ test('a merge ref the server does not have is refused; a shallow clone fetches i
   const { orchestrator } = await setup($, h)
   h.write(`${ROOT}/.achilles/runs/x/repro/main-01.png`, 'png')
   let server = 'missing'
+  let got = false
   h.procs.unshift(argv => {
     if (argv[0] !== 'git') return undefined
     if (argv.includes('--is-shallow-repository')) return 'true\n'
-    if (argv.includes('fetch')) return server === 'missing' ? { exitCode: 128, stderr: `fatal: remote error: upload-pack: not our ref ${MERGE_REF}` } : ''
-    if (argv.includes('rev-list')) return server === 'missing' || !h.ran.some(r => r.argv.includes('fetch')) ? { exitCode: 128, stderr: 'bad object' } : `${MERGE_REF} ${MERGE_BASE} ${PR_HEAD}\n`
+    if (argv.includes('fetch')) {
+      if (server === 'missing') return { exitCode: 128, stderr: `fatal: remote error: upload-pack: not our ref ${MERGE_REF}` }
+      got = true
+      return ''
+    }
+    if (argv.includes('rev-list')) return got ? `${MERGE_REF} ${MERGE_BASE} ${PR_HEAD}\n` : { exitCode: 128, stderr: 'bad object' }
     return undefined
   })
   const brief = (slug: string) => h.write(`${ROOT}/.achilles/runs/x/briefs/${slug}.md`, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nChange under test: PR 77, its feature host.\n')
@@ -807,9 +812,13 @@ test('a merge ref the server does not have is refused; a shallow clone fetches i
   // L1: on a shallow clone the fetch takes the merge ref and its parents only.
   server = 'has'
   brief('repro-nr2')
+  const before = h.ran.length
   await reproduce($, h, orchestrator, { ...WEB_RECORD, 'defect-id': 'ABC-1-D1' }, 'repro-nr2')
   expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(true)
-  expect(h.ran.some(r => r.argv.join(' ') === `git fetch --depth=2 origin ${MERGE_REF}`)).toBe(true)
+  const after = h.ran.slice(before).map(r => r.argv.join(' '))
+  expect(after).toContain(`git fetch --depth=2 origin ${MERGE_REF}`)
+  // Once the merge ref's commit is fetched, the PR's merge ref is not fetched as well.
+  expect(after.some(a => a.includes('refs/pull/77/merge'))).toBe(false)
 })
 
 // Cross-platform: a defect of a product with other client platforms is also checked on their main builds.
