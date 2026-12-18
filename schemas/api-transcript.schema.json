@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://civitas-cerebrum.github.io/achilles/schemas/api-transcript.schema.json",
+  "title": "Achilles API transcript",
+  "description": "Every API call one test made through wasapi/steps.api*, with the checks made on each and the values carried between them. Redacted when written.",
+  "type": "object",
+  "required": ["schema", "test", "generator", "redaction", "calls"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": "achilles/api-transcript@1" },
+    "test": {
+      "type": "object",
+      "required": ["title", "file", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string" },
+        "titlePath": { "type": "array", "items": { "type": "string" } },
+        "file": { "type": "string" },
+        "line": { "type": "integer" },
+        "project": { "type": "string" },
+        "status": { "enum": ["passed", "failed", "timedOut", "skipped", "interrupted"] },
+        "retry": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "generator": {
+      "type": "object", "required": ["name", "version"], "additionalProperties": false,
+      "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+    },
+    "redaction": {
+      "type": "object", "required": ["count"], "additionalProperties": false,
+      "properties": { "count": { "type": "integer", "minimum": 0 }, "rules": { "type": "array", "items": { "type": "string" } } }
+    },
+    "calls": { "type": "array", "items": { "$ref": "#/$defs/call" } }
+  },
+  "$defs": {
+    "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+    "call": {
+      "type": "object",
+      "required": ["id", "seq", "startedAt", "durationMs", "request", "checks", "links"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "seq": { "type": "integer", "minimum": 1 },
+        "provider": { "type": "string" },
+        "actor": { "type": "string" },
+        "startedAt": { "type": "string", "format": "date-time" },
+        "durationMs": { "type": "number", "minimum": 0 },
+        "request": {
+          "type": "object", "required": ["method", "url", "path", "headers"], "additionalProperties": false,
+          "properties": {
+            "method": { "type": "string" }, "url": { "type": "string" }, "path": { "type": "string" },
+            "query": { "type": "object" }, "headers": { "$ref": "#/$defs/headers" }, "body": {}
+          }
+        },
+        "response": {
+          "type": ["object", "null"], "required": ["status", "statusText", "headers", "body"], "additionalProperties": false,
+          "properties": {
+            "status": { "type": "integer" }, "statusText": { "type": "string" }, "headers": { "$ref": "#/$defs/headers" },
+            "body": {}, "truncated": { "type": "boolean" }
+          }
+        },
+        "error": {
+          "type": ["object", "null"], "required": ["name", "message"], "additionalProperties": false,
+          "properties": { "name": { "type": "string" }, "message": { "type": "string" } }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["kind", "path", "expected", "actual", "pass"], "additionalProperties": false,
+            "properties": {
+              "kind": { "enum": ["status", "header", "field"] },
+              "path": { "type": "string", "description": "'status'; the header name; or a dot path over the response body ('*' = every element)." },
+              "expected": {}, "actual": {}, "pass": { "type": "boolean" },
+              "failAt": { "type": "string", "description": "First offending concrete path for a failed wildcard field check." },
+              "message": { "type": "string" }
+            }
+          }
+        },
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["from", "fromPath", "toPath", "kind", "display"], "additionalProperties": false,
+            "properties": {
+              "from": { "type": "string", "description": "id of the earlier call" },
+              "fromPath": { "type": "string", "description": "e.g. response.body.token or response.headers.location" },
+              "toPath": { "type": "string", "description": "e.g. request.headers.authorization, request.body.id, request.url" },
+              "kind": { "enum": ["inferred", "declared"] },
+              "display": { "type": "string", "description": "Redacted rendering of the value, e.g. ••••a91f" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

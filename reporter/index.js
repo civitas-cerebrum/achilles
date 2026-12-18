@@ -113,6 +113,24 @@ class AchillesReporter {
           durationMs: result.duration,
           attachments: result.attachments,
         });
+      } else if (this.archive && result.status !== 'skipped') {
+        // An API transcript (element-interactions' `api-transcript` attachment) is the evidence of an
+        // API check whatever its outcome: achilles-flow renders a passing verdict's video from it, and
+        // test-results/ is cleared by the next run. So it is archived for every attempt that ran.
+        const transcripts = (result.attachments || []).filter((a) => a && a.name === 'api-transcript');
+        if (transcripts.length) {
+          this.archive.recordAttempt({
+            testId: key,
+            title: entry.title,
+            file: entry.file,
+            project: entry.project,
+            attempt: result.retry,
+            status: result.status,
+            durationMs: result.duration,
+            attachments: transcripts,
+            transcriptOnly: true,
+          });
+        }
       }
     });
   }
