@@ -29,8 +29,8 @@ Every evidence verdict carries a captioned MP4. It is part of the evidence, not 
 The file is an H.264 `.mp4` at Full HD by default, never below 1280x720 (a phone-size reproduction
 excepted), one caption per step, recorded by `npx --no-install achilles-video`. `--verify` is the check before the
 file is cited: codec, size and a clean decode. A `.webm` alone is not the evidence video. On a native
-app (iOS, Android) there is no browser to play a storyboard in: the device screen recording, given
-its caption track by `achilles-caption` (§"Device recordings" below), is the evidence video
+app (iOS, Android) there is no browser to play a storyboard in: the device screen recording, its
+captions drawn into the picture by `achilles-caption` (§"Device recordings" below), is the evidence video
 (`recording.captioned.mp4`, checked with `--verify`, `--phone` when it is phone-size).
 
 **The opt-out.** Anyone may switch the videos off for a run, for example on a developer's machine
@@ -178,7 +178,7 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   track is not on the frame). A device video also gets each caption band at full resolution (`NN-band.png`).
   The captions and times come from the manifest beside the video (`<base>.captions.json` or the storyboard's
   `<name>.json`); a video with neither has no recorded captions and is not cited.
-- **The watcher opens every frame** (the Read tool shows a PNG) and fills its `seen`: `captionVisible`,
+- **The watcher opens every frame** (each is a PNG) and fills its `seen`: `captionVisible`,
   `captionAsRead` (word for word, from the frame), `captionMatches`, `screenMatches`, `note`. Never from the
   caption list alone.
 - **`--check` fails** when a frame has no verdict, any answer is false, the caption as read differs from the
