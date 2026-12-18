@@ -227,12 +227,11 @@ const assTime = (ms) => {
 export function toAss(cues, size, band, fontName = 'Arial') {
   const W = size.width; const playY = size.height + band.height;
   // achilles-video's sizes in css px (title 34 bold, its label 18, the closing's labels 15 bold, its text 26), at
-  // the recording's scale; the caption is weight 600: libass finds only Arial's 400 and 700 on every machine, so
-  // it is Arial regular thickened by a hairline outline in its own colour, which reads as 600
+  // the recording's scale; the caption is semibold on the web (600, drawn by the system UI font): libass finds only
+  // Arial's 400 and 700 on every machine, and side by side with a web video Arial Bold is the match
   const u = cssPx(size);
   const titleFs = Math.round(34 * u); const subFs = Math.round(18 * u); const labelFs = Math.round(15 * u); const bodyFs = Math.round(26 * u);
   const side = Math.round(28 * u);
-  const semibold = Math.max(0.3, Number((band.fontSize / 85).toFixed(2)));
   const text = (t) => trackText(cleanText(t)).replace(/\n/g, '\\N');
   const body = (q) => {
     if (q.kind === 'title') {
@@ -244,13 +243,14 @@ export function toAss(cues, size, band, fontName = 'Arial') {
       const label = (l, hex) => `{\\b1\\fs${labelFs}\\fsp3\\c${ass(hex)}&}${l}{\\fsp0}\\N{\\b0\\fs${bodyFs}\\c${ass('FFFFFF')}&}`;
       return `${label('EXPECTED', '86EFAC')}${text(exp ?? '')}\\N\\N${label('ACTUAL', 'FCA5A5')}${text(act ?? '')}`;
     }
-    return text(q.text);
+    // a step's caption centred in the strip, both ways: one line sits in the middle, not at the top of a strip sized for two
+    return `{\\an5\\pos(${Math.round(W / 2)},${size.height + Math.round(band.height / 2)})}${text(q.text)}`;
   };
   const style = (q) => (q.kind === 'title' ? 'Title' : q.kind === 'closing' ? 'Closing' : q.kind === 'setup' ? 'Setup' : 'Step');
   return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${W}\nPlayResY: ${playY}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n`
     + 'Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Italic, Alignment, MarginL, MarginR, MarginV, BorderStyle, Outline, Shadow\n'
-    + `Style: Step,${fontName},${band.fontSize},${ass('FFFFFF')},${ass('FFFFFF')},&H00000000,0,0,8,${band.margin},${band.margin},${size.height + band.margin},1,${semibold},0\n`
-    + `Style: Setup,${fontName},${band.fontSize},${ass('9CA3AF')},${ass('9CA3AF')},&H00000000,0,0,8,${band.margin},${band.margin},${size.height + band.margin},1,${semibold},0\n`
+    + `Style: Step,${fontName},${band.fontSize},${ass('FFFFFF')},&H00000000,&H00000000,1,0,8,${band.margin},${band.margin},${size.height + band.margin},1,0,0\n`
+    + `Style: Setup,${fontName},${band.fontSize},${ass('FFFFFF')},&H00000000,&H00000000,1,0,8,${band.margin},${band.margin},${size.height + band.margin},1,0,0\n`
     + `Style: Title,${fontName},${titleFs},${ass('FFFFFF')},&H00000000,&H00000000,1,0,5,${side},${side},0,1,0,0\n`
     + `Style: Closing,${fontName},${bodyFs},${ass('FFFFFF')},&H00000000,&H00000000,0,0,4,${side},${side},0,1,0,0\n\n`
     + `[Events]\nFormat: Layer, Start, End, Style, Text\n${cues.map((q) => `Dialogue: 0,${assTime(q.startMs)},${assTime(q.endMs)},${style(q)},${body(q)}`).join('\n')}\n`;

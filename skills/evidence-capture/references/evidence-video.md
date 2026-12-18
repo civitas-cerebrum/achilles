@@ -106,7 +106,7 @@ These are what made the first reproduction videos readable. Keep them.
 A native app has no browser to draw captions in: the device records its own screen (Appium
 `startRecordingScreen`). The captions are added afterwards, laid out and styled as a storyboard video: a
 **title card** of its own (navy, the title in bold white, the label in grey), the footage with each "Step N:"
-caption in a slim navy strip **below** it (a grey "Setting up the test" line before step 1), and a **closing
+caption in bold white in a slim navy strip **below** it, centred (a "Setting up the test" line before step 1), and a **closing
 card** of its own (EXPECTED in green, ACTUAL in red, over large white text). The cards come before and after the
 footage, so it is never covered, cut or slowed, and every player shows the captions.
 

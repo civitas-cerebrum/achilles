@@ -178,7 +178,7 @@ test('caption text is drawn as written: ASS syntax in a caption ({ } \\) becomes
   const band = captionTrack.bandFor(cues, { width: 1080, height: 2400 });
   const ass = captionTrack.toAss(cues, { width: 1080, height: 2400 }, band);
   assert.match(ass, /PlayResX: 1080\nPlayResY: \d+/);
-  assert.match(ass, /Dialogue: 0,0:00:00\.00,0:00:03\.00,Step,Step 1: tap <Pay> & confirm/);
+  assert.match(ass, /Dialogue: 0,0:00:00\.00,0:00:03\.00,Step,\{\\an5\\pos\(540,\d+\)\}Step 1: tap <Pay> & confirm/);
   // '{' would open an override block and '\\' an escape: never in the drawn text; a line break is \N
   assert.match(ass, /Step 2: send ｛"id": 1｝ to C:⧵New⧵name\\Nsecond line/);
   // the step style puts the text in the strip: top-centred, its margin below the 2400 px frame
@@ -194,7 +194,9 @@ test('the title and closing cards are drawn in achilles-video\'s style: title bo
   assert.match(line('Title'), /\{\\b1[^}]*\}ABC-1: PayPal is offered\\N\\N\{\\b0[^}]*\\c&H00DBD5D1&\}Recording of the run/);
   assert.match(line('Closing'), /\\c&H00ACEF86&\}EXPECTED.*PayPal is offered\.\\N\\N.*\\c&H00A5A5FC&\}ACTUAL.*PayPal is listed\./);
   assert.match(ass, /Style: Title,Arial,\d+,[^,]+,[^,]+,[^,]+,1,0,5,/, 'the title centred on the card');
-  assert.match(ass, /Style: Setup,Arial,\d+,&H00AFA39C,/, 'the setup line grey');
+  // the strip's captions are bold white, as the web caption, the setup line too; centred over the footage
+  assert.match(ass, /Style: Step,Arial,\d+,&H00FFFFFF,[^,]+,[^,]+,1,0,8,/);
+  assert.match(ass, /Style: Setup,Arial,\d+,&H00FFFFFF,[^,]+,[^,]+,1,0,8,/);
 });
 
 test('the strip is as tall as the longest step wraps at the video width; the cards never size it', () => {
