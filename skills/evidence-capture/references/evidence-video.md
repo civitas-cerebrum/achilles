@@ -91,21 +91,31 @@ These are what made the first reproduction videos readable. Keep them.
   next to what was saved, so the viewer sees cause and effect without a second file.
 - **Expected and actual close the video**, in the words of the acceptance criterion or the on-screen
   promise.
-- **Real footage only.** Never re-render, splice or edit a recording after the fact. If the evidence
-  page was wrong, fix the storyboard and record again. The manifest is the record of what was run.
+- **Real footage only.** Never re-render, splice or edit a recording's footage after the fact. If the evidence
+  page was wrong, fix the storyboard and record again. The manifest is the record of what was run. Adding a
+  caption band below a device recording's footage (`achilles-caption`) is not an edit: the footage is not
+  covered, cut or retimed, the tool proves it (`checks.footageKept`), and the original recording is kept.
+- **Captions match the screen.** A caption says what the frame under it shows: the action being done there, or
+  what is on screen as a result. A check done off screen (over adb, in a file, through an API) is not narrated
+  over an unrelated screen; it goes on an evidence page (storyboard) or into the report, not the video.
 - **Wait on conditions.** Use `waitFor` (text, element, URL or a capture), never a fixed pause, for
   anything the application does; `pause` is for letting the viewer read.
 
-## Device recordings: a caption track, `achilles-caption`
+## Device recordings: captions in a band, `achilles-caption`
 
 A native app has no browser to draw captions in: the device records its own screen (Appium
-`startRecordingScreen`), and the footage may not be edited afterwards. Its captions travel as a caption
-track instead, with the same parts as a storyboard video: the title, one "Step N:" caption per ticket
-step, and Expected and Actual at the end.
+`startRecordingScreen`). The captions are added afterwards, drawn in a band **below** the footage, so the
+footage is never covered and every player shows them, with the same parts as a storyboard video: the title,
+one "Step N:" caption per ticket step, and Expected and Actual at the end.
+
+A caption track inside the mp4 (`mov_text`) is not enough and is no longer written: browser players, trackers'
+inline players and Test Lab ignore it, so its videos reached their readers with no caption on screen while
+every check on the track passed (PAYEX-3357, 2026-12-18).
 
 ```
 npx --no-install achilles-caption <recording.mp4> <captions.json>    # <name>.vtt, <name>.captioned.mp4, <name>.captions.json
 npx --no-install achilles-caption <captions.json> --check            # validate only
+npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.ttf>   # where libass finds no system font
 ```
 
 - **The captions file** ([`schemas/caption-track.schema.json`](../../../schemas/caption-track.schema.json)):
@@ -116,23 +126,41 @@ npx --no-install achilles-caption <captions.json> --check            # validate 
   step's caption as it starts it (recipe:
   [`../../platform-testing/references/platform-steps.md`](../../platform-testing/references/platform-steps.md)
   §"Captioned recording").
-- **What it writes:** a `.vtt` sidecar, and a `.captioned.mp4` that copies the recording's video and audio (not its data streams) and adds
-  a default caption track. Players and trackers that show caption tracks show them; the `.vtt` is for
-  the rest.
-- **Footage unchanged, checked:** the manifest's `checks.footageUnchanged` compares a hash of the video
-  stream in both files. Cite the captioned file only when `status` is `ok`.
-- **Caption text checked:** `checks.captionText` reads the mp4's track back and compares it with the cues. In
-  the track only, `{`, `}` and `\` are look-alikes (`｛`, `｝`, `⧵`), because ffmpeg's subtitle path would
-  otherwise keep escapes in the text; the `.vtt` keeps the text as written.
-- **Every step on screen, checked:** a step that starts after the recording ends, or so late that the
-  closing caption already covers it (or leaves it under half a second), has no readable time of its own. It is never dropped silently: the manifest
-  lists it under `warnings`, `checks.everyStepShown` is false, the status is `failed` and the command
-  exits 1. Stop the recording later (the recipe waits 4 s after the last step), or fix the step times.
-  Steps noted at the same moment share one cue, each on its own line.
+- **What it writes:** `<name>.captioned.mp4`, the file to attach: the footage on top, the captions in a band
+  under it (one font size for the video, the band as tall as the longest cue), the audio copied; and a `.vtt`
+  sidecar.
+- **Checks, in the manifest:** `footageKept` (every frame carried over, and the picture above the band matches
+  the original's, PSNR at least 30 dB), `captionsBurned` (the band carries text during every cue: libass with
+  no font draws nothing and still exits 0, so this is checked, never assumed), `decoded`, `everyStepShown`.
+  `status` is `ok` only when all hold. Then watch it (below) before citing it.
 - The caption rules above apply as written: the ticket's steps and words, numbered from 1, up to about
-  30 words, never a `${env:…}` value (refused in the title, every caption and the closing). ANSI colour
-  codes, such as those in a Playwright error message, are stripped, and blank lines are collapsed so a
-  caption stays one cue.
+  30 words, never a `${env:…}` value.
+
+## Watching a video: `achilles-watch`
+
+A check on a file's metadata says nothing about what its reader sees. Before a video is cited or attached,
+whoever cites it watches it, and an independent reviewer watches it again (`probe-visual`, verify-change §8b),
+web and device alike:
+
+```
+npx --no-install achilles-watch <video.mp4> --by <role>               # frames: <name>.watch/<role>/NN.png, <name>.watch-<role>.json
+npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 only when every frame was watched clean
+```
+
+- **The frames:** one per caption, at the middle of its time on screen, from the file that is attached, decoded
+  the way a plain player decodes it (a caption track is never rendered, so a caption that exists only as a
+  track is not on the frame). A device video also gets each caption band at full resolution (`NN-band.png`).
+  The captions and times come from the manifest beside the video (`<base>.captions.json` or the storyboard's
+  `<name>.json`); a video with neither has no recorded captions and is not cited.
+- **The watcher opens every frame** (the Read tool shows a PNG) and fills its `seen`: `captionVisible`,
+  `captionAsRead` (word for word, from the frame), `captionMatches`, `screenMatches`, `note`. Never from the
+  caption list alone.
+- **`--check` fails** when a frame has no verdict, any answer is false, the caption as read differs from the
+  expected one, or the video changed after its frames were taken. A failed watch is a finding: no caption on
+  screen is fixed by captioning again; a caption that does not match its screen is fixed by recording again
+  with the step on screen, or by moving an off-screen check out of the video.
+- **Roles:** `--by author` (or `reproducer`) for the self-check, `--by reviewer` for the independent watch; each
+  writes its own file, so neither reads the other's verdicts.
 
 ## Routes: a stand-in for a service
 
@@ -183,4 +211,5 @@ failed step as a failed reproduction, not as evidence of the defect. Before citi
   size and decode result, and its `problems` when it falls short);
 - watch it once end to end.
 
-Attach the `.mp4` to the ticket. It plays inline in trackers and chat.
+Attach the `.mp4` to the ticket once its watch passed (`achilles-watch --check`). Its captions are in the
+picture, so it plays captioned inline in trackers and chat.

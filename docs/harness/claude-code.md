@@ -125,6 +125,7 @@ Switches the shipped code reads (the `opt-in-surfaces` lint compares this table 
 | `SPEND_OPT_IN=1` as a leading assignment (the `optInEnv` of the rule file's `spend.opt-in`) | per-segment opt-in the Bash judge accepts for a spend-listed spec run |
 | `ACHILLES_EVIDENCE_DIR` | extra directory the sign-off hook searches for evidence bundles |
 | `ACHILLES_EVIDENCE_VIDEO=off` | the evidence-video opt-out (default on): returns may carry `video: skipped` with `video-skipped: "opted out: <reason>"`, the reproducer's confirmation is recorded without an MP4, and the sign-off hook does not ask for the bundle's `video.mp4`; the delegate or brief line `Evidence video: off (<reason>)` has the same effect for one run; `npx --no-install achilles-video --policy` prints the setting |
+| `ACHILLES_CAPTION_FONT=<file.ttf>` | the font `achilles-caption` draws device-video captions with, where libass finds no system font (a static ffmpeg without fontconfig); same as `--font`. Unset: the system's Arial. A missing font shows as `checks.captionsBurned: false`, never as a silent blank band |
 
 State the adapter writes: `.achilles/` in the project (briefs, runs and their `progress.json`, summaries, self-repair run dirs, the sign-off receipts, the defect confirmations) and session state held by Claude Code (ledger integrity hashes, judge-loop counters, per-agent session slugs), which lasts one session. All of it is recreated; none of it is source.
 

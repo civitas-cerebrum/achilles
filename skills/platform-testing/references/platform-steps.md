@@ -331,8 +331,10 @@ export const test = base.extend<{ caption: (text: string) => void }>({
 In the spec, `caption('Step 2: open the basket and tap Checkout')` comes right before that step's actions,
 in the ticket's words. The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
 4 s past the last step so the closing caption has the final screen to itself. Android's `screenrecord` adds
-empty metadata streams and a variable frame rate; `achilles-caption` copies only the video and audio, and its
-decode check accepts warnings the original recording already has. A captioning problem never fails the test
+empty metadata streams and a variable frame rate; `achilles-caption` keeps every frame at its own time, draws
+the captions in a band below the footage (never over it), copies the audio, and its decode check accepts
+warnings the original recording already has. Before citing it, watch it (`achilles-watch`, evidence-video.md
+§"Watching a video"). A captioning problem never fails the test
 itself: it is a `caption-warning` annotation, and the manifest (`recording-captions-manifest`) says which check
 failed; cite the captioned copy only when its `status` is `ok`.
 

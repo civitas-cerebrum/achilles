@@ -8,18 +8,26 @@
 //
 // WHY. A web reproduction is played by achilles-video, which shows its captions while it records. A native
 // app is recorded by the device (Appium startRecordingScreen) and nothing can be drawn on the phone's
-// screen, and the evidence rules forbid editing a recording after the fact. So the captions travel as a
-// caption track: the same title, "Step N:" captions and Expected / Actual as a storyboard, as timed text
-// that players show over the untouched video.
+// screen. So the captions are added afterwards, in a band BELOW the footage: the same title, "Step N:"
+// captions and Expected / Actual as a storyboard, drawn into the picture so that every player shows them.
+// A caption track (mov_text) alone is not enough: browser players, trackers' inline players and Test Lab
+// ignore it, so a video with only a track reaches its reader uncaptioned (PAYEX-3357, 2026-12-18).
+// The footage is never covered or changed: the band is added under it, and the original recording is kept.
 //
 // WHAT IT WRITES (next to the recording, or in --out):
 //   <name>.vtt            the captions as WebVTT, for players and trackers that take a sidecar file;
-//   <name>.captioned.mp4  the recording's video and audio copied unchanged (a data stream, such as the metadata
-//                         track Android's screenrecord adds, cannot go into an mp4 and is left out) plus a
-//                         default caption track (mov_text);
-//   <name>.captions.json  the manifest: the cues, the recording's duration, the decode check, and the
-//                         footage check (the video stream of the captioned file hashes the same as the
-//                         original's, so not a frame was changed).
+//   <name>.captioned.mp4  the file to attach: the recording's footage on top, untouched, the captions in a band
+//                         below it, and the audio copied (a data stream, such as the metadata track Android's
+//                         screenrecord adds, cannot go into an mp4 and is left out);
+//   <name>.captions.json  the manifest: the cues, the band, the recording's duration and checks: decoded; the
+//                         footage kept (every frame carried over, and the picture above the band matches the
+//                         original's); the captions burned (the band carries text during every cue).
+//
+// FONT. libass draws the text. Where it finds no system font (a static ffmpeg without fontconfig on Linux) it
+// draws nothing and still exits 0, which `checks.captionsBurned` catches; pass --font <file.ttf> (or set
+// ACHILLES_CAPTION_FONT) to name one.
+//
+// After it is written, watch it: npx --no-install achilles-watch <name>.captioned.mp4 (evidence-video.md).
 //
 // CUES. The title alone from 0 until the first step when that starts 2.5 s or more in, else as the first lines of
 // step 1's cue;
@@ -48,12 +56,13 @@ const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'c
 const TITLE_MIN_MS = 2500;
 const STEP_MIN_MS = 1500;
 const READABLE_MS = 500;
-const USAGE = `achilles-caption <recording.mp4> <captions.json> [--out <dir>] [--force]
+const USAGE = `achilles-caption <recording.mp4> <captions.json> [--out <dir>] [--force] [--font <file.ttf>]
 achilles-caption <captions.json> --check
 
-Adds a caption track (title, "Step N:" captions, Expected / Actual) to a device recording without changing
-its footage: <name>.vtt, <name>.captioned.mp4 and <name>.captions.json. The captions file follows
-schemas/caption-track.schema.json. Rules: skills/evidence-capture/references/evidence-video.md`;
+Captions a device recording (title, "Step N:" captions, Expected / Actual) in a band drawn below its footage,
+so every player shows them, without covering or changing the footage: <name>.vtt, <name>.captioned.mp4 and
+<name>.captions.json. The captions file follows schemas/caption-track.schema.json.
+Then watch it: achilles-watch <name>.captioned.mp4. Rules: skills/evidence-capture/references/evidence-video.md`;
 
 /** Validates a captions object: schema, rising times, no secrets in captions. Returns a list of problems. */
 export function checkCaptions(c) {
@@ -133,9 +142,9 @@ export function toVtt(cues) {
 }
 
 /**
- * Caption text as it goes into the mp4's mov_text track: ffmpeg converts text subtitles through ASS, which keeps
- * escapes for '{', '}' and '\\' in the track ("\\{{}", a hidden U+2060 after a backslash). Those three become
- * look-alikes (U+FF5B, U+FF5D, U+29F5) in the track only; the .vtt sidecar keeps the text as written.
+ * Caption text as it is drawn: the captions are drawn through ASS, where '{' opens an override block and '\\'
+ * an escape. Those three become look-alikes (U+FF5B, U+FF5D, U+29F5) in the picture only; the .vtt sidecar keeps
+ * the text as written.
  */
 export const trackText = (t) => t.replace(/\{/g, '\uFF5B').replace(/\}/g, '\uFF5D').replace(/\\/g, '\u29F5');
 
@@ -154,8 +163,62 @@ function durationMs(ffmpeg, file) {
 // The hash of the video stream's packets: equal hashes mean the footage was carried over unchanged.
 const videoHash = (ffmpeg, file) => (/MD5=([0-9a-f]+)/.exec(run(ffmpeg, ['-v', 'error', '-i', file, '-map', '0:v', '-c', 'copy', '-f', 'md5', '-']).stdout ?? '') || [])[1];
 
+// The footage above the band must match the original's to this PSNR (dB): the re-encode is near-lossless (crf 18),
+// so a real match scores well above it, and a covered, shifted or replaced picture scores far below.
+const FOOTAGE_MIN_PSNR = 30;
+
+function frameSize(ffmpeg, file) {
+  const v = /Stream #[^\n]*Video: [^\n]*?, (\d{2,5})x(\d{2,5})/.exec(run(ffmpeg, ['-hide_banner', '-i', file]).stderr ?? '');
+  return v ? { width: Number(v[1]), height: Number(v[2]) } : null;
+}
+
+/** The caption band for a video of `size`: a font size from the width, and the height of the longest cue wrapped. */
+export function bandFor(cues, { width }) {
+  const fontSize = Math.max(16, Math.round(width / 27));
+  const margin = Math.round(fontSize * 0.8);
+  // a bold sans glyph averages about 0.55 em: the characters a line holds before libass wraps it
+  const perLine = Math.max(8, Math.floor((width - 2 * margin) / (fontSize * 0.55)));
+  const lines = Math.max(1, ...cues.map((q) => cleanText(q.text).split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / perLine)), 0)));
+  const height = Math.ceil((lines * fontSize * 1.3 + 2 * margin) / 2) * 2; // even, for yuv420p
+  return { fontSize, margin, height, lines };
+}
+
+const assTime = (ms) => {
+  const cs = Math.round(ms / 10); const h = Math.floor(cs / 360000); const m = Math.floor(cs / 6000) % 60; const s = Math.floor(cs / 100) % 60;
+  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
+};
+/** The cues as an ASS script that draws each one, top-centred, in the band under a `size` frame. */
+export function toAss(cues, size, band, fontName = 'Arial') {
+  const playY = size.height + band.height;
+  return `[Script Info]\nScriptType: v4.00+\nPlayResX: ${size.width}\nPlayResY: ${playY}\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n`
+    + 'Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, Italic, Alignment, MarginL, MarginR, MarginV, BorderStyle, Outline, Shadow\n'
+    + `Style: Cap,${fontName},${band.fontSize},&H00FFFFFF,&H00000000,&H00000000,1,0,8,${band.margin},${band.margin},${size.height + band.margin},1,0,0\n\n`
+    + `[Events]\nFormat: Layer, Start, End, Style, Text\n${cues.map((q) => `Dialogue: 0,${assTime(q.startMs)},${assTime(q.endMs)},Cap,${trackText(cleanText(q.text)).replace(/\n/g, '\\N')}`).join('\n')}\n`;
+}
+
+// a path inside an ffmpeg filter argument: ':' , '\\', ',' and quotes are filter syntax
+const filterPath = (p) => `'${resolve(p).replace(/\\/g, '/').replace(/'/g, "'\\''").replace(/:/g, '\\:')}'`;
+
+const frameCount = (ffmpeg, file) => { const m = [...(run(ffmpeg, ['-v', 'info', '-i', file, '-map', '0:v', '-c', 'copy', '-f', 'null', '-']).stderr ?? '').matchAll(/frame=\s*(\d+)/g)].at(-1); return m ? Number(m[1]) : 0; };
+/** Frame counts of both files, and the PSNR of the captioned file's picture above the band against the original. */
+function footageKept(ffmpeg, original, captioned, size) {
+  const r = run(ffmpeg, ['-hide_banner', '-i', captioned, '-i', original, '-lavfi', `[0:v]crop=${size.width}:${size.height}:0:0[a];[a][1:v]psnr`, '-f', 'null', '-']);
+  const m = /PSNR [^\n]*average:([\d.]+|inf)/.exec(r.stderr ?? '');
+  return { framesOriginal: frameCount(ffmpeg, original), framesCaptioned: frameCount(ffmpeg, captioned), psnr: m ? (m[1] === 'inf' ? 99 : Number(Number(m[1]).toFixed(1))) : null };
+}
+
+/** Whether the band carries text at `t` seconds: some share of its pixels is bright on the black band. */
+export function bandInked(ffmpeg, file, size, band, t) {
+  const r = spawnSync(ffmpeg, ['-v', 'error', '-ss', String(Math.max(0, t)), '-i', file, '-frames:v', '1', '-vf', `crop=${size.width}:${band.height}:0:${size.height},format=gray`, '-f', 'rawvideo', '-'], { maxBuffer: 64 * 1024 * 1024 });
+  const px = r.stdout ?? Buffer.alloc(0);
+  if (!px.length) return false;
+  let lit = 0; for (const b of px) if (b > 128) lit += 1;
+  return lit / px.length > 0.002;
+}
+
 /** Writes the caption files for one recording. Returns the manifest. */
-export function captionRecording(recording, captions, { out, force = false, ffmpeg = ffmpegBinary() } = {}) {
+export function captionRecording(recording, captions, { out, force = false, ffmpeg = ffmpegBinary(), font = process.env.ACHILLES_CAPTION_FONT || null } = {}) {
+  if (font && !existsSync(font)) throw Object.assign(new Error(`${font}: no such font file`), { exit: 2 });
   if (!ffmpeg) throw Object.assign(new Error('no ffmpeg: install the optional dependency ffmpeg-static, or put ffmpeg on PATH'), { exit: 2 });
   const dir = out ? resolve(out) : dirname(resolve(recording));
   const name = basename(recording, extname(recording));
@@ -166,15 +229,21 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   mkdirSync(dir, { recursive: true });
   const { cues, dropped } = layoutCues(captions, dur);
   writeFileSync(files.vtt, toVtt(cues));
-  // the track's own copy of the cues, with look-alikes for what ffmpeg's ASS layer would escape
+  // the band: one font size for the whole video, tall enough for the longest cue as it wraps at the video's width
+  const size = frameSize(ffmpeg, recording);
+  if (!size) throw Object.assign(new Error(`${recording} has no video stream`), { exit: 2 });
+  const band = bandFor(cues, size);
   const tmp = mkdtempSync(join(tmpdir(), 'achilles-caption-'));
-  const trackVtt = join(tmp, 'track.vtt');
-  const trackCues = cues.map((q) => ({ ...q, text: trackText(cleanText(q.text)) }));
-  writeFileSync(trackVtt, toVtt(trackCues));
-  // the video (and any audio) only: Android's screenrecord adds empty metadata data streams an mp4 cannot carry over
-  const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-i', trackVtt, '-map', '0:v', '-map', '0:a?', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text',
-    '-metadata:s:s:0', 'language=eng', '-disposition:s:0', 'default', '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
-  const manifest = { recording: resolve(recording), durationMs: dur, title: cleanText(captions.title), label: captions.label ?? 'run', cues, vtt: files.vtt, mp4: null, checks: {} };
+  const ass = join(tmp, 'captions.ass');
+  writeFileSync(ass, toAss(cues, size, band, font ? basename(font, extname(font)) : 'Arial'));
+  const filter = `pad=${size.width}:${size.height + band.height}:0:0:black,subtitles=${filterPath(ass)}${font ? `:fontsdir=${filterPath(dirname(resolve(font)))}` : ''}`;
+  // the video re-encoded with the band (every frame kept at its own time), the audio copied, no caption track:
+  // the captions are in the picture, and a second, hidden copy would show twice in players that read tracks
+  const mux = run(ffmpeg, ['-v', 'error', '-y', '-i', recording, '-map', '0:v', '-map', '0:a?', '-vf', filter, '-fps_mode', 'passthrough',
+    '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart',
+    '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
+  const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, title: cleanText(captions.title), label: captions.label ?? 'run', cues,
+    band: { top: size.height, height: band.height, fontSize: band.fontSize, font: font ? resolve(font) : 'Arial (system)' }, vtt: files.vtt, mp4: null, checks: {} };
   if (dropped.length) {
     manifest.warnings = dropped.map((x) => (x.atMs >= x.closingStartMs
       ? `${x.text.replace(/\n/g, ' / ')} starts at ${x.atMs} ms, at or after the closing caption (${x.closingStartMs} ms): it is not shown`
@@ -193,17 +262,18 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     const before = problems(recording); const after = problems(files.mp4);
     manifest.checks.decoded = after.ok && [...after.lines].every((l) => before.lines.has(l));
     if (after.lines.size) manifest.decodeNotes = [...after.lines].slice(0, 5);
-    const a = videoHash(ffmpeg, recording); const b = videoHash(ffmpeg, files.mp4);
-    manifest.checks.footageUnchanged = !!a && a === b;
-    const streams = run(ffmpeg, ['-hide_banner', '-i', files.mp4]).stderr ?? '';
-    manifest.checks.captionTrack = /Subtitle: mov_text.*\(default\)/.test(streams);
-    // the track reads back as the cues say: no text lost or escaped on the way into the mp4
-    const back = srtTexts(run(ffmpeg, ['-v', 'error', '-i', files.mp4, '-map', '0:s:0', '-f', 'srt', '-']).stdout ?? '');
-    manifest.checks.captionText = back.length === trackCues.length && back.every((t, i) => t === trackCues[i].text);
+    // the footage kept: every frame carried over, and the picture above the band matches the original's
+    const kept = footageKept(ffmpeg, recording, files.mp4, size);
+    manifest.footage = kept;
+    manifest.checks.footageKept = kept.framesOriginal > 0 && kept.framesOriginal === kept.framesCaptioned && kept.psnr != null && kept.psnr >= FOOTAGE_MIN_PSNR;
+    // the captions burned: during every cue the band carries text (libass with no font draws nothing and exits 0)
+    const blank = cues.filter((q) => !bandInked(ffmpeg, files.mp4, size, band, (q.startMs + q.endMs) / 2000));
+    manifest.checks.captionsBurned = blank.length === 0;
+    if (blank.length) manifest.blankCues = blank.map((q) => `${q.startMs}-${q.endMs} ms: ${q.text.split('\n')[0]}`);
   }
   rmSync(tmp, { recursive: true, force: true });
   manifest.checks.everyStepShown = dropped.length === 0;
-  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageUnchanged && manifest.checks.captionTrack && manifest.checks.captionText && manifest.checks.everyStepShown ? 'ok' : 'failed';
+  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.everyStepShown ? 'ok' : 'failed';
   writeFileSync(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
@@ -212,7 +282,8 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   if (argv.includes('--help') || argv.includes('-h')) { out(USAGE); return 0; }
   const flagValue = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
   const outDir = flagValue('--out');
-  const pos = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--out');
+  const font = flagValue('--font');
+  const pos = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--out' && argv[i - 1] !== '--font');
   const check = argv.includes('--check');
   const capFile = check ? pos[0] : pos[1];
   if (!capFile || (!check && !pos[0])) { err(USAGE); return 2; }
@@ -223,8 +294,9 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   if (check) { out(`${capFile}: valid captions, ${captions.steps.length} steps`); return 0; }
   if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
   try {
-    const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force') });
-    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage unchanged: ${m.checks.footageUnchanged}, decoded: ${m.checks.decoded}, caption track: ${m.checks.captionTrack}, every step shown: ${m.checks.everyStepShown}`);
+    const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force'), ...(font ? { font } : {}) });
+    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.framesCaptioned}/${m.footage.framesOriginal} frames, PSNR ${m.footage.psnr} dB)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
+    for (const b of m.blankCues ?? []) err(`no caption drawn: ${b} (no font found? pass --font <file.ttf>)`);
     for (const w of m.warnings ?? []) err(`warning: ${w}`);
     return m.status === 'ok' ? 0 : 1;
   } catch (e) { err(e.message); return e.exit ?? 2; }

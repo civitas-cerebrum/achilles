@@ -57,10 +57,10 @@ test('--check validates without ffmpeg; --help exits 0; a symlinked bin (npx) st
   symlinkSync(CLI, join(d, 'achilles-caption'));
   const h = spawnSync(process.execPath, [join(d, 'achilles-caption'), '--help'], { encoding: 'utf8' });
   assert.equal(h.status, 0);
-  assert.match(h.stdout, /caption track/);
+  assert.match(h.stdout, /band drawn below its footage/);
 });
 
-test('a recording gets a default caption track and a .vtt, and its footage is unchanged', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
+test('a recording gets its captions drawn in a band below the footage, a .vtt, and every frame kept', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
   const d = mkdtempSync(join(tmpdir(), 'cap-rec-'));
   const rec = join(d, 'recording.mp4');
   // with a data stream beside the video and audio (a timecode track), as Android's screenrecord writes a metadata
@@ -74,12 +74,17 @@ test('a recording gets a default caption track and a .vtt, and its footage is un
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.status, 'ok');
-  assert.deepEqual(m.checks, { decoded: true, footageUnchanged: true, captionTrack: true, captionText: true, everyStepShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true });
   assert.equal(m.warnings, undefined);
+  assert.equal(m.footage.framesOriginal, m.footage.framesCaptioned);
+  assert.ok(m.footage.psnr >= 30, `footage matches the original (${m.footage.psnr} dB)`);
   assert.match(readFileSync(join(d, 'recording.vtt'), 'utf8'), /Step 2: open the basket/);
-  // the caption text is inside the mp4
-  const sub = spawnSync(ffmpeg, ['-v', 'error', '-i', join(d, 'recording.captioned.mp4'), '-map', '0:s:0', '-f', 'webvtt', '-'], { encoding: 'utf8' });
-  assert.match(sub.stdout, /Expected: PayPal is offered\./);
+  // the band is under the footage: the captioned video is taller by the band, as wide, and has no caption track
+  const info = spawnSync(ffmpeg, ['-hide_banner', '-i', join(d, 'recording.captioned.mp4')], { encoding: 'utf8' }).stderr;
+  assert.match(info, new RegExp(`Video: h264[^\\n]*, 320x${240 + m.band.height}`));
+  assert.ok(!/Subtitle:/.test(info), 'no caption track: the captions are in the picture');
+  assert.match(info, /Audio:/, 'the audio is carried over');
+  assert.equal(m.band.top, 240);
   // never replaced without --force
   assert.equal(spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' }).status, 2);
   assert.equal(spawnSync(process.execPath, [CLI, rec, join(d, 'c.json'), '--force'], { encoding: 'utf8' }).status, 0);
@@ -99,7 +104,7 @@ test('a step that starts after the recording ends is not dropped silently: the m
   assert.equal(m.checks.everyStepShown, false);
   assert.deepEqual(m.warnings, ['Step 2: open the basket starts at 20000 ms, at or after the closing caption (9500 ms): it is not shown']);
   // the footage checks themselves passed: only the step is missing
-  assert.equal(m.checks.footageUnchanged, true);
+  assert.equal(m.checks.footageKept, true);
 });
 
 test('a step at 20 s in a 10 s recording, or inside the closing window, is reported, never dropped silently', () => {
@@ -156,23 +161,36 @@ test('toVtt escapes <, > and & so caption text reaches the player as written', (
   assert.equal(vtt.match(/-->/g).length, cues.length);
 });
 
-test('the text in the captioned mp4 reads back exactly as written', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
-  const d = mkdtempSync(join(tmpdir(), 'cap-esc-'));
-  const rec = join(d, 'recording.mp4');
-  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=10:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec], { encoding: 'utf8' }).status, 0);
-  writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, steps: [{ caption: 'tap <Pay> & confirm', atMs: 0 }, { caption: 'send {"id": 1} to C:\\New\\name', atMs: 3000 }], closing: { expected: 'price < 10', actual: 'Fish &amp; chips' } }));
-  const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr + r.stdout);
-  const srt = spawnSync(ffmpeg, ['-v', 'error', '-i', join(d, 'recording.captioned.mp4'), '-map', '0:s:0', '-f', 'srt', '-'], { encoding: 'utf8' }).stdout;
-  assert.match(srt, /Step 1: tap <Pay> & confirm/);
-  assert.match(srt, /Expected: price < 10/);
-  assert.match(srt, /Actual: Fish &amp; chips/);
-  // ffmpeg's mov_text path keeps ASS escapes for { } and \, so the track carries look-alikes (the .vtt keeps the text)
-  assert.match(srt, /Step 2: send ｛"id": 1｝ to C:⧵New⧵name/);
-  assert.ok(!/\\\{|\u2060/.test(srt), 'no ASS escape left in the track');
-  assert.match(readFileSync(join(d, 'recording.vtt'), 'utf8'), /Step 2: send \{"id": 1\} to C:\\New\\name/);
-  const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.equal(m.checks.captionText, true, 'the track reads back as the cues say');
+test('caption text is drawn as written: ASS syntax in a caption ({ } \\) becomes look-alikes, the .vtt keeps it', () => {
+  const cues = [{ startMs: 0, endMs: 3000, text: 'Step 1: tap <Pay> & confirm' }, { startMs: 3000, endMs: 6000, text: 'Step 2: send {"id": 1} to C:\\New\\name\nsecond line' }];
+  const band = captionTrack.bandFor(cues, { width: 1080, height: 2400 });
+  const ass = captionTrack.toAss(cues, { width: 1080, height: 2400 }, band);
+  assert.match(ass, /PlayResX: 1080\nPlayResY: \d+/);
+  assert.match(ass, /Dialogue: 0,0:00:00\.00,0:00:03\.00,Cap,Step 1: tap <Pay> & confirm/);
+  // '{' would open an override block and '\\' an escape: never in the drawn text; a line break is \N
+  assert.match(ass, /Step 2: send ｛"id": 1｝ to C:⧵New⧵name\\Nsecond line/);
+  // the style puts the text under the footage: top-centred, its margin below the 2400 px frame
+  assert.match(ass, new RegExp(`Style: Cap,Arial,${band.fontSize},.*,8,${band.margin},${band.margin},${2400 + band.margin},`));
+  assert.equal(band.height % 2, 0, 'an even band, for yuv420p');
+});
+
+test('the band is as tall as the longest cue wraps at the video width', () => {
+  const short = captionTrack.bandFor([{ text: 'Step 1: open the app' }], { width: 1080 });
+  const long = captionTrack.bandFor([{ text: 'Step 1: open the app' }, { text: `Expected: ${'a long expected result '.repeat(8)}\nActual: ${'what happened '.repeat(6)}` }], { width: 1080 });
+  assert.equal(short.lines, 1);
+  assert.ok(long.lines >= 5, `the long cue wraps (${long.lines} lines)`);
+  assert.ok(long.height > short.height);
+});
+
+test('a band with no text in it is caught: captionsBurned reads the pixels, not the exit code', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'cap-ink-'));
+  const blank = join(d, 'blank.mp4');
+  // the footage padded with an empty black band, as libass leaves it when it finds no font
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=3:size=320x240:rate=10', '-vf', 'pad=320:300:0:0:black', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', blank]).status, 0);
+  assert.equal(captionTrack.bandInked(ffmpeg, blank, { width: 320, height: 240 }, { height: 60 }, 1.5), false);
+  const inked = join(d, 'inked.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=3:size=320x240:rate=10', '-vf', 'pad=320:300:0:0:black,drawbox=x=40:y=255:w=240:h=20:color=white:t=fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', inked]).status, 0);
+  assert.equal(captionTrack.bandInked(ffmpeg, inked, { width: 320, height: 240 }, { height: 60 }, 1.5), true);
 });
 
 // A device recording's variable frame rate makes the decoder warn about the original itself: the check fails only on

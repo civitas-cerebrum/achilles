@@ -1,0 +1,128 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { captionPoints, checkWatch, readSimilarity, READ_MIN } from '../../cli/watch-video.mjs';
+
+const CLI = new URL('../../cli/watch-video.mjs', import.meta.url).pathname;
+const CAPTION = new URL('../../cli/caption-track.mjs', import.meta.url).pathname;
+const require = createRequire(import.meta.url);
+const ffmpeg = (() => {
+  try { const p = require('ffmpeg-static'); if (p && existsSync(p)) return p; } catch { /* absent */ }
+  return spawnSync('ffmpeg', ['-version']).status === 0 ? 'ffmpeg' : undefined;
+})();
+const NO_FFMPEG = !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)';
+const captions = {
+  title: 'ABC-1: PayPal is offered',
+  steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'open the basket', atMs: 3000 }],
+  closing: { expected: 'PayPal is offered.', actual: 'PayPal is listed.' },
+};
+const clean = (f) => ({ captionVisible: true, captionAsRead: f.caption, captionMatches: true, screenMatches: true, note: 'checked' });
+
+test('readSimilarity: the caption as read must say what the caption says', () => {
+  assert.equal(readSimilarity('Step 2: open the basket', 'Step 2: open the basket'), 1);
+  assert.ok(readSimilarity('Step 2: open the baskat', 'Step 2: open the basket') >= READ_MIN, 'one misread word in five passes');
+  assert.ok(readSimilarity('Step 2: open the app', 'Step 2: open the basket and tap Checkout') < READ_MIN);
+  assert.equal(readSimilarity('', 'Step 1'), 0);
+});
+
+test('checkWatch: unwatched frames, false answers, a misread caption and a changed video are refused', () => {
+  const frames = [{ n: 1, atMs: 500, caption: 'Step 1: open the app' }, { n: 2, atMs: 3500, caption: 'Step 2: open the basket' }];
+  const w = (seen, hash = 'h') => ({ video: '/v.mp4', videoSha256: 'h', frames: frames.map((f, i) => ({ ...f, seen: seen[i] })), _hash: hash });
+  const check = (x) => checkWatch(x, { fileHash: () => x._hash });
+  assert.deepEqual(check(w(frames.map(clean))), []);
+  assert.match(check(w([clean(frames[0]), null])).join('\n'), /frame 2 .*not watched/);
+  // no caption: reported once for the frame, not three times
+  const none = check(w([{ captionVisible: false, captionAsRead: '', captionMatches: false, screenMatches: false, note: 'no caption on the frame' }, clean(frames[1])]));
+  assert.equal(none.length, 1);
+  assert.match(none[0], /frame 1 .*no caption visible: no caption on the frame/);
+  assert.match(check(w([clean(frames[0]), { ...clean(frames[1]), screenMatches: false, note: 'the screen shows Home' }])).join('\n'), /frame 2 .*does not show what the caption says: the screen shows Home/);
+  assert.match(check(w([clean(frames[0]), { ...clean(frames[1]), captionAsRead: 'Step 2: pay' }])).join('\n'), /differs from the expected one/);
+  assert.match(check(w([clean(frames[0]), { ...clean(frames[1]), captionMatches: 'yes' }])).join('\n'), /captionMatches is not true or false/);
+  assert.match(check(w(frames.map(clean), 'other')).join('\n'), /changed after its frames were taken/);
+  assert.match(checkWatch({ frames: [] }).join('\n'), /no frames/);
+});
+
+test('a storyboard video: one look per distinct caption inside its reading time, and the closing card', () => {
+  const d = mkdtempSync(join(tmpdir(), 'watch-sb-'));
+  writeFileSync(join(d, 'repro.json'), JSON.stringify({
+    name: 'repro', video: { mp4: { file: join(d, 'repro.mp4') } },
+    steps: [{ n: 1, caption: 'Step 1: open Templates', atMs: 1000 }, { n: 2, caption: 'Step 1: open Templates', atMs: 2500 }, { n: 3, caption: 'Step 2: tap Add', atMs: 6000 }],
+    closing: { expected: 'The template is saved.', actual: 'An error is shown.' },
+  }));
+  const c = captionPoints(join(d, 'repro.mp4'), 12000);
+  assert.equal(c.source, 'achilles-video');
+  assert.deepEqual(c.points.map((p) => [p.atMs, p.caption.split('\n')[0]]), [[2500, 'Step 1: open Templates'], [7500, 'Step 2: tap Add'], [10500, 'Expected: The template is saved.']]);
+});
+
+test('a video with no captions manifest cannot be watched for captions (exit 2); --help exits 0 through a symlinked bin', { skip: NO_FFMPEG, timeout: 60000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'watch-none-'));
+  const v = join(d, 'plain.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=2:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', v]).status, 0);
+  const r = spawnSync(process.execPath, [CLI, v], { encoding: 'utf8' });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /no recorded captions cannot be watched/);
+  symlinkSync(CLI, join(d, 'achilles-watch'));
+  const h = spawnSync(process.execPath, [join(d, 'achilles-watch'), '--help'], { encoding: 'utf8' });
+  assert.equal(h.status, 0);
+  assert.match(h.stdout, /one frame per caption/);
+});
+
+// The failure this tool exists for: captions only as an mp4 caption track. A plain player shows none of them, and
+// neither does the frame the watcher is given.
+test('a caption that exists only as an mp4 track is not on the watcher\'s frame', { skip: NO_FFMPEG, timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'watch-track-'));
+  const rec = join(d, 'rec.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:size=320x240:rate=10:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
+  writeFileSync(join(d, 'track.vtt'), 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:06.000\nStep 1: open the app\n');
+  const soft = join(d, 'rec.captioned.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-i', rec, '-i', join(d, 'track.vtt'), '-map', '0:v', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text', '-disposition:s:0', 'default', soft]).status, 0);
+  writeFileSync(join(d, 'rec.captions.json'), JSON.stringify({ cues: [{ startMs: 0, endMs: 6000, text: 'Step 1: open the app' }] }));
+  const r = spawnSync(process.execPath, [CLI, soft, '--by', 'reviewer'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const w = JSON.parse(readFileSync(join(d, 'rec.captioned.watch-reviewer.json'), 'utf8'));
+  assert.equal(w.frames.length, 1);
+  // the frame is the black footage alone: not one bright pixel, so no caption was rendered onto it
+  const px = spawnSync(ffmpeg, ['-v', 'error', '-i', w.frames[0].frame, '-vf', 'format=gray', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 24 }).stdout;
+  assert.ok(px.length > 0 && px.every((b) => b < 40), 'the track is not drawn on the frame');
+});
+
+test('a device video captioned by achilles-caption: frames and bands to watch, and --check passes only once watched', { skip: NO_FFMPEG, timeout: 180000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'watch-dev-'));
+  const rec = join(d, 'recording.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=10:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
+  writeFileSync(join(d, 'c.json'), JSON.stringify(captions));
+  const cap = spawnSync(process.execPath, [CAPTION, rec, join(d, 'c.json')], { encoding: 'utf8' });
+  assert.equal(cap.status, 0, cap.stderr + cap.stdout);
+  const video = join(d, 'recording.captioned.mp4');
+  const r = spawnSync(process.execPath, [CLI, video, '--by', 'reviewer'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const file = join(d, 'recording.captioned.watch-reviewer.json');
+  const w = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(w.source, 'achilles-caption');
+  assert.equal(w.frames.length, 3, 'step 1 (with the title), step 2, the closing');
+  assert.ok(w.frames.every((f) => existsSync(f.frame) && existsSync(f.band) && f.seen === null));
+  // each band carries the caption's text: bright pixels on black
+  for (const f of w.frames) {
+    const px = spawnSync(ffmpeg, ['-v', 'error', '-i', f.band, '-vf', 'format=gray', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 24 }).stdout;
+    assert.ok(px.filter((b) => b > 128).length > px.length * 0.002, `frame ${f.n}'s band has text`);
+  }
+  // unwatched: refused
+  const before = spawnSync(process.execPath, [CLI, '--check', file], { encoding: 'utf8' });
+  assert.equal(before.status, 1);
+  assert.match(before.stderr, /not watched/);
+  // watched clean: passes
+  w.frames = w.frames.map((f) => ({ ...f, seen: clean(f) }));
+  writeFileSync(file, JSON.stringify(w));
+  const after = spawnSync(process.execPath, [CLI, '--check', file], { encoding: 'utf8' });
+  assert.equal(after.status, 0, after.stderr);
+  assert.match(after.stdout, /every caption visible, as written, and matching its screen/);
+  // never replaced without --force; each role has its own file
+  assert.equal(spawnSync(process.execPath, [CLI, video, '--by', 'reviewer'], { encoding: 'utf8' }).status, 2);
+  assert.equal(spawnSync(process.execPath, [CLI, video, '--by', 'author'], { encoding: 'utf8' }).status, 0);
+  assert.ok(existsSync(join(d, 'recording.captioned.watch-author.json')));
+});

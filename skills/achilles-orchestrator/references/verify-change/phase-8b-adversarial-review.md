@@ -78,6 +78,8 @@ Per AC: `outcome-asserted` or `proxy-only`, naming the proxy. Would the suite st
 
 Does not read test code; reads every evidence screenshot in the bundle's screenshots directory as a designer would, against the §6e checklist ([phase-6-understanding](phase-6-understanding.md)): padding and spacing symmetry, alignment, clipping and overflow, visual hierarchy, state transitions (compare before/after shots for layout degradation), responsive integrity. Per screenshot: `design-defect` / `cosmetic` / `acceptable`, naming what is wrong; when every screenshot passes, the report lists each one reviewed and what was checked. Its report is what populates `review.uiReviewed` in the receipt; a suite with passing functional assertions but unreviewed screenshots does not ship.
 
+It also watches every evidence video the run cites or attaches, web and device, independently of the author's own watch: `npx --no-install achilles-watch <video.mp4> --by reviewer`, opening every frame and filling its `seen` from the frame, then `--check` ([evidence-video.md](../../../evidence-capture/references/evidence-video.md) §"Watching a video"). Per video: `watched-clean`, or a `[must-fix]` finding per failing frame (no caption visible; caption not as written; the screen does not show what the caption says). Its report lists each video and its watch file; it populates `review.videosWatched`. A run whose videos were not watched, or whose watch failed, does not ship them.
+
 ## Rules for every probe
 
 - **Execute, do not just read.** The most dangerous defect found in the run this method came from was a sentinel that passed while the bug was live: the destination page consumed the session-storage flag it asserted on before the assertion ran. Running it caught it; reading would not have.
@@ -101,8 +103,8 @@ Then the orchestrator records the sign-off receipt (or the harness adapter recor
   "negativeControl": { "environment": "<url>", "failed": 5, "passed": 1, "skipped": 0 },
   "mutations": [{ "ac": "AC-2", "hunk": "…", "caught": true }],
   "coverageGaps": [], "incidentalAssertions": [], "lowValueTests": [],
-  "review": { "reviewer": "<probe report paths>", "uiReviewed": true, "coverageSufficient": true, "scores": { "R1": 3 } }
+  "review": { "reviewer": "<probe report paths>", "uiReviewed": true, "videosWatched": true, "coverageSufficient": true, "scores": { "R1": 3 } }
 }
 ```
 
-`negativeControl` comes from the author's §8 report, `mutations` from the mutation report, the three lists from `probe-coverage` / `probe-assertions` / `probe-value`, `uiReviewed` from `probe-visual`, `scores` from §8c. A receipt written without the probes having run defeats the check, and the failure it catches is the run's own.
+`negativeControl` comes from the author's §8 report, `mutations` from the mutation report, the three lists from `probe-coverage` / `probe-assertions` / `probe-value`, `uiReviewed` and `videosWatched` from `probe-visual` (`videosWatched` true only when every cited video's reviewer watch passed `--check`), `scores` from §8c. A receipt written without the probes having run defeats the check, and the failure it catches is the run's own.

@@ -24,6 +24,7 @@
     "achilles-selector-evidence": "cli/selector-evidence.mjs",
     "achilles-video": "cli/evidence-video.mjs",
     "achilles-caption": "cli/caption-track.mjs",
+    "achilles-watch": "cli/watch-video.mjs",
     "achilles-spec-lint": "cli/spec-lint.mjs",
     "compliance-refactor": "cli/compliance-refactor.mjs",
     "achilles-device-unlock": "cli/device-unlock.mjs"

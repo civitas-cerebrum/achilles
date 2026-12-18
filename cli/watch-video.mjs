@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+// watch-video.mjs — watch an evidence video the way its reader will, one frame per caption.
+//
+//   npx --no-install achilles-watch <video.mp4> [--by <role>] [--force]   write the frames and <name>.watch-<role>.json
+//   npx --no-install achilles-watch --check <name>.watch-<role>.json       check the watcher's verdicts
+//   npx --no-install achilles-watch --help
+//
+// WHY. A check that reads a video's metadata says nothing about what its reader sees. Device videos once
+// shipped with captions only as an mp4 caption track: every check passed (the track was there, its text
+// read back), and no player that opened them showed a caption (PAYEX-3357, 2026-12-18). A caption that is
+// on screen but does not match it (a step done over adb while the screen shows something else) is just as
+// wrong for the reader. So the video is watched: whoever cites it looks at a frame from every caption, in
+// the file that is attached, decoded the way a plain player decodes it (no caption track rendered), and
+// says what they saw.
+//
+// WHAT IT WRITES, next to the video:
+//   <name>.watch/<role>/NN.png      one frame per caption, at the middle of its time on screen (scaled to at
+//                                   most 1600 px high); for a device video also NN-band.png, the caption band
+//                                   at full resolution;
+//   <name>.watch-<role>.json        the frames, each with the caption it should show and `seen: null`.
+//
+// THE WATCHER fills every frame's `seen` after opening the PNGs (never from the caption list alone):
+//   { "captionVisible": true|false,   a caption is on the frame, readable at the frame's size
+//     "captionAsRead": "<the caption as read on the frame, word for word>",
+//     "captionMatches": true|false,   it says what `caption` says
+//     "screenMatches": true|false,    the screen shows what the caption says is happening or was found
+//     "note": "<what is wrong, or what was checked>" }
+// then runs --check. --check fails (exit 1) when a frame has no verdict, any answer is false, the caption as
+// read differs from the expected caption, or the video changed since its frames were taken.
+//
+// WHERE THE CAPTIONS COME FROM: a device video's <base>.captions.json (achilles-caption: cues with their
+// times), or a storyboard video's <name>.json (achilles-video: the steps' start times and the closing). A
+// video with neither has no recorded captions: it cannot be watched for them (exit 2), and is not cited.
+//
+// Exit 0 written (or --check passed); 1 --check found problems; 2 bad input or no ffmpeg.
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const USAGE = `achilles-watch <video.mp4> [--by <role>] [--force]
+achilles-watch --check <name>.watch-<role>.json
+
+Takes one frame per caption from the video as a plain player shows it, for the watcher to open and judge:
+caption visible, reading as written, and matching its screen. Fill each frame's "seen", then --check.
+Rules: skills/evidence-capture/references/evidence-video.md §"Watching a video"`;
+const MAX_FRAME_H = 1600;
+const ROLE = /^[a-z][a-z0-9-]{0,39}$/;
+
+function ffmpegBinary() {
+  try { const p = require('ffmpeg-static'); if (p && existsSync(p)) return p; } catch { /* optional dependency absent */ }
+  return spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0 ? 'ffmpeg' : undefined;
+}
+const run = (ffmpeg, args) => spawnSync(ffmpeg, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex');
+function probe(ffmpeg, file) {
+  const e = run(ffmpeg, ['-hide_banner', '-i', file]).stderr ?? '';
+  const d = /Duration: (\d+):(\d+):([\d.]+)/.exec(e);
+  const v = /Stream #[^\n]*Video: [^\n]*?, (\d{2,5})x(\d{2,5})/.exec(e);
+  return { durationMs: d ? Math.round((Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3])) * 1000) : null, width: v ? Number(v[1]) : null, height: v ? Number(v[2]) : null };
+}
+
+const clean = (t) => String(t).replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim()).join('\n');
+
+/**
+ * The captions a video should show, each with the moment to look at it: from achilles-caption's manifest (a device
+ * video) or achilles-video's manifest (a storyboard video). Returns { source, points: [{ atMs, caption }], band? }.
+ */
+export function captionPoints(video, durationMs) {
+  const dir = dirname(resolve(video));
+  const name = basename(video).replace(/\.mp4$/i, '');
+  const device = join(dir, `${name.replace(/\.captioned$/i, '')}.captions.json`);
+  if (/\.captioned$/i.test(name) && existsSync(device)) {
+    const m = JSON.parse(readFileSync(device, 'utf8'));
+    const points = (m.cues ?? []).map((q) => ({ atMs: Math.round((q.startMs + q.endMs) / 2), caption: clean(q.text) }));
+    return { source: 'achilles-caption', manifest: device, points, band: m.band ?? null };
+  }
+  const story = join(dir, `${name}.json`);
+  if (existsSync(story)) {
+    const m = JSON.parse(readFileSync(story, 'utf8'));
+    if (Array.isArray(m.steps) && m.video) {
+      // each distinct caption: looked at inside its reading time, which starts when the step does
+      const steps = m.steps.filter((s, i) => s.caption && (i === 0 || s.caption !== m.steps[i - 1].caption));
+      const points = steps.map((s, i) => {
+        const next = steps[i + 1]?.atMs ?? durationMs;
+        return { atMs: Math.round(s.atMs + Math.min(1500, Math.max(0, (next - s.atMs) / 2))), caption: clean(s.caption) };
+      });
+      if (m.closing) points.push({ atMs: Math.max(0, durationMs - 1500), caption: clean(`Expected: ${m.closing.expected}\nActual: ${m.closing.actual}`) });
+      return { source: 'achilles-video', manifest: story, points };
+    }
+  }
+  return null;
+}
+
+/** Writes the frames and the watch file for one video. Returns the watch object. */
+export function watchVideo(video, { by = 'author', force = false, ffmpeg = ffmpegBinary() } = {}) {
+  if (!ffmpeg) throw Object.assign(new Error('no ffmpeg: install the optional dependency ffmpeg-static, or put ffmpeg on PATH'), { exit: 2 });
+  if (!ROLE.test(by)) throw Object.assign(new Error(`--by ${by}: a role is lowercase letters, digits and -`), { exit: 2 });
+  if (!existsSync(video)) throw Object.assign(new Error(`${video}: no such video`), { exit: 2 });
+  if (!/\.mp4$/i.test(video)) throw Object.assign(new Error(`${video}: watch the .mp4 that is attached`), { exit: 2 });
+  const info = probe(ffmpeg, video);
+  if (!info.durationMs || !info.width) throw Object.assign(new Error(`${video} is not a readable video`), { exit: 2 });
+  const caps = captionPoints(video, info.durationMs);
+  if (!caps || !caps.points.length) throw Object.assign(new Error(`${video}: no captions manifest beside it (<base>.captions.json from achilles-caption, or <name>.json from achilles-video): a video with no recorded captions cannot be watched for them, and is not cited`), { exit: 2 });
+  const dir = dirname(resolve(video));
+  const name = basename(video).replace(/\.mp4$/i, '');
+  const file = join(dir, `${name}.watch-${by}.json`);
+  if (existsSync(file) && !force) throw Object.assign(new Error(`${file} exists; pass --force to take the frames again (its verdicts are lost)`), { exit: 2 });
+  const frameDir = join(dir, `${name}.watch`, by);
+  rmSync(frameDir, { recursive: true, force: true });
+  mkdirSync(frameDir, { recursive: true });
+  const scale = info.height > MAX_FRAME_H ? `,scale=-2:${MAX_FRAME_H}` : '';
+  const frames = caps.points.map((p, i) => {
+    const n = String(i + 1).padStart(2, '0');
+    const t = String(Math.min(p.atMs, info.durationMs - 50) / 1000);
+    const png = join(frameDir, `${n}.png`);
+    // a plain decode: no subtitle stream is rendered, so a caption that exists only as a track is not on the frame
+    const r = run(ffmpeg, ['-v', 'error', '-y', '-ss', t, '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', `format=rgb24${scale}`, png]);
+    if (r.status !== 0 || !existsSync(png)) throw Object.assign(new Error(`${video}: no frame at ${t} s: ${(r.stderr ?? '').split('\n')[0]}`), { exit: 2 });
+    const frame = { n: i + 1, atMs: p.atMs, caption: p.caption, frame: png };
+    if (caps.band && caps.band.top + caps.band.height <= info.height) {
+      const band = join(frameDir, `${n}-band.png`);
+      run(ffmpeg, ['-v', 'error', '-y', '-ss', t, '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', `crop=${info.width}:${caps.band.height}:0:${caps.band.top}`, band]);
+      if (existsSync(band)) frame.band = band;
+    }
+    frame.seen = null;
+    return frame;
+  });
+  const watch = {
+    video: resolve(video), videoSha256: sha256(video), by, takenAt: new Date().toISOString(), source: caps.source, captions: caps.manifest,
+    size: { width: info.width, height: info.height, durationMs: info.durationMs },
+    howToWatch: 'Open every frame (and its band) and fill "seen" from what is on it, never from the caption list: captionVisible, captionAsRead (word for word), captionMatches, screenMatches, note. Then: achilles-watch --check <this file>.',
+    frames,
+  };
+  writeFileSync(file, `${JSON.stringify(watch, null, 2)}\n`);
+  return { ...watch, file };
+}
+
+const words = (t) => String(t).toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim().split(' ').filter(Boolean);
+/** How closely a caption as read matches the expected one: shared words (with repeats) over the longer list. */
+export function readSimilarity(read, expected) {
+  const a = words(read); const b = words(expected);
+  if (!a.length || !b.length) return 0;
+  const pool = new Map(); for (const w of b) pool.set(w, (pool.get(w) ?? 0) + 1);
+  let common = 0; for (const w of a) if (pool.get(w)) { common += 1; pool.set(w, pool.get(w) - 1); }
+  return common / Math.max(a.length, b.length);
+}
+export const READ_MIN = 0.8;
+
+/** Checks a filled watch file. Returns a list of problems (empty: watched, every caption visible and matching). */
+export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f) : null) } = {}) {
+  const out = [];
+  if (!watch || !Array.isArray(watch.frames) || !watch.frames.length) return ['no frames: run achilles-watch <video.mp4> first'];
+  const now = fileHash(watch.video);
+  if (!now) out.push(`${watch.video} is gone`);
+  else if (now !== watch.videoSha256) out.push(`${watch.video} changed after its frames were taken: watch it again (achilles-watch --force)`);
+  for (const f of watch.frames) {
+    const at = `frame ${f.n} (${f.atMs} ms, "${String(f.caption).split('\n').at(-1).slice(0, 60)}")`;
+    const s = f.seen;
+    if (!s || typeof s !== 'object') { out.push(`${at}: not watched (seen is empty)`); continue; }
+    for (const k of ['captionVisible', 'captionMatches', 'screenMatches']) if (typeof s[k] !== 'boolean') out.push(`${at}: seen.${k} is not true or false`);
+    if (s.captionVisible === false) { out.push(`${at}: no caption visible${s.note ? `: ${s.note}` : ''}`); continue; }
+    if (s.captionMatches === false) out.push(`${at}: the caption on screen is not the one expected${s.note ? `: ${s.note}` : ''}`);
+    if (s.screenMatches === false) out.push(`${at}: the screen does not show what the caption says${s.note ? `: ${s.note}` : ''}`);
+    if (s.captionVisible === true) {
+      if (typeof s.captionAsRead !== 'string' || !s.captionAsRead.trim()) out.push(`${at}: seen.captionAsRead is empty: write the caption as read on the frame`);
+      else if (readSimilarity(s.captionAsRead, f.caption) < READ_MIN) out.push(`${at}: the caption as read ("${s.captionAsRead.slice(0, 80)}") differs from the expected one`);
+    }
+  }
+  return out;
+}
+
+export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = (s) => process.stderr.write(`${s}\n`) } = {}) {
+  if (argv.includes('--help') || argv.includes('-h')) { out(USAGE); return 0; }
+  const flagValue = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
+  const pos = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--by');
+  if (argv.includes('--check')) {
+    const f = pos[0];
+    if (!f || !existsSync(f)) { err(USAGE); return 2; }
+    let watch; try { watch = JSON.parse(readFileSync(f, 'utf8')); } catch (e) { err(`${f}: ${e.message}`); return 2; }
+    const problems = checkWatch(watch);
+    if (problems.length) { err(`${f}: not watched clean\n${problems.map((p) => `  - ${p}`).join('\n')}`); return 1; }
+    out(`watched: ${watch.frames.length} frames of ${watch.video} by ${watch.by}; every caption visible, as written, and matching its screen`);
+    return 0;
+  }
+  if (!pos[0]) { err(USAGE); return 2; }
+  try {
+    const w = watchVideo(pos[0], { by: flagValue('--by') ?? 'author', force: argv.includes('--force') });
+    out(`${w.frames.length} frames to watch (${w.source})\n  ${dirname(w.frames[0].frame)}\n  ${w.file}\nOpen each frame, fill its "seen", then: npx --no-install achilles-watch --check ${w.file}`);
+    return 0;
+  } catch (e) { err(e.message); return e.exit ?? 2; }
+}
+
+// npx runs a bin through a symlink in node_modules/.bin: compare real paths
+const realOf = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+if (process.argv[1] && realOf(process.argv[1]) === realOf(fileURLToPath(import.meta.url))) process.exitCode = main(process.argv.slice(2));
