@@ -160,6 +160,8 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
       { caption: 'The error names the duplicate', expect: { text: 'already exists' } },
       { caption: 'A message that is not there', expect: { text: 'Template saved' } },
       { caption: 'No "Not found" text on the page', expect: { notText: 'Not found' } },
+      { caption: 'The button reads Create template', expect: { target: { role: 'button', name: 'Create template' }, text: 'Create template' } },
+      { caption: 'The button reads something it does not', expect: { target: { role: 'button', name: 'Create template' }, text: 'Delete everything' } },
       { caption: 'Click Download to save the file', download: { click: { text: 'Download' }, as: 'file.txt' } },
       { caption: 'An optional dialog that never appears', click: { text: 'Dismiss' }, optional: true, timeoutMs: 300 },
     ],
@@ -183,11 +185,12 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
   assert.equal(r.status, 0, r.stderr + r.stdout)
   const manifest = JSON.parse(readFileSync(join(d, 'NAME-CLASH-demo.json'), 'utf8'))
   assert.equal(manifest.status, 'ok')
-  assert.equal(manifest.steps.length, 10)
+  assert.equal(manifest.steps.length, 12)
   assert.equal(manifest.steps[0].caption, 'Step 1: Open the templates page')
   assert.ok(manifest.steps.every((s, i) => i === 0 || s.atMs >= manifest.steps[i - 1].atMs))
-  assert.ok(manifest.steps[9].skipped, 'the optional step is skipped, not failed')
-  assert.deepEqual(manifest.expectations.map(e => e.held), [true, false, true])
+  assert.ok(manifest.steps[11].skipped, 'the optional step is skipped, not failed')
+  // a target with a text holds only when the target shows that text (step 10's button does not)
+  assert.deepEqual(manifest.expectations.map(e => e.held), [true, false, true, true, false])
   assert.equal(manifest.captures[0].status, 400)
   assert.match(manifest.captures[0].request.name, /\[REDACTED\]/)
   assert.ok(!readFileSync(join(d, 'NAME-CLASH-demo.json'), 'utf8').includes('hunter2-secret'))
@@ -195,7 +198,7 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
   assert.ok(existsSync(manifest.video.webm.file) && manifest.video.webm.bytes > 0)
   // One expectation did not hold, so the closing card must not claim the scripted actual.
   assert.equal(manifest.closing.shown, false)
-  assert.match(manifest.closing.actual, /^Not shown in this recording: the check at step 7 did not hold/)
+  assert.match(manifest.closing.actual, /^Not shown in this recording: the checks at steps 7, 10 did not hold/)
   // and its verdict is what the run showed: a reproduction whose check did not hold did not reproduce the defect
   assert.equal(manifest.closing.verdict, 'not-reproduced')
   // A second run with the same name refuses to overwrite.

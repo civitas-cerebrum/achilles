@@ -326,7 +326,11 @@ async function act(page, a, ctx) {
     // Text checks read the page, not the caption: the caption sits on <html>, outside <body>.
     if (e.notText !== undefined) held = (await page.locator('body').getByText(ctx.sub(e.notText)).count()) === 0;
     else {
-      const loc = e.target ? L(e.target) : page.locator('body').getByText(ctx.sub(e.text)).first();
+      // a target with a text holds only when that element shows the text: the text was ignored, so an expectation
+      // naming the wrong count held on any visible element, and the closing card said PASSED (live, 2026-12-18)
+      const loc = e.target
+        ? (e.text !== undefined ? L(e.target).filter({ hasText: ctx.sub(e.text) }).first() : L(e.target))
+        : page.locator('body').getByText(ctx.sub(e.text)).first();
       held = await loc.waitFor({ state: 'visible', timeout: Math.min(t, 10000) }).then(() => true, () => false);
     }
     ctx.expectations.push({ step: ctx.n, caption: ctx.mask(ctx.cap), held, what: ctx.mask(JSON.stringify(e)) });
