@@ -148,6 +148,14 @@ test('relevance: the failed value, its siblings, asserted fields and carried val
   assert.equal(w.res['body.items.1.currency'], 'pass');
 });
 
+test('the request pane shows what a call sent when nothing in it is marked: its query and body, never its headers', async () => {
+  const { requestView } = await import('../../cli/lib/flow-model.mjs');
+  const c = { request: { method: 'GET', url: 'https://x.example.test/b?size=3', path: '/b', headers: { accept: 'application/json' }, query: { size: '3' } } };
+  assert.match(requestView(c, {}), /"query"[\s\S]*"size"[\s\S]*&quot;3&quot;/);
+  assert.ok(!requestView(c, {}).includes('accept'));
+  assert.equal(requestView({ request: { ...c.request, query: undefined } }, {}), '<span class="more">no query or body</span>');
+});
+
 test('captions come from method, path, actor, status and checks; failing beats hold longer; the closing names expected and actual', () => {
   const t = read(PAYSLIPS);
   assert.equal(caption(t.calls[3], t), 'Step 4: Employee sends GET /employees/4512/payslips, carrying ••••7c20 from step 2 → 403 Forbidden. ✓ status 403; error.code = forbidden.');

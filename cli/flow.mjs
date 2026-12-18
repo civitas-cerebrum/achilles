@@ -177,7 +177,11 @@ export async function renderPng(html, outFile) {
   return withPage(html, async (page, file) => {
     await page.goto(`file://${file}`);
     await page.evaluate(() => window.__flow.focus());
-    await page.screenshot({ path: outFile, fullPage: true });
+    // Chromium now and then refuses the first capture of a fresh page ("Unable to capture screenshot"): one retry.
+    try { await page.screenshot({ path: outFile, fullPage: true }); } catch {
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: outFile, fullPage: true });
+    }
     return { file: outFile };
   });
 }

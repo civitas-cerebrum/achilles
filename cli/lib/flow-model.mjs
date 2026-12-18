@@ -147,9 +147,10 @@ export function requestView(c, mk) {
   if (q.body !== undefined) view.body = q.body;
   const m = Object.fromEntries(Object.entries(mk).filter(([p]) => !p.startsWith('path.')));
   if (Object.keys(m).length === 0) {
-    if (q.body === undefined) return '<span class="more">no body</span>';
-    if (q.body !== null && typeof q.body === 'object') for (const k of Object.keys(q.body)) m[`body.${k}`] = 'ctx';
-    else m.body = 'ctx';
+    if (q.body === undefined && !view.query) return '<span class="more">no query or body</span>';
+    for (const k of Object.keys(view.query || {})) m[`query.${k}`] = 'ctx';
+    if (q.body !== undefined && q.body !== null && typeof q.body === 'object') for (const k of Object.keys(q.body)) m[`body.${k}`] = 'ctx';
+    else if (q.body !== undefined) m.body = 'ctx';
   }
   return renderJson(view, m);
 }
