@@ -1,0 +1,17 @@
+// spec-lint fixture: selectors, element keys, code, waits and computed descriptions are not user language
+import { test } from './fixtures/base';
+
+const WHERE = 'checkout';
+
+test('TCCK-000320 · the wallet option opens the payment modal', {
+  annotation: [
+    { type: 'step', description: 'Click [data-testid=wallet] on checkout' }, // EXPECT TB-I5/advisory
+    { type: 'step', description: 'Tap payWithWalletButton' }, // EXPECT TB-I5/advisory
+    { type: 'step', description: 'Call steps.click on the modal' }, // EXPECT TB-I5/advisory
+    { type: 'step', description: 'Wait 30 s for the modal' }, // EXPECT TB-I5/advisory
+    { type: 'step', description: `Open ${WHERE}` }, // EXPECT TB-I5/advisory
+    { type: 'expected', description: 'The payment modal is open' },
+  ],
+}, async ({ steps }) => {
+  await steps.verifyPresence('paymentModal', 'CheckoutPage');
+});

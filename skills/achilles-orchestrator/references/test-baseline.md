@@ -37,7 +37,7 @@ Judgment rules block through the judge's or reviewer's verdict. A false positive
 
 An existing suite adopts the rules without fixing every legacy finding first: it records a **compliance baseline**, and from then on the count of blocking findings only goes down. Nothing changes for a project until it records one.
 
-- **The file.** `tests/compliance-baseline.json` (schema `schemas/compliance-baseline.schema.json` in the Achilles package) holds, per file, the blocking findings of the rules its **ruleset** counts, in three buckets: per test (its id, else its title and ordinal), per describe scope outside every test, and the file scope; per-file sums and suite totals; the waived findings per rule; the pinned test-id pattern (`idPattern`, a pattern or `house-default`, see [TB-I1](#tb-i1)); the commit it was recorded from. Advisory findings are not recorded, and neither are [TB-S8](#tb-s8) and [TB-A13](#tb-a13), which are decided per change.
+- **The file.** `tests/compliance-baseline.json` (schema `schemas/compliance-baseline.schema.json` in the Achilles package) holds, per file, the blocking findings of the rules its **ruleset** counts, in three buckets: per test (its id, else its title and ordinal), per describe scope outside every test, and the file scope; per-file sums and suite totals; the waived findings per rule; the pinned test-id pattern (`idPattern`, a pattern or `house-default`, see [TB-I1](#tb-i1)); the commit it was recorded from. Advisory findings are not recorded, and neither are [TB-S8](#tb-s8), [TB-A13](#tb-a13) and [TB-I5](#tb-i5), which are decided per change.
 - **Recording it.** `achilles-spec-lint --init-baseline` reads `HEAD` only (uncommitted work is not forgiven), pins the id pattern the titles already use (one id shape that at least 90% of the titles share, uppercase or a lowercase convention, widened for ordinary growth), or records the house default when the suite has no consistent ids, installs the pre-commit check and writes the file. Commit the baseline and the hook alone as `chore(test): compliance baseline`, then the change. The init is refused when the file exists, or existed in any ancestor commit, and in a shallow clone (where that cannot be checked): a deleted baseline is restored, never recorded again (recording again would forgive every finding it counted). CI fails a change that adds a baseline where an ancestor of the merge-base held one.
 - **What a change may do.** New files and the tests, describe scopes and file scopes a change touches have no blocking findings ([Severity](#severity)). Untouched code may not gain any: per file, rule and bucket, and in the totals, the untouched findings stay at or below the baseline. Counts are recomputed from the code every time, so a count lowered by hand fails, and a change to a support module, a fixture or the framework version that adds findings to tests the change did not touch fails too. Renames carry their entry (the pairs `git diff -M` reports; a rename is touched only when its content changed).
 - **Which copy counts.** The ratchet compares with the baseline at the merge-base of the change (`--ratchet --base <ref>`), or at `HEAD` for a commit (`--pre-commit`), never with the change's own copy; when that copy is corrupt, the last valid copy before it is the reference, so the change that repairs it can pass. The change's copy may only be lowered, never below what the code has and never above the reference; deleting it, or changing its id pattern or its recorded pre-commit check, fails. It is a protected input ([TB-G2](#tb-g2)).
@@ -713,6 +713,30 @@ test('TCSG-000110 · a duplicate email surfaces a conflict @known-defect', async
 // Compliant
 // defect: tests/e2e/docs/adversarial-findings.md#j-signup-02
 test('TCSG-000110 · a duplicate email surfaces a conflict @known-defect', async ({ steps }) => { /* … */ });
+```
+
+<a id="tb-i5"></a>
+#### TB-I5 Every test states its scenario in plain language
+
+A test carries its scenario as a reader with no code would tell it: the steps in order and the expected result, in its own details.
+
+- **Source** W, R · **Kind** mechanical · **Severity** blocking in new and touched tests; advisory for legacy tests · **Applies to** spec
+- **Detection**: the test's details hold an `annotation` list with one `{ type: 'step', description }` per step, in order, and one `{ type: 'expected', description }`; the list and its entries are written out in the details, not held in a variable or built by a call, and every description is a string literal; no step holds selector syntax, a locator, a fixed wait or a duration (the step rules of [`scenario-block.md`](scenario-block.md)); the expected result refuses selector syntax and locators too, but may state a duration or a `[` as an observation ("expires after 30 s", "the list reads []"); no description holds code: a camelCase identifier or element key, a call, an arrow, `await`, `steps.` / `page.` / `driver.`. UI copy in double quotes is not judged.
+- **Why**: the annotations are the scenario a ticket comment, a test-management tool or a run viewer shows next to the result, without opening the spec; Playwright carries them into every report. A step names what the tester does or checks ("Choose the wallet provider and continue to payment"); the expected result names what the user sees when the behaviour is right, for a sentinel the correct behaviour, never the defect. Where a scenario block exists ([TB-I3](#tb-i3)), the steps and the expected result are the block's. On a platform test the `expected` annotation is also the closing card of the captioned recording ([`platform-steps.md`](../../platform-testing/references/platform-steps.md)), and the captions follow the same steps.
+
+```ts
+// Non-compliant
+test('CHK-03 · cancelling the payment modal returns to checkout without an order', async ({ steps }) => { /* … */ });
+// Compliant
+test('CHK-03 · cancelling the payment modal returns to checkout without an order', {
+  tag: ['@e2e', '@checkout'],
+  annotation: [
+    { type: 'step', description: 'Add one item to the basket and go to checkout' },
+    { type: 'step', description: 'Choose the wallet provider and continue to payment' },
+    { type: 'step', description: 'In the payment modal, choose "Cancel and return"' },
+    { type: 'expected', description: 'Checkout is shown again with the basket unchanged, and no confirmation page is reached' },
+  ],
+}, async ({ steps }) => { /* … */ });
 ```
 
 ## Family R: readability and the oracle

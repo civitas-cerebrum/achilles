@@ -1,0 +1,18 @@
+// spec-lint fixture: no annotations at all; steps without an expected result; an expected result without steps
+import { test } from './fixtures/base';
+
+test('TCCK-000310 · the basket keeps its items after a reload', async ({ steps }) => { // EXPECT TB-I5/advisory
+  await steps.verifyCount('basketItem', 'BasketPage', { exactly: 2 });
+});
+
+test('TCCK-000311 · the basket total updates', { // EXPECT TB-I5/advisory
+  annotation: [{ type: 'step', description: 'Add a second item to the basket' }],
+}, async ({ steps }) => {
+  await steps.verifyText('total', 'BasketPage', '£12.00');
+});
+
+test('TCCK-000312 · an empty basket cannot be checked out', { // EXPECT TB-I5/advisory
+  annotation: { type: 'expected', description: 'The checkout button is not offered' },
+}, async ({ steps }) => {
+  await steps.verifyAbsence('checkoutButton', 'BasketPage');
+});

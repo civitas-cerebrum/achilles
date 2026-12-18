@@ -31,14 +31,14 @@ function sim(cwd, { steps = [], commit = {}, root = cwd, git: gitOpts = [] } = {
 const LEGACY = [
   "import { test } from './fixtures/base';",
   '',
-  "test('TCAB-0001 · first', async ({ page, steps }) => {",
+  "test('TCAB-0001 · first', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page, steps }) => {",
   "  await page.goto('/one');",
   "  await steps.verifyPresence('heading', 'HomePage');",
   '});',
   '',
 ].join('\n');
-const CLEAN_TEST = "\ntest('TCAB-0003 · third', async ({ steps }) => {\n  await steps.navigateTo('/three');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n";
-const BAD_TEST = "\ntest('TCAB-0004 · fourth', async ({ page, steps }) => {\n  await page.goto('/four');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n";
+const CLEAN_TEST = "\ntest('TCAB-0003 · third', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => {\n  await steps.navigateTo('/three');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n";
+const BAD_TEST = "\ntest('TCAB-0004 · fourth', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page, steps }) => {\n  await page.goto('/four');\n  await steps.verifyPresence('heading', 'HomePage');\n});\n";
 const HEAD = "import { test } from './fixtures/base';\n";
 const BASE = "import { test as base } from '@playwright/test';\nexport const test = base;\n";
 

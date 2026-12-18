@@ -1,0 +1,16 @@
+// spec-lint fixture: an expected result is held to the rules of a scenario block's Expected, not its Steps: a
+// duration or a "[" there is an observation, not a wait or a selector; literals spread beside the list are read
+import { test } from './fixtures/base';
+
+const COMMON = [{ type: 'issue', description: 'SHOP-41' }];
+
+test('TCOT-000420 · a one-time code expires', {
+  annotation: [
+    ...COMMON,
+    { type: 'step', description: 'Request a one-time code on the sign-in page' },
+    { type: 'step', description: 'Leave the page open until the countdown ends' },
+    { type: 'expected', description: 'The code expires after 30 s, the resend link appears, and the list of active codes reads []' },
+  ],
+}, async ({ steps }) => {
+  await steps.verifyPresence('resendLink', 'SignInPage');
+});

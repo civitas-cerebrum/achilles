@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures/base';
 
 test.describe('completing tasks', () => {
-  test('TCTK-0003 · completing a task lowers the open count', async ({ page, steps }) => {
+  test('TCTK-0003 · completing a task lowers the open count', { annotation: [{ type: 'step', description: 'Add a task' }, { type: 'step', description: 'Tick it as done' }, { type: 'expected', description: 'The count reads "0 open" and the task stays on the list' }] }, async ({ page, steps }) => {
     await page.goto('/');
     await page.locator('[data-testid="new-task"]').fill('Water plants');
     await page.locator('[data-testid="add-task"]').click();

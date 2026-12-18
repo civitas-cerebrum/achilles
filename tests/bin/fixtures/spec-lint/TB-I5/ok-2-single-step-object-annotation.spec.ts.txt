@@ -1,0 +1,14 @@
+// spec-lint fixture: a one-step scenario; other annotation types are ignored; the default import shape
+import { test } from './fixtures/base';
+
+test.describe('profile', () => {
+  test('TCPR-000410 · the profile page shows the signed-in name', {
+    annotation: [
+      { type: 'issue', description: 'SHOP-40' },
+      { type: 'step', description: "Open the profile page while signed in" },
+      { type: 'expected', description: "The page greets the user by the name on the account" },
+    ],
+  }, async ({ steps }) => {
+    await steps.verifyPresence('greeting', 'ProfilePage');
+  });
+});

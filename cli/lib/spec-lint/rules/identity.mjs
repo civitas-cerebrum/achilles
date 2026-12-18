@@ -1,10 +1,12 @@
 // Family I: identity (test-baseline.md §Family I). TB-I1 ids in titles, TB-I2 ids unique across the suite
 // and indexed (with --suite; the index is generated or checked by --id-index), TB-I3 title and tags match the
-// scenario block (projects with specs.shape), TB-I4 per-test defect pointers.
+// scenario block (projects with specs.shape), TB-I4 per-test defect pointers, TB-I5 the scenario's steps and
+// expected result in plain language (`step` and `expected` annotations), blocking in new and touched tests.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { globToRegExp } from '../config-scope.mjs';
-import { isCall, isMember, propName, unwrap, anyNode, declarations, tagsOf, testModifier } from '../shapes.mjs';
+import { isCall, isMember, propName, unwrap, anyNode, declarations, tagsOf, testModifier, propKey, isStr, strValue } from '../shapes.mjs';
+import { STEP_FORBIDDEN } from '../../../scenario-lint.mjs';
 import { idPattern, idOf, INDEX_FILE } from '../ids.mjs';
 import { pointersAbove, resolveRef, SENTINEL_TITLE } from '../defects.mjs';
 
@@ -15,7 +17,70 @@ export const RULES = [
   { id: 'TB-I2', title: 'id used twice in the suite, or missing from the id index', severity: 'blocking', appliesTo: ['spec'], do: 'Give the new case a fresh id and list it in the id index (`achilles-spec-lint --id-index` regenerates it).' },
   { id: 'TB-I3', title: 'title or tags differ from the scenario block', severity: 'blocking', appliesTo: ['spec'], do: "Title the test '<ID> · <the block's title>' and give it the block's Type tags (the `tag` option preferred)." },
   { id: 'TB-I4', title: 'expected-red test without a resolvable defect pointer', severity: 'blocking', appliesTo: ['spec'], do: 'Add `// defect: <path#anchor | KEY-n | TICKET-Dn>` to the comment block directly above the test (or its @known-defect describe), pointing at a record that exists.' },
+  { id: 'TB-I5', title: 'test without its scenario in plain language', severity: 'advisory', appliesTo: ['spec'], do: "Give the test's details an `annotation` list: one `{ type: 'step', description: '<what the tester does or checks>' }` per step, in order, and one `{ type: 'expected', description: '<what the user sees when it works>' }`; written out in the details, as string literals, in user language (no selectors, element keys, code, or waits in a step)." },
 ];
+
+/** Code in a scenario sentence: element keys and identifiers in camelCase, calls, arrows, the Steps API. */
+const CODE_IN_TEXT = [
+  { re: /\b(?:steps|page|driver|expect|testInfo)\.\w/, what: 'code (a Steps or Playwright call)' },
+  { re: /\w\(\s*\)|=>|\bawait\b/, what: 'code (a call, an arrow or await)' },
+  { re: /\b[a-z]{2,}(?:[A-Z][a-z0-9]+)+\b/, what: 'an identifier or element key in camelCase' },
+];
+
+/**
+ * The step rules that concern acting, not observing: a "[" and a fixed wait or duration. scenario-lint applies them to
+ * a block's Steps only, and an expected result is not held to them either: "the code expires after 30 s" and "the
+ * list reads []" are observations.
+ */
+const STEPS_ONLY = new Set(STEP_FORBIDDEN.filter((p) => p.re.source === '\\[' || /fixed wait/.test(p.what)));
+
+/**
+ * What makes a scenario sentence other than user language: for a step, the scenario block's step rules plus code;
+ * for an expected result, selectors, locators and code.
+ */
+export function plainLanguageProblems(text, type = 'step') {
+  // UI copy in double quotes ("Save", “Resend in 30 s”) is the app's own words and is not judged
+  const bare = String(text).replace(/"[^"]*"|“[^”]*”/g, '""');
+  const rules = type === 'expected' ? STEP_FORBIDDEN.filter((p) => !STEPS_ONLY.has(p)) : STEP_FORBIDDEN;
+  return [...rules, ...CODE_IN_TEXT].filter((p) => p.re.test(bare)).map((p) => p.what);
+}
+
+/**
+ * The scenario annotations of a test's details object, in order: [{ type, text | null, line }]. `text` is null when
+ * the description is not a literal. An annotation list, entry or type the spec does not write out (a variable, a
+ * spread, a call) is an entry `{ type: null, text: null, line }`: a reader of the spec cannot tell what it holds.
+ * Null when the test has no details object or no `annotation` property.
+ */
+export function scenarioAnnotations(call) {
+  let found = null;
+  const opaque = (n) => found.push({ type: null, text: null, line: n.loc.start.line });
+  for (const a of call.arguments.slice(1)) {
+    const o = unwrap(a);
+    if (!o || o.type !== 'ObjectExpression') continue;
+    for (const pr of o.properties) {
+      if (pr.type !== 'ObjectProperty' || propKey(pr) !== 'annotation') continue;
+      const v = unwrap(pr.value);
+      found ||= [];
+      if (v.type !== 'ArrayExpression' && v.type !== 'ObjectExpression') { opaque(v); continue; }
+      for (const e of v.type === 'ArrayExpression' ? v.elements : [v]) {
+        const x = e && unwrap(e);
+        if (!x) continue;
+        if (x.type !== 'ObjectExpression') { opaque(x); continue; }
+        let type = null, desc, typed = false;
+        for (const q of x.properties) {
+          if (q.type !== 'ObjectProperty') continue;
+          if (propKey(q) === 'type') { typed = true; if (isStr(unwrap(q.value))) type = strValue(unwrap(q.value)); }
+          if (propKey(q) === 'description') desc = unwrap(q.value);
+        }
+        if (typed && type === null) { opaque(x); continue; }
+        if (type !== 'step' && type !== 'expected') continue;
+        const text = !desc ? '' : isStr(desc) ? strValue(desc) : desc.type === 'TemplateLiteral' && !desc.expressions.length ? desc.quasis[0].value.cooked : null;
+        found.push({ type, text, line: x.loc.start.line });
+      }
+    }
+  }
+  return found;
+}
 
 /** The id index: ids listed in the file (any token the pattern matches anywhere on a line). */
 export function readIndex(root, pattern) {
@@ -190,12 +255,40 @@ export function visitors(project) {
     }
   }
 
+  /** TB-I5: each test states its scenario in plain language, as `step` and `expected` annotations. */
+  function plainSteps(file) {
+    for (const t of declarations(file).tests) {
+      const tt = file.testsByNode.get(t.call);
+      const test = tt ? { title: tt.title, id: tt.id, line: tt.line } : null;
+      const all = scenarioAnnotations(t.call) || [];
+      const unread = all.filter((a) => a.type === null);
+      const anns = all.filter((a) => a.type !== null);
+      const stepsOf = anns.filter((a) => a.type === 'step');
+      const expected = anns.filter((a) => a.type === 'expected');
+      if (unread.length && (!stepsOf.length || !expected.length)) {
+        push(file, 'TB-I5', unread[0].line, 'the annotations are not written out in the test\'s details (a variable, a spread or a call), so a reader of the spec cannot see its steps and expected result', { severity: 'advisory', test });
+        continue;
+      }
+      const missing = [];
+      if (!stepsOf.length) missing.push("no `step` annotation (one per step, in order)");
+      if (!expected.length) missing.push("no `expected` annotation");
+      if (missing.length) { push(file, 'TB-I5', t.line, `the scenario is not stated in plain language: ${missing.join('; ')}`, { severity: 'advisory', test }); continue; }
+      for (const a of anns) {
+        if (a.text === null) { push(file, 'TB-I5', a.line, `the ${a.type} description is not a string literal, so a reader of the spec cannot see it`, { severity: 'advisory', test }); continue; }
+        if (!a.text.trim()) { push(file, 'TB-I5', a.line, `an empty ${a.type} description`, { severity: 'advisory', test }); continue; }
+        const problems = plainLanguageProblems(a.text, a.type);
+        if (problems.length) push(file, 'TB-I5', a.line, `the ${a.type} "${a.text.slice(0, 60)}" is not user language: it holds ${problems.join(', ')}`, { severity: 'advisory', test });
+      }
+    }
+  }
+
   return {
     fileEnd(file) {
       if (file.kind !== 'spec') return;
       idsOfFile(file);
       if (blocks) scenario(file);
       pointers(file);
+      plainSteps(file);
     },
     projectEnd(p) {
       for (const msg of pattern.problems) p.projectFindings.push({ rule: 'TB-I1', severity: 'advisory', message: `${msg}; the house default applies`, do: 'Fix the pattern so it compiles as a regular expression with the id in group 1.', why: `${RULEBOOK}#tb-i1` });

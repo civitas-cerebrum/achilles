@@ -1,7 +1,7 @@
 import { test, expect } from './fixtures/base';
 
 test.describe('clearing completed tasks', () => {
-  test('TCTK-0006 · Clear done removes completed tasks', async ({ page, steps }) => {
+  test('TCTK-0006 · Clear done removes completed tasks', { annotation: [{ type: 'step', description: 'Add two tasks and tick one as done' }, { type: 'step', description: 'Choose "Clear done"' }, { type: 'expected', description: 'The completed task is gone' }] }, async ({ page, steps }) => {
     await steps.navigateTo('/');
     await steps.fill('newTaskInput', 'TasksPage', 'Pay rent');
     await steps.click('addTaskButton', 'TasksPage');
