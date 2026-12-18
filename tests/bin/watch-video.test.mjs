@@ -198,3 +198,47 @@ test('a "captioned" video whose captions are only a subtitle track, or whose man
   assert.match(c.stderr, /carries its captions as a subtitle track \(1 stream\), which Test Lab, Jira and browser players do not draw: render them into the picture with npx --no-install achilles-caption/);
   assert.match(c.stderr, /does not show the captions burned into the picture \(checks\.captionsBurned is not true; it records only the old captionTrack check\)/);
 });
+
+// An API-only verdict carries achilles-flow's video (flow.mp4 and flow.json, copied into the bundle as video.mp4 and
+// video.json): it is watched like every other evidence video, one frame per beat, in the middle of the beat.
+const flowManifest = (d) => ({
+  schema: 'achilles/flow-video@1', title: 'employee is refused another employee\'s payslips', verdict: 'failed',
+  closing: { verdict: '✗ Failed · 1 of 2 checks', failed: true, expected: 'Step 2: status = 403.', actual: 'status = 200.' },
+  beats: [
+    { n: 0, kind: 'title', caption: 'employee is refused another employee\'s payslips', atMs: 0, durationMs: 3500 },
+    { n: 1, kind: 'call', callId: 'c1', state: 'pass', caption: 'Step 1: Manager sends POST /auth/token → 200 OK. ✓ status 200.', atMs: 3500, durationMs: 4000 },
+    { n: 2, kind: 'call', callId: 'c2', state: 'fail', caption: 'Step 2: Employee sends GET /employees/4512/payslips → 200 OK. ✗ status expected 403, got 200.', atMs: 7500, durationMs: 6000 },
+    { n: 3, kind: 'closing', caption: '✗ Failed · 1 of 2 checks. Expected: Step 2: status = 403. Actual: status = 200.', atMs: 13500, durationMs: 4500 },
+  ],
+  video: { file: join(d, 'flow.mp4') },
+});
+
+test('an API flow video (achilles-flow): one look per beat, in its middle, from flow.json or the bundle\'s video.json', () => {
+  const d = mkdtempSync(join(tmpdir(), 'watch-flow-'));
+  writeFileSync(join(d, 'flow.json'), JSON.stringify(flowManifest(d)));
+  const c = captionPoints(join(d, 'flow.mp4'), 18000);
+  assert.equal(c.source, 'achilles-flow');
+  assert.deepEqual(c.points.map((p) => [p.atMs, p.kind]), [[1750, 'title'], [5500, 'step'], [10500, 'step'], [15750, 'closing']]);
+  assert.match(c.points[3].caption, /^✗ Failed · 1 of 2 checks\. Expected: /);
+  // the bundle's copy: video.mp4 with flow.json copied to video.json
+  writeFileSync(join(d, 'video.json'), JSON.stringify(flowManifest(d)));
+  assert.equal(captionPoints(join(d, 'video.mp4'), 18000).source, 'achilles-flow');
+});
+
+test('an API flow video is watched end to end: frames taken, refused until watched, passes once watched clean', { skip: NO_FFMPEG, timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'watch-flow-cli-'));
+  const v = join(d, 'video.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=18:size=640x360:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', v]).status, 0);
+  writeFileSync(join(d, 'video.json'), JSON.stringify(flowManifest(d)));
+  const r = spawnSync(process.execPath, [CLI, v, '--by', 'reviewer'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /4 frames to watch \(achilles-flow\)/);
+  const file = join(d, 'video.watch-reviewer.json');
+  const w = JSON.parse(readFileSync(file, 'utf8'));
+  assert.ok(w.frames.every((f) => existsSync(f.frame) && !f.band), 'a flow video has no caption band: each frame is the whole picture');
+  assert.equal(spawnSync(process.execPath, [CLI, '--check', file], { encoding: 'utf8' }).status, 1);
+  w.frames = w.frames.map((f) => ({ ...f, seen: clean(f) }));
+  writeFileSync(file, JSON.stringify(w));
+  const ok = spawnSync(process.execPath, [CLI, '--check', file], { encoding: 'utf8' });
+  assert.equal(ok.status, 0, ok.stderr);
+});

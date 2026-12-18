@@ -1,0 +1,353 @@
+{
+  "schema": "achilles/api-transcript@1",
+  "test": {
+    "title": "employee is refused another employee's payslips",
+    "titlePath": [
+      "payslips",
+      "employee is refused another employee's payslips"
+    ],
+    "file": "tests/e2e/api/payslips.api.spec.ts",
+    "line": 12,
+    "project": "api",
+    "status": "failed",
+    "retry": 0
+  },
+  "generator": {
+    "name": "@civitas-cerebrum/element-interactions",
+    "version": "0.5.0"
+  },
+  "redaction": {
+    "count": 7,
+    "rules": [
+      "header-names",
+      "body-keys",
+      "jwt",
+      "env-values"
+    ]
+  },
+  "calls": [
+    {
+      "id": "c1",
+      "seq": 1,
+      "actor": "Manager",
+      "startedAt": "2026-12-18T10:00:00.400Z",
+      "durationMs": 142,
+      "request": {
+        "method": "POST",
+        "url": "https://payslips.example.test/api/auth/token",
+        "path": "/auth/token",
+        "headers": {
+          "accept": "application/json"
+        },
+        "body": {
+          "username": "dana.m",
+          "password": "••••"
+        }
+      },
+      "response": {
+        "status": 200,
+        "statusText": "OK",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "token": "••••a91f",
+          "expiresIn": 3600,
+          "user": {
+            "id": 2201,
+            "role": "manager",
+            "team": "north"
+          }
+        }
+      },
+      "checks": [
+        {
+          "kind": "status",
+          "path": "status",
+          "expected": 200,
+          "actual": 200,
+          "pass": true
+        }
+      ],
+      "links": []
+    },
+    {
+      "id": "c2",
+      "seq": 2,
+      "actor": "Employee",
+      "startedAt": "2026-12-18T10:00:00.800Z",
+      "durationMs": 131,
+      "request": {
+        "method": "POST",
+        "url": "https://payslips.example.test/api/auth/token",
+        "path": "/auth/token",
+        "headers": {
+          "accept": "application/json"
+        },
+        "body": {
+          "username": "sam.k",
+          "password": "••••"
+        }
+      },
+      "response": {
+        "status": 200,
+        "statusText": "OK",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "token": "••••7c20",
+          "expiresIn": 3600,
+          "user": {
+            "id": 3307,
+            "role": "employee",
+            "team": "north"
+          }
+        }
+      },
+      "checks": [
+        {
+          "kind": "status",
+          "path": "status",
+          "expected": 200,
+          "actual": 200,
+          "pass": true
+        }
+      ],
+      "links": []
+    },
+    {
+      "id": "c3",
+      "seq": 3,
+      "actor": "No token",
+      "startedAt": "2026-12-18T10:00:01.200Z",
+      "durationMs": 38,
+      "request": {
+        "method": "GET",
+        "url": "https://payslips.example.test/api/employees/4512/payslips",
+        "path": "/employees/4512/payslips",
+        "headers": {
+          "accept": "application/json"
+        }
+      },
+      "response": {
+        "status": 401,
+        "statusText": "Unauthorized",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "unauthenticated",
+            "message": "Missing bearer token"
+          }
+        }
+      },
+      "checks": [
+        {
+          "kind": "status",
+          "path": "status",
+          "expected": 401,
+          "actual": 401,
+          "pass": true
+        },
+        {
+          "kind": "field",
+          "path": "error.code",
+          "expected": "unauthenticated",
+          "actual": "unauthenticated",
+          "pass": true
+        }
+      ],
+      "links": []
+    },
+    {
+      "id": "c4",
+      "seq": 4,
+      "actor": "Employee",
+      "startedAt": "2026-12-18T10:00:01.600Z",
+      "durationMs": 57,
+      "request": {
+        "method": "GET",
+        "url": "https://payslips.example.test/api/employees/4512/payslips",
+        "path": "/employees/4512/payslips",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ••••7c20"
+        }
+      },
+      "response": {
+        "status": 403,
+        "statusText": "Forbidden",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "forbidden",
+            "message": "Not your record"
+          }
+        }
+      },
+      "checks": [
+        {
+          "kind": "status",
+          "path": "status",
+          "expected": 403,
+          "actual": 403,
+          "pass": true
+        },
+        {
+          "kind": "field",
+          "path": "error.code",
+          "expected": "forbidden",
+          "actual": "forbidden",
+          "pass": true
+        }
+      ],
+      "links": [
+        {
+          "from": "c2",
+          "fromPath": "response.body.token",
+          "toPath": "request.headers.authorization",
+          "kind": "guessed",
+          "display": "••••7c20"
+        }
+      ]
+    },
+    {
+      "id": "c5",
+      "seq": 5,
+      "actor": "Manager",
+      "startedAt": "2026-12-18T10:00:02.000Z",
+      "durationMs": 88,
+      "request": {
+        "method": "GET",
+        "url": "https://payslips.example.test/api/employees/4512/payslips",
+        "path": "/employees/4512/payslips",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ••••a91f"
+        }
+      },
+      "response": {
+        "status": 200,
+        "statusText": "OK",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "employeeId": 4512,
+          "period": "2026-11",
+          "items": [
+            {
+              "id": "psl_8f31c2d9",
+              "gross": 4210.5,
+              "net": 3022.18,
+              "currency": "EUR",
+              "issuedAt": "2026-11-28"
+            }
+          ],
+          "total": 1,
+          "page": 1
+        }
+      },
+      "checks": [
+        {
+          "kind": "status",
+          "path": "status",
+          "expected": 200,
+          "actual": 200,
+          "pass": true
+        },
+        {
+          "kind": "field",
+          "path": "employeeId",
+          "expected": 4512,
+          "actual": 4512,
+          "pass": true
+        }
+      ],
+      "links": [
+        {
+          "from": "c1",
+          "fromPath": "response.body.token",
+          "toPath": "request.headers.authorization",
+          "kind": "inferred",
+          "display": "••••a91f"
+        }
+      ]
+    },
+    {
+      "id": "c6",
+      "seq": 6,
+      "actor": "Employee",
+      "startedAt": "2026-12-18T10:00:02.400Z",
+      "durationMs": 96,
+      "request": {
+        "method": "GET",
+        "url": "https://payslips.example.test/api/employees/me/payslips",
+        "path": "/employees/me/payslips",
+        "headers": {
+          "accept": "application/json",
+          "authorization": "Bearer ••••7c20"
+        }
+      },
+      "response": {
+        "status": 200,
+        "statusText": "OK",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "employeeId": 3307,
+          "period": "2026-11",
+          "items": [
+            {
+              "id": "psl_77ab0e14",
+              "employeeId": 3307,
+              "gross": 3150,
+              "net": 2390.4,
+              "currency": "EUR"
+            },
+            {
+              "id": "psl_8f31c2d9",
+              "employeeId": 4512,
+              "gross": 4210.5,
+              "net": 3022.18,
+              "currency": "EUR"
+            }
+          ],
+          "total": 2,
+          "page": 1
+        }
+      },
+      "checks": [
+        {
+          "kind": "status",
+          "path": "status",
+          "expected": 200,
+          "actual": 200,
+          "pass": true
+        },
+        {
+          "kind": "field",
+          "path": "items.*.employeeId",
+          "expected": 3307,
+          "actual": 4512,
+          "pass": false,
+          "failAt": "items.1.employeeId"
+        }
+      ],
+      "links": [
+        {
+          "from": "c2",
+          "fromPath": "response.body.token",
+          "toPath": "request.headers.authorization",
+          "kind": "inferred",
+          "display": "••••7c20"
+        }
+      ]
+    }
+  ]
+}

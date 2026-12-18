@@ -62,6 +62,7 @@ compileStandalone('compliance-strict', 'schemas/compliance-strict.schema.json');
 compileStandalone('refactor-plan', 'schemas/refactor-plan.schema.json');
 compileStandalone('assertion-record', 'schemas/assertion-record.schema.json');
 compileStandalone('refactor-suite-state', 'schemas/refactor-suite-state.schema.json');
+compileStandalone('api-transcript', 'schemas/api-transcript.schema.json');
 
 if (failures > 0) {
   console.error(`\n${failures} schema(s) failed to compile.`);

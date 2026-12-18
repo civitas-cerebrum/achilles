@@ -306,6 +306,7 @@ The brief can carry optional arguments. Unspecified arguments are resolved in Ph
 | `apiHead(path)` → `Record<string, string>` | Header-only probes |
 | `verifyApiStatus(res, expectedStatus)` | Status-code contract |
 | `verifyApiHeader(res, name, expectedValue?)` | Header presence / value (case-insensitive name) |
-| `expect(res.body).toMatchObject(schema)` | Shape / schema contract |
+| `verifyApiField(res, path, expected)` | One body field, deep equality; `items.*.id` checks every element and names the first that fails. Prefer it to a raw `expect(res.body.x)`: the check is recorded on the call in the API transcript, so the flow view and its video show what each call proved (element-interactions with the API transcript) |
+| `expect(res.body).toMatchObject(schema)` | Shape / schema contract (the recorder cannot see it; keep field checks on `verifyApiField`) |
 
 Full signatures in `../achilles-orchestrator/references/api-reference.md` → "HTTP API Steps". Read it before writing code.

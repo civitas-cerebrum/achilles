@@ -85,7 +85,7 @@ export async function videoOptedOut($: EngineInterface, opts: { agentId?: string
   return false
 }
 
-type Receipt = { ticket?: unknown; negativeControl?: unknown; review?: { reviewer?: unknown; uiReviewed?: unknown; coverageSufficient?: unknown; scores?: Record<string, unknown>; total?: unknown } }
+type Receipt = { ticket?: unknown; negativeControl?: unknown; review?: { reviewer?: unknown; uiReviewed?: unknown; videosWatched?: unknown; coverageSufficient?: unknown; scores?: Record<string, unknown>; total?: unknown } }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : typeof v === 'object' && v !== null ? String((v as { name?: unknown; id?: unknown }).name ?? (v as { id?: unknown }).id ?? '') : '')
 
@@ -104,6 +104,9 @@ export function receiptProblems(r: Receipt): string[] {
   if (!rv || typeof rv !== 'object') return [...out, 'it has no review block']
   if (typeof rv.reviewer !== 'string' || rv.reviewer === '') out.push('no reviewer is named')
   if (rv.uiReviewed !== true) out.push('the reviewers did not review the UI')
+  // probe-visual sets it false when a cited evidence video's reviewer watch failed (achilles-watch --check); absent
+  // means no video was cited (the opt-out) or a receipt from before the watch
+  if (rv.videosWatched === false) out.push('the reviewer\'s watch of an evidence video failed (review.videosWatched is false): fix and watch it again with npx --no-install achilles-watch')
   if (rv.coverageSufficient !== true) out.push('the reviewers did not conclude the coverage is sufficient')
   const zero = Object.entries(rv.scores ?? {}).filter(([, v]) => v === 0).map(([k]) => k)
   if (zero.length > 0) out.push(`dimension${zero.length > 1 ? 's' : ''} ${zero.join(', ')} scored 0`)

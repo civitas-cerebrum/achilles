@@ -511,6 +511,53 @@ test("archive: 'all' archives a passing test's video, trace and body attachment"
   }
 });
 
+// element-interactions attaches `api-transcript` (by path, test-results/<test>/attachments/api-transcript-<sha>.json) to every
+// test that calls steps.api*: archived for passing attempts too, since achilles-flow renders a passing verdict from it.
+function transcriptRun(status, opts = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ach-transcript-'));
+  fs.mkdirSync(path.join(root, '.git'));
+  const dir = path.join(root, 'test-results', 'api-x', 'attachments');
+  fs.mkdirSync(dir, { recursive: true });
+  const transcript = path.join(dir, 'api-transcript-0123abcd.json');
+  const video = path.join(root, 'test-results', 'api-x', 'video.webm');
+  fs.writeFileSync(transcript, '{"schema":"achilles/api-transcript@1"}');
+  fs.writeFileSync(video, 'v');
+  const reporter = new AchillesReporter({ stream: { write: () => {}, isTTY: false, columns: 72 }, env: {}, ...opts });
+  reporter.onBegin({ configFile: path.join(root, 'playwright.config.js') }, { allTests: () => [] });
+  const t = { id: 'api::x', titlePath: () => ['p', 'x.spec.ts', 'x'], location: { file: path.join(root, 'x.spec.ts') }, parent: null, expectedStatus: 'passed' };
+  reporter.onTestEnd(t, { retry: 0, status, duration: 5, attachments: [
+    { name: 'video', contentType: 'video/webm', path: video },
+    { name: 'api-transcript', contentType: 'application/json', path: transcript },
+  ] });
+  reporter.onEnd({ status: status === 'passed' ? 'passed' : 'failed' });
+  const runsDir = path.join(root, '.achilles', 'runs');
+  const runs = fs.existsSync(runsDir) ? fs.readdirSync(runsDir).filter((n) => /^\d{8}T/.test(n)) : [];
+  const manifest = runs.length ? JSON.parse(fs.readFileSync(path.join(runsDir, runs[0], 'manifest.json'), 'utf8')) : null;
+  const archived = runs.length ? path.join(runsDir, runs[0], 'artifacts', 'test-results', 'api-x', 'attachments', 'api-transcript-0123abcd.json') : null;
+  const out = { manifest, transcriptKept: !!archived && fs.existsSync(archived), videoKept: !!runs.length && fs.existsSync(path.join(runsDir, runs[0], 'artifacts', 'test-results', 'api-x', 'video.webm')) };
+  fs.rmSync(root, { recursive: true, force: true });
+  return out;
+}
+
+test('an api-transcript attachment of a passing test is archived by default, and nothing else of that test', () => {
+  const r = transcriptRun('passed');
+  assert.ok(r.transcriptKept, 'the transcript lands in .achilles/runs/<run>/artifacts/');
+  assert.equal(r.videoKept, false, 'a passing test keeps no video by default');
+  assert.equal(r.manifest.attempts[0].transcriptOnly, true);
+  assert.equal(r.manifest.attempts[0].files.length, 1);
+});
+
+test('a failing test archives its api-transcript with the rest of its evidence', () => {
+  const r = transcriptRun('failed');
+  assert.ok(r.transcriptKept);
+  assert.ok(r.videoKept);
+  assert.equal(r.manifest.attempts[0].transcriptOnly, undefined);
+});
+
+test('a skipped test archives nothing, transcript or not', () => {
+  assert.equal(transcriptRun('skipped').manifest, null);
+});
+
 test('config options win over the environment for retain and maxMb', () => {
   const r = new AchillesReporter({ stream: { write: () => {} }, env: { ACHILLES_ARTIFACT_RETAIN: '2', ACHILLES_ARTIFACT_MAX_MB: '1' }, retain: 30, maxMb: 2048 });
   assert.equal(r.retain, 30);

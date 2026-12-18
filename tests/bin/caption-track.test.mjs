@@ -463,3 +463,18 @@ test('a recording that already carries a subtitle track is captioned into the pi
   assert.equal(m.checks.captionsBurned, true);
   assert.match(r.stdout, /captions burned: true, no subtitle track: true/);
 });
+
+// A stock Homebrew ffmpeg has no libass, so no subtitles filter: the run used to fail with "No option name near
+// '…captions.ass'" and print "next: watch it". It now refuses up front and names the cause and the fix.
+test('an ffmpeg without libass (no subtitles filter) is refused with the cause named, before anything is written', { skip: !ffmpeg && 'no ffmpeg', timeout: 60000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'caption-nolibass-'));
+  const fake = join(d, 'ffmpeg-without-libass');
+  // answers -filters as a build without libass would, and runs the real ffmpeg for everything else
+  writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do if [ "$a" = "-filters" ]; then echo ' ... drawtext          V->V       Draw text on top of video frames using libfreetype library.'; exit 0; fi; done\nexec "${ffmpeg === 'ffmpeg' ? 'ffmpeg' : ffmpeg}" "$@"\n`, { mode: 0o755 });
+  const rec = join(d, 'rec.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=8:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
+  assert.equal(captionTrack.drawsCaptions(fake), false);
+  assert.equal(captionTrack.drawsCaptions(ffmpeg), true, 'the ffmpeg these tests run with draws captions');
+  assert.throws(() => captionTrack.captionRecording(rec, base, { ffmpeg: fake }), (e) => e.exit === 2 && /no subtitles filter \(built without libass\).*ffmpeg-static/.test(e.message));
+  assert.ok(!existsSync(join(d, 'rec.captioned.mp4')) && !existsSync(join(d, 'rec.vtt')), 'nothing written');
+});
