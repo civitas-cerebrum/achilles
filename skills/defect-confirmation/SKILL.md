@@ -53,8 +53,10 @@ with what is missing. Do not fill the gap from the suite.
    [`../evidence-capture/references/evidence-video.md`](../evidence-capture/references/evidence-video.md)).
    Write `<run dir>/<defect-id>.video.json`: an off-camera login, one captioned step per reproduction
    step (the same steps as your return), an evidence page with the decisive text highlighted, and the
-   expected and actual result. Record it, then check the manifest (`status: "ok"`, the expectations,
-   `decoded: true`), run `npx --no-install achilles-video --verify <run dir>/<defect-id>.mp4`, then watch it:
+   expected and actual result. Its closing card opens with the verdict the run showed (✗ DEFECT REPRODUCED,
+   ✓ NOT REPRODUCED or ⊘ BLOCKED: evidence-video.md §"The verdict on the closing card"); a `bug` needs
+   ✗ DEFECT REPRODUCED. Record it, then check the manifest (`status: "ok"`, the expectations,
+   `closing.verdict`, `decoded: true`), run `npx --no-install achilles-video --verify <run dir>/<defect-id>.mp4`, then watch it:
    `npx --no-install achilles-watch <run dir>/<defect-id>.mp4 --by reproducer`, open every frame, fill its `seen`
    and run `--check` (evidence-video.md §"Watching a video"). A video whose watch fails is not cited.
    Without the player, record with `playwright-cli` at 1920x1080, logging in first, outside the
@@ -65,7 +67,11 @@ with what is missing. Do not fill the gap from the suite.
    - `video-chapter "Step <n>: <the step as written in your steps>"` before each step;
    - for proof that lives outside the screen (a downloaded file, an API response), show it in the
      same browser before stopping, as a page that highlights the relevant text;
-   - a closing chapter with the expected and the actual result, then `video-stop`.
+   - a closing chapter with the expected and the actual result, then `video-stop`;
+   - then caption the MP4 with `npx --no-install achilles-caption <defect-id>.mp4 <defect-id>.captions-in.json`
+     (each step's start time in the recording, and `closing` with `verdict: "reproduced"` only when the
+     recording shows the defect), and cite `<defect-id>.captioned.mp4`: a recording with no manifest
+     beside it has no closing-card verdict, and the adapter does not record the confirmation on it.
 
    One recording per defect, of the reproduction you report: the steps on it are the steps in
    your return. A defect that does not show in the UI (an API, backend or data defect) is recorded

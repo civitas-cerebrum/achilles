@@ -299,6 +299,12 @@ const readingMs = (text: string) => Math.max(2000, 400 + text.split(/\s+/).filte
 // step 400 ms before the next caption, so the result is on screen for over a second by then
 const RESULT_MS = 1500;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// the verdict the closing card states first, from the test's recorded result (never from Expected and Actual reading
+// alike): a test.fail() sentinel (expectedStatus failed) reports its defect reproduced, or not reproduced once it passes
+const verdictOf = (status: string | undefined, expectedStatus: string | undefined) =>
+  !status ? undefined : status === 'skipped' ? 'skipped' : status === 'interrupted' ? 'blocked'
+    : expectedStatus === 'failed' ? (status === 'passed' ? 'not-reproduced' : 'reproduced')
+    : status === 'passed' ? 'passed' : 'failed';
 
 export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
   caption: [async ({ driver }, use, testInfo) => {
@@ -325,10 +331,14 @@ export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
     const ann = (type: string) => testInfo.annotations.find((a) => a.type === type)?.description;
     // the error's first non-empty line (achilles-caption strips its colour codes)
     const failure = (testInfo.error?.message ?? '').split('\n').find((l) => l.trim()) ?? 'failed';
-    const actual = testInfo.status === 'passed' ? (ann('actual') ?? 'as expected') : testInfo.status === 'skipped' ? 'skipped' : failure;
+    const verdict = verdictOf(testInfo.status, testInfo.expectedStatus);
+    const actual = verdict === 'passed' ? (ann('actual') ?? 'as expected')
+      : verdict === 'reproduced' ? (ann('actual') ?? failure)
+      : verdict === 'not-reproduced' ? 'the known defect did not occur: the sentinel passed'
+      : verdict === 'skipped' ? 'skipped' : failure;
     writeFileSync(join(dir, 'captions.json'), JSON.stringify({
       title: testInfo.title, steps, endMs,
-      closing: { expected: ann('expected') ?? 'see the test title', actual },
+      closing: { expected: ann('expected') ?? 'see the test title', actual, verdict },
     }));
     try {
       execFileSync('npx', ['--no-install', 'achilles-caption', mp4, join(dir, 'captions.json')], { stdio: 'pipe' });
@@ -357,7 +367,10 @@ caption is on screen for less than its reading time fails `achilles-caption`'s `
 whose screen still changed in the last second of its caption is a `lateResults` warning (the result came too late
 to be seen). The recording starts after `onSessionStarted`, so an unlock is never filmed. Android's `screenrecord` adds
 empty metadata streams and a variable frame rate; `achilles-caption` writes the footage at a constant 30 fps (each
-caption on time over a still screen), adds a title card and a closing card around it, draws the step captions
+caption on time over a still screen), adds a title card and a closing card around it (the closing card opens with
+the verdict, "✓ PASSED", "✗ FAILED", "⊘ SKIPPED", "⊘ BLOCKED", or for a `test.fail()` sentinel "✗ DEFECT REPRODUCED" /
+"✓ NOT REPRODUCED", from `closing.verdict`; a captions file without one is captioned with no verdict line and fails
+the `verdictShown` check), draws the step captions
 in a strip below the footage (never over it), copies the audio, and its decode check accepts
 warnings the original recording already has. Before citing it, watch it (`achilles-watch`, evidence-video.md
 §"Watching a video"). A captioning problem never fails the test

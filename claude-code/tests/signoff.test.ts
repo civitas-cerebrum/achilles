@@ -17,6 +17,8 @@ function bundle(h: Harness, name: string, extra: Record<string, string> = {}, mp
   h.write(`${EVI}/${name}/summary.md`, '# Companion-mode evidence\n')
   h.write(`${EVI}/${name}/screenshots/01.png`, 'png')
   if (mp4) h.write(`${EVI}/${name}/video.mp4`, 'mp4')
+  // achilles-video's manifest beside it, its closing card stating the run's verdict
+  if (mp4) h.write(`${EVI}/${name}/video.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'passed' } }))
   for (const [k, v] of Object.entries(extra)) h.write(`${EVI}/${name}/${k}`, v)
 }
 
@@ -215,6 +217,7 @@ async function reproduce($: EngineInterface, h: Harness, orchestrator: string, v
   h.write(`${ROOT}/.achilles/runs/x/repro/04.png`, 'png')
   h.write(`${ROOT}/.achilles/runs/x/repro/ABC-1-D1.webm`, 'webm')
   h.write(`${ROOT}/.achilles/runs/x/repro/ABC-1-D1.mp4`, 'mp4')
+  if (!h.files.has(`${ROOT}/.achilles/runs/x/repro/ABC-1-D1.json`)) h.write(`${ROOT}/.achilles/runs/x/repro/ABC-1-D1.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'reproduced' } }))
   const reproducer = await spawnExpert($, h, 'reproducer', orchestrator, `Read \`.achilles/runs/x/briefs/${slug}.md\` first; write your report to \`.achilles/runs/x/reports/${slug}.md\`.`)
   await $.tool.call({ tool: 'Skill', skill: 'achilles:defect-confirmation', agentId: reproducer } as never)
   h.write(`${ROOT}/.achilles/runs/x/reports/${slug}.md`, `# Reproduction\n\n\`\`\`json\n${JSON.stringify(verdict)}\n\`\`\`\n`)
@@ -371,6 +374,70 @@ test('the evidence-video opt-out: video: skipped is recorded under ACHILLES_EVID
   // An MP4 is still accepted when the run opted out.
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D3' }, 'repro-d3')
   expect(recorded('ABC-1-D3')).toBe(true)
+})
+
+test('a bug’s reproduction video must end on a closing card that states the defect reproduced', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const recorded = (id: string) => h.files.has(`${CONFIRM_DIR}/ABC-1/${id}.json`)
+  const last = () => notes(session, orchestrator).join('\n')
+  const at = (n: string) => `${ROOT}/.achilles/runs/x/repro/${n}`
+
+  // no manifest beside the MP4 (a playwright-cli recording encoded by hand): the verdict cannot be checked
+  h.write(at('D20.mp4'), 'mp4')
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D20', video: '.achilles/runs/x/repro/D20.mp4' }, 'repro-d20')
+  expect(recorded('ABC-1-D20')).toBe(false)
+  expect(last()).toContain('.achilles/runs/x/repro/D20.mp4 has no manifest beside it (D20.json)')
+
+  // a manifest whose closing card states no verdict
+  h.write(at('D21.mp4'), 'mp4')
+  h.write(at('D21.json'), JSON.stringify({ closing: { expected: 'e', actual: 'a' } }))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D21', video: '.achilles/runs/x/repro/D21.mp4' }, 'repro-d21')
+  expect(recorded('ABC-1-D21')).toBe(false)
+  expect(last()).toContain('ends on a closing card with no verdict (D21.json has no closing.verdict)')
+
+  // a card that says the defect did not reproduce, for a bug verdict
+  h.write(at('D22.mp4'), 'mp4')
+  h.write(at('D22.json'), JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'not-reproduced' } }))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D22', video: '.achilles/runs/x/repro/D22.mp4' }, 'repro-d22')
+  expect(recorded('ABC-1-D22')).toBe(false)
+  expect(last()).toContain('ends on "not-reproduced", but the verdict is bug')
+
+  // a recording captioned by achilles-caption (a manual adb capture): its <base>.captions.json states the verdict
+  h.write(at('adb.captioned.mp4'), 'mp4')
+  h.write(at('adb.captions.json'), JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'reproduced' } }))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D23', video: '.achilles/runs/x/repro/adb.captioned.mp4' }, 'repro-d23')
+  expect(recorded('ABC-1-D23')).toBe(true)
+})
+
+test('a sign-off whose bundle video ends on a closing card with no verdict is refused, with what to do; a verdict signs off', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await review($, h, orchestrator, { ticket: 'ABC-1', ...GREEN })
+  const dir = 'abc-1-widget-toggle-20260812-150715'
+  bundle(h, dir)
+  // an older video.json, from before the verdict
+  h.write(`${EVI}/${dir}/video.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a' } }))
+  const refused = (await $.tool.call(tracker(orchestrator, 'Done') as never)).deny
+  expect(refused).toContain("has no evidence video whose closing card states the run's verdict")
+  expect(refused).toContain('video.mp4 ends on a closing card with no verdict (video.json has no closing.verdict)')
+  expect(refused).toContain('npx --no-install achilles-caption')
+  // the same on a verdict-shaped comment
+  expect((await $.tool.call({ tool: 'mcp__linear__save_comment', body: 'Verdict: PASSED', id: 'ABC-1', agentId: orchestrator } as never)).deny).toContain('closing card with no verdict')
+  // no manifest at all
+  h.files.delete(`${EVI}/${dir}/video.json`)
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('video.mp4 has no manifest beside it (video.json)')
+  // a device bundle: the raw recording beside its captioned copy is the forensic original; the captioned copy states FAILED
+  h.files.delete(`${EVI}/${dir}/video.mp4`)
+  h.write(`${EVI}/${dir}/recording.mp4`, 'mp4')
+  h.write(`${EVI}/${dir}/recording.captioned.mp4`, 'mp4')
+  h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'failed' } }))
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
+  // a verdict that is not one: refused
+  h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'ok' } }))
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('closing.verdict "ok" in recording.captions.json is not one of')
 })
 
 test('the opt-out line in a reproducer brief counts as the opt-out', async ($, on) => {

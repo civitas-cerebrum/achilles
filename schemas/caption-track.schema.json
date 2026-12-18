@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://civitas-cerebrum.github.io/achilles/schemas/caption-track.schema.json",
   "title": "Caption track for a device recording",
-  "description": "The captions achilles-caption adds to a recording it did not make (an Appium screen recording of a native app): a title, one caption per ticket step with its start time in the recording, and the expected and actual result. The footage is never changed.",
+  "description": "The captions achilles-caption adds to a recording it did not make (an Appium screen recording of a native app, an adb or playwright-cli recording): a title, one caption per ticket step with its start time in the recording, and the closing: the verdict, the expected and the actual result. The footage is never changed.",
   "type": "object",
   "additionalProperties": false,
   "required": ["title", "steps", "closing"],
@@ -29,7 +29,8 @@
       "required": ["expected", "actual"],
       "properties": {
         "expected": { "type": "string", "minLength": 1 },
-        "actual": { "type": "string", "minLength": 1 }
+        "actual": { "type": "string", "minLength": 1 },
+        "verdict": { "enum": ["passed", "failed", "skipped", "blocked", "reproduced", "not-reproduced"], "description": "The run's outcome as it recorded it, stated first and largest on the closing card: passed, failed, skipped, blocked (interrupted, or could not reach the step), reproduced or not-reproduced (a defect reproduction, or a test.fail() sentinel failing or passing). From the test's result (testInfo.status against testInfo.expectedStatus), never from Expected and Actual reading alike. Optional so an older captions file still validates, but a closing with no verdict shows none and fails achilles-caption's verdictShown check: it is not evidence." }
       }
     },
     "closingMs": { "type": "integer", "minimum": 1000, "description": "How long Expected and Actual are shown at the end. Default 4000." }

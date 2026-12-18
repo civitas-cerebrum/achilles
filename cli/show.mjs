@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 // show.mjs — "show me" runner: run a Playwright suite in a visible, slowed-down
 // browser and hand back a watchable video.
+// The replay is not an evidence video: it has no captions and no closing card stating the run's verdict. To cite
+// it, caption it with achilles-caption (closing.verdict from the run's result: evidence-video.md §"The verdict on
+// the closing card").
 //
 // Consumers reach this through the `achilles-show` bin:
 //

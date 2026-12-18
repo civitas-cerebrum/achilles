@@ -19,7 +19,7 @@ const ffmpeg = (() => {
 const base = {
   title: 'ABC-1: PayPal is offered',
   steps: [{ caption: 'Step 1: open the app', atMs: 0 }, { caption: 'open the basket', atMs: 4000 }, { caption: 'open the basket', atMs: 5000 }, { caption: 'Step 3: open payment methods', atMs: 7000 }],
-  closing: { expected: 'PayPal is offered.', actual: 'PayPal is listed.' },
+  closing: { expected: 'PayPal is offered.', actual: 'PayPal is listed.', verdict: 'passed' },
 };
 
 test('captions validate; falling times and a secret in a caption are refused', () => {
@@ -37,7 +37,9 @@ test('cues: a title card, the steps numbered and a repeat merged under the foota
   assert.equal(r.cues[0].text, 'ABC-1: PayPal is offered\nRecording of the run');
   assert.equal(r.cues[1].text, 'Step 1: open the app');
   assert.equal(r.cues[2].text, 'Step 2: open the basket', 'the repeat at 5 s continues its cue');
-  assert.equal(r.cues.at(-1).text, 'Expected: PayPal is offered.\nActual: PayPal is listed.');
+  // the verdict first, on a line of its own, then Expected and Actual
+  assert.equal(r.cues.at(-1).text, '✓ PASSED\nExpected: PayPal is offered.\nActual: PayPal is listed.');
+  assert.equal(r.cues.at(-1).verdict, 'passed');
   assert.match(buildCues({ ...base, label: 'discovery' }, 20000)[0].text, /Discovery walk \(not the run\)/);
   // step 1 at 3 s: the footage before it is labelled as setup, in grey, not left under the title
   const late = layoutCues({ ...base, steps: base.steps.map((s) => ({ ...s, atMs: s.atMs + 3000 })) }, 20000);
@@ -48,6 +50,10 @@ test('cues: a title card, the steps numbered and a repeat merged under the foota
   assert.equal(wordy.titleMs, 400 + 20 * 300);
   // the closing card is read at 250 ms a word (a card has nothing else to watch), plus 400 ms
   assert.equal(wordy.closingMs, 400 + 40 * 250);
+  // the verdict's words are read too: "DEFECT REPRODUCED" adds two
+  const reproduced = layoutCues({ ...base, closing: { expected: 'word '.repeat(20), actual: 'word '.repeat(20), verdict: 'reproduced' } }, 20000);
+  assert.equal(reproduced.closingMs, 400 + 42 * 250);
+  assert.match(reproduced.cues.at(-1).text, /^✗ DEFECT REPRODUCED\nExpected: /);
   assert.match(toVtt(r.cues), /^WEBVTT\n\n1\n00:00:00\.000 --> 00:00:02\.500\nABC-1/);
 });
 
@@ -86,8 +92,17 @@ test('--check validates without ffmpeg; --help exits 0; a symlinked bin (npx) st
   writeFileSync(join(d, 'c.json'), JSON.stringify(base));
   const ok = spawnSync(process.execPath, [CLI, join(d, 'c.json'), '--check'], { encoding: 'utf8' });
   assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /valid captions, 4 steps, verdict passed/);
   writeFileSync(join(d, 'bad.json'), JSON.stringify({ title: 't' }));
   assert.equal(spawnSync(process.execPath, [CLI, join(d, 'bad.json'), '--check'], { encoding: 'utf8' }).status, 2);
+  // valid, but a closing with no verdict is not evidence: exit 1, saying what to record
+  writeFileSync(join(d, 'nov.json'), JSON.stringify({ ...base, closing: { expected: 'e', actual: 'a' } }));
+  const nov = spawnSync(process.execPath, [CLI, join(d, 'nov.json'), '--check'], { encoding: 'utf8' });
+  assert.equal(nov.status, 1, nov.stdout);
+  assert.match(nov.stderr, /not evidence:\n  - \/closing\/verdict is missing: the closing card would show no verdict/);
+  // an unknown verdict is a bad file
+  writeFileSync(join(d, 'odd.json'), JSON.stringify({ ...base, closing: { ...base.closing, verdict: 'ok' } }));
+  assert.equal(spawnSync(process.execPath, [CLI, join(d, 'odd.json'), '--check'], { encoding: 'utf8' }).status, 2);
   symlinkSync(CLI, join(d, 'achilles-caption'));
   const h = spawnSync(process.execPath, [join(d, 'achilles-caption'), '--help'], { encoding: 'utf8' });
   assert.equal(h.status, 0);
@@ -108,7 +123,7 @@ test('a recording becomes title card, footage with the strip under it, closing c
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.status, 'ok');
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
   assert.equal(m.warnings, undefined);
   assert.ok(m.footage.psnr >= 35, `footage matches the original (${m.footage.psnr} dB)`);
   assert.equal(m.footage.framesBelow, 0);
@@ -217,13 +232,15 @@ test('caption text is drawn as written: ASS syntax in a caption ({ } \\) becomes
   assert.equal(band.height % 2, 0, 'an even band, for yuv420p');
 });
 
-test('the title and closing cards are drawn in achilles-video\'s style: title bold white over grey, EXPECTED green, ACTUAL red', () => {
+test('the title and closing cards are drawn in achilles-video\'s style: title bold white over grey; the verdict first, then EXPECTED grey, ACTUAL in the verdict\'s colour', () => {
   const size = { width: 1080, height: 2400 };
   const { cues } = layoutCues(base, 20000);
   const ass = captionTrack.toAss(cues, size, captionTrack.bandFor(cues, size));
   const line = (kind) => ass.split('\n').find((l) => l.startsWith('Dialogue:') && l.includes(`,${kind},`));
   assert.match(line('Title'), /\{\\b1[^}]*\}ABC-1: PayPal is offered\\N\\N\{\\b0[^}]*\\c&H00DBD5D1&\}Recording of the run/);
-  assert.match(line('Closing'), /\\c&H00ACEF86&\}EXPECTED.*PayPal is offered\.\\N\\N.*\\c&H00A5A5FC&\}ACTUAL.*PayPal is listed\./);
+  // a passed run: a large green check and PASSED first, EXPECTED grey, ACTUAL green (never red on a pass)
+  assert.match(line('Closing'), /^Dialogue: [^,]+,[^,]+,[^,]+,Closing,\{\\fs(\d+)\\c&H00ACEF86&\\p1[^}]*\}m [\d ml]+\{\\p0\} PASSED\\N\\N\{[^}]*\\c&H00DBD5D1&\}EXPECTED.*PayPal is offered\.\\N\\N\{[^}]*\\c&H00ACEF86&\}ACTUAL.*PayPal is listed\./);
+  assert.ok(!line('Closing').includes('A5A5FC'), 'no red on a passed card');
   assert.match(ass, /Style: Title,Arial,\d+,[^,]+,[^,]+,[^,]+,1,0,5,/, 'the title centred on the card');
   // the closing card bold and centred like the title card, its text never switched back to regular weight
   assert.match(ass, /Style: Closing,Arial,\d+,&H00FFFFFF,[^,]+,[^,]+,1,0,5,/, 'the closing bold and centred');
@@ -331,7 +348,7 @@ test('a variable-rate recording with a long still stretch: captions on time, the
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
   assert.ok(Math.abs(m.footage.durationMs - m.layout.totalMs) <= 250, `as long as the cards and the original (${m.footage.durationMs} of ${m.layout.totalMs} ms)`);
   // step 2's caption is drawn during the still stretch: its cue starts 4.5 s into the footage, mid-still, and shows from there
   const cue = m.cues.find((q) => /Step 2: read the screen/.test(q.text));
@@ -371,7 +388,7 @@ test('endMs: a recording whose file ends at the last screen change is held to th
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
   assert.equal(m.durationMs, 7000);
   assert.equal(m.lastFrameHeldMs, 3000);
   assert.equal(m.layout.footageEndMs - m.layout.footageStartMs, 7000);
@@ -407,4 +424,22 @@ test('a step whose screen changed in the last second of its caption is a lateRes
   const spinner = run(0, 'color=c=0x203040:s=320x240:r=10:d=10[bg];color=c=0xFFFFFF:s=16x16:r=10:d=10[dot];[bg][dot]overlay=x=150:y=110:enable=\'lt(mod(t,0.6),0.3)\'[v]');
   assert.equal(spinner.m.resultsSettled, true);
   assert.equal(spinner.m.lateResults, undefined);
+});
+
+test('a closing with no recorded verdict is captioned with no verdict line and fails verdictShown (exit 1); never a guessed one', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'cap-nov-'));
+  const rec = join(d, 'recording.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=8:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
+  // Expected and Actual read alike: still no verdict, since the run recorded none
+  writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, closing: { expected: 'PayPal is listed.', actual: 'PayPal is listed.' } }));
+  const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stdout, /verdict shown: false/);
+  assert.match(r.stderr, /warning: \/closing\/verdict is missing/);
+  const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
+  assert.equal(m.status, 'failed');
+  assert.equal(m.checks.verdictShown, false);
+  assert.equal(m.closing.verdict, undefined);
+  assert.equal(m.cues.at(-1).text, 'Expected: PayPal is listed.\nActual: PayPal is listed.', 'no verdict line on the card');
+  assert.ok(existsSync(join(d, 'recording.captioned.mp4')), 'written all the same, as with every failed check');
 });

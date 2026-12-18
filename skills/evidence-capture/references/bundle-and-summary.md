@@ -13,7 +13,7 @@ tests/e2e/evidence/<slug>-<YYYYMMDD-HHMMSS>/
 │   ├── 02-fill-email.png
 │   └── …
 ├── video.mp4            ← the captioned evidence video (H.264, Full HD; skipped only under the opt-out)
-├── video.json           ← its achilles-video manifest (step timings, expectations, decode check)
+├── video.json           ← its achilles-video manifest (step timings, expectations, decode check, closing.verdict)
 ├── run-video.webm       ← the spec run's own uncaptioned recording (forensic)
 ├── trace.zip            ← Playwright trace (open with `npx playwright show-trace`)
 ├── network.har          ← HAR file
@@ -50,7 +50,7 @@ one set of files is citing evidence that no longer exists.
 <one short paragraph stating what actually happened, written for a human reader>
 
 ## Evidence
-- Video: [video.mp4](video.mp4), captioned, one caption per step (or `Video: skipped (opted out: <reason>)`)
+- Video: [video.mp4](video.mp4), captioned, one caption per step, ending on ✓ PASSED / ✗ FAILED / … (or `Video: skipped (opted out: <reason>)`)
 - Run recording: [run-video.webm](run-video.webm)
 - Trace: [trace.zip](trace.zip) — open with `npx playwright show-trace trace.zip`
 - HAR: [network.har](network.har)

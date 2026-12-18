@@ -19,7 +19,7 @@ const NO_FFMPEG = !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)';
 const captions = {
   title: 'ABC-1: PayPal is offered',
   steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'open the basket', atMs: 3000 }],
-  closing: { expected: 'PayPal is offered.', actual: 'PayPal is listed.' },
+  closing: { expected: 'PayPal is offered.', actual: 'PayPal is listed.', verdict: 'passed' },
 };
 const clean = (f) => ({ captionVisible: true, captionAsRead: f.caption, captionMatches: true, screenMatches: true, note: 'checked' });
 
@@ -31,20 +31,44 @@ test('readSimilarity: the caption as read must say what the caption says', () =>
 });
 
 test('checkWatch: unwatched frames, false answers, a misread caption and a changed video are refused', () => {
-  const frames = [{ n: 1, atMs: 500, caption: 'Step 1: open the app' }, { n: 2, atMs: 3500, caption: 'Step 2: open the basket' }];
+  const frames = [{ n: 1, atMs: 500, caption: 'Step 1: open the app' }, { n: 2, atMs: 3500, caption: 'Step 2: open the basket' }, { n: 3, atMs: 6000, caption: '✓ PASSED\nExpected: PayPal is offered.\nActual: PayPal is listed.', kind: 'closing', verdict: 'passed' }];
   const w = (seen, hash = 'h') => ({ video: '/v.mp4', videoSha256: 'h', frames: frames.map((f, i) => ({ ...f, seen: seen[i] })), _hash: hash });
   const check = (x) => checkWatch(x, { fileHash: () => x._hash });
   assert.deepEqual(check(w(frames.map(clean))), []);
-  assert.match(check(w([clean(frames[0]), null])).join('\n'), /frame 2 .*not watched/);
+  assert.match(check(w([clean(frames[0]), null, clean(frames[2])])).join('\n'), /frame 2 .*not watched/);
   // no caption: reported once for the frame, not three times
-  const none = check(w([{ captionVisible: false, captionAsRead: '', captionMatches: false, screenMatches: false, note: 'no caption on the frame' }, clean(frames[1])]));
+  const none = check(w([{ captionVisible: false, captionAsRead: '', captionMatches: false, screenMatches: false, note: 'no caption on the frame' }, clean(frames[1]), clean(frames[2])]));
   assert.equal(none.length, 1);
   assert.match(none[0], /frame 1 .*no caption visible: no caption on the frame/);
-  assert.match(check(w([clean(frames[0]), { ...clean(frames[1]), screenMatches: false, note: 'the screen shows Home' }])).join('\n'), /frame 2 .*does not show what the caption says: the screen shows Home/);
-  assert.match(check(w([clean(frames[0]), { ...clean(frames[1]), captionAsRead: 'Step 2: pay' }])).join('\n'), /differs from the expected one/);
-  assert.match(check(w([clean(frames[0]), { ...clean(frames[1]), captionMatches: 'yes' }])).join('\n'), /captionMatches is not true or false/);
+  assert.match(check(w([clean(frames[0]), { ...clean(frames[1]), screenMatches: false, note: 'the screen shows Home' }, clean(frames[2])])).join('\n'), /frame 2 .*does not show what the caption says: the screen shows Home/);
+  assert.match(check(w([clean(frames[0]), { ...clean(frames[1]), captionAsRead: 'Step 2: pay' }, clean(frames[2])])).join('\n'), /differs from the expected one/);
+  assert.match(check(w([clean(frames[0]), { ...clean(frames[1]), captionMatches: 'yes' }, clean(frames[2])])).join('\n'), /captionMatches is not true or false/);
   assert.match(check(w(frames.map(clean), 'other')).join('\n'), /changed after its frames were taken/);
   assert.match(checkWatch({ frames: [] }).join('\n'), /no frames/);
+});
+
+test('checkWatch: a closing card without a verdict, a watcher who did not read the verdict, or no closing card at all is refused', () => {
+  const step = { n: 1, atMs: 500, caption: 'Step 1: open the app', seen: clean({ caption: 'Step 1: open the app' }) };
+  const closing = (extra) => ({ n: 2, atMs: 6000, caption: 'Expected: PayPal is offered.\nActual: PayPal is listed.', kind: 'closing', ...extra });
+  const check = (frames, extra = {}) => checkWatch({ video: '/v.mp4', videoSha256: 'h', frames, ...extra }, { fileHash: () => 'h' });
+  // no verdict recorded: the card shows none, and the watch fails however clean the frames are
+  const missing = check([step, closing({ verdict: null, seen: clean({ caption: 'Expected: PayPal is offered. Actual: PayPal is listed.' }) })], { verdictProblem: 'recording.captions.json: the closing card shows no verdict (closing.verdict is missing)' });
+  assert.equal(missing.length, 1);
+  assert.match(missing[0], /frame 2 \(the closing card\): it states no verdict, so its reader cannot tell whether the run passed or failed: recording\.captions\.json/);
+  // a watch file taken before this rule (no kind): its closing card is found by its "Expected:" line
+  assert.match(check([step, { ...closing({}), kind: undefined, seen: clean({ caption: 'Expected: PayPal is offered. Actual: PayPal is listed.' }) }]).join('\n'), /states no verdict/);
+  // the verdict is on the card, but the watcher's reading leaves it out: one word in many would pass READ_MIN, so it
+  // is checked on its own
+  const card = '✗ FAILED\nExpected: PayPal is offered as a payment method at checkout.\nActual: PayPal is not listed among the payment methods at checkout.';
+  const skipped = check([step, closing({ caption: card, verdict: 'failed', seen: clean({ caption: card.replace('✗ FAILED\n', '') }) })]);
+  assert.match(skipped.join('\n'), /frame 2 \(the closing card\): the caption as read does not carry the verdict "FAILED"/);
+  assert.deepEqual(check([step, closing({ caption: card, verdict: 'failed', seen: clean({ caption: card }) })]), []);
+  // a DEFECT REPRODUCED card read as such passes; read as REPRODUCED alone it does not
+  const repro = '✗ DEFECT REPRODUCED\nExpected: a\nActual: b';
+  assert.deepEqual(check([step, closing({ caption: repro, verdict: 'reproduced', seen: clean({ caption: repro }) })]), []);
+  assert.match(check([step, closing({ caption: repro, verdict: 'reproduced', seen: clean({ caption: 'REPRODUCED Expected: a Actual: b' }) })]).join('\n'), /does not carry the verdict "DEFECT REPRODUCED"/);
+  // a video that ends on no closing card
+  assert.match(check([step]).join('\n'), /no closing card was watched/);
 });
 
 test('a storyboard video: one look per distinct caption at the end of its step, and the closing card', () => {
@@ -52,11 +76,18 @@ test('a storyboard video: one look per distinct caption at the end of its step, 
   writeFileSync(join(d, 'repro.json'), JSON.stringify({
     name: 'repro', video: { mp4: { file: join(d, 'repro.mp4') } },
     steps: [{ n: 1, caption: 'Step 1: open Templates', atMs: 1000 }, { n: 2, caption: 'Step 1: open Templates', atMs: 2500 }, { n: 3, caption: 'Step 2: tap Add', atMs: 6000 }],
-    closing: { expected: 'The template is saved.', actual: 'An error is shown.' },
+    closing: { expected: 'The template is saved.', actual: 'An error is shown.', verdict: 'reproduced' },
   }));
   const c = captionPoints(join(d, 'repro.mp4'), 12000);
   assert.equal(c.source, 'achilles-video');
-  assert.deepEqual(c.points.map((p) => [p.atMs, p.caption.split('\n')[0]]), [[5600, 'Step 1: open Templates'], [7500, 'Step 2: tap Add'], [10500, 'Expected: The template is saved.']]);
+  assert.deepEqual(c.points.map((p) => [p.atMs, p.caption.split('\n')[0]]), [[5600, 'Step 1: open Templates'], [7500, 'Step 2: tap Add'], [10500, '✗ DEFECT REPRODUCED']]);
+  assert.equal(c.points.at(-1).verdict, 'reproduced');
+  assert.equal(c.verdictProblem, null);
+  // a storyboard manifest from before the verdict: the closing point has no verdict, and the problem is named
+  writeFileSync(join(d, 'old.json'), JSON.stringify({ name: 'old', video: {}, steps: [{ n: 1, caption: 'Step 1: a', atMs: 0 }], closing: { expected: 'e', actual: 'a' } }));
+  const old = captionPoints(join(d, 'old.mp4'), 12000);
+  assert.equal(old.points.at(-1).caption, 'Expected: e\nActual: a');
+  assert.match(old.verdictProblem, /old\.json: the closing card shows no verdict/);
 });
 
 test('a device video\'s closing card shortened on the card is watched for the text it draws (cardText), not the full text', () => {
@@ -116,7 +147,9 @@ test('a device video captioned by achilles-caption: frames and bands to watch, a
   const file = join(d, 'recording.captioned.watch-reviewer.json');
   const w = JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(w.source, 'achilles-caption');
-  assert.deepEqual(w.frames.map((f) => f.caption.split('\n')[0]), [captions.title, 'Step 1: open the app', 'Step 2: open the basket', `Expected: ${captions.closing.expected}`], 'the title card, each step, the closing card');
+  assert.deepEqual(w.frames.map((f) => f.caption.split('\n')[0]), [captions.title, 'Step 1: open the app', 'Step 2: open the basket', '✓ PASSED'], 'the title card, each step, the closing card (its verdict first)');
+  assert.deepEqual(w.frames.at(-1).caption.split('\n'), ['✓ PASSED', `Expected: ${captions.closing.expected}`, `Actual: ${captions.closing.actual}`]);
+  assert.equal(w.frames.at(-1).verdict, 'passed');
   assert.ok(w.frames.every((f) => existsSync(f.frame) && f.seen === null));
   // a step's frame comes with its strip at full resolution, carrying the caption's text; a card is the whole frame
   assert.deepEqual(w.frames.map((f) => Boolean(f.band)), [false, true, true, false]);
@@ -133,7 +166,7 @@ test('a device video captioned by achilles-caption: frames and bands to watch, a
   writeFileSync(file, JSON.stringify(w));
   const after = spawnSync(process.execPath, [CLI, '--check', file], { encoding: 'utf8' });
   assert.equal(after.status, 0, after.stderr);
-  assert.match(after.stdout, /every caption visible, as written, and matching its screen/);
+  assert.match(after.stdout, /every caption visible, as written, and matching its screen; the closing card states ✓ PASSED/);
   // never replaced without --force; each role has its own file
   assert.equal(spawnSync(process.execPath, [CLI, video, '--by', 'reviewer'], { encoding: 'utf8' }).status, 2);
   assert.equal(spawnSync(process.execPath, [CLI, video, '--by', 'author'], { encoding: 'utf8' }).status, 0);

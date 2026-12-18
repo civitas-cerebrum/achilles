@@ -14,7 +14,9 @@
 // pace.captionMs, then its action at pace.actionMs (slowMo) with the caption still showing; then an
 // evidence page built from what the run captured (a downloaded .docx read as paragraphs, an API
 // response, plain text), with the decisive text highlighted and scrolled into view; then a closing
-// card with the expected and the actual result, on its own screen. Defaults: Full HD (1920x1080),
+// card on its own screen: the run's verdict first, large (a verification "✓ PASSED" or "✗ FAILED", a
+// reproduction "✗ DEFECT REPRODUCED", "✓ NOT REPRODUCED" or "⊘ BLOCKED", from what the run showed), then the
+// expected and the actual result. Defaults: Full HD (1920x1080),
 // 400 ms per action, each caption held for its reading time (400 ms a word, at least 2 s; a repeated
 // caption is not held again), 5 s of evidence, 4 s of closing, encoded sharp enough to read text.
 //
@@ -47,6 +49,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import Ajv from 'ajv/dist/2020.js';
+import { actualColour, EXPECTED_COLOUR, storyboardVerdict, verdictLine } from './lib/verdict.mjs';
 
 const require = createRequire(import.meta.url);
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'evidence-video.schema.json');
@@ -213,10 +216,24 @@ pre{white-space:pre-wrap;margin:0;font:14px/1.45 ui-monospace,Menlo,monospace} m
 .card h1{font-size:34px;margin:0 0 14px} .card p{font-size:18px;color:#d1d5db;margin:0;white-space:pre-line}
 .close{display:flex;flex-direction:column;justify-content:center;height:100vh;background:#111827;color:#fff;padding:0 110px}
 .close h2{font-size:15px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 8px;color:#9ca3af} .close p{font-size:26px;line-height:1.4;margin:0 0 36px}
-.close .ok h2{color:#86efac} .close .no h2{color:#fca5a5}`;
+.close .verdict{display:flex;align-items:center;gap:18px;font-size:52px;font-weight:800;letter-spacing:.02em;margin:0 0 40px}
+.close .verdict svg{width:48px;height:48px;flex:none}`;
 
-async function closingCard(page, expected, actual, hold) {
-  await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${PAGE_CSS}</style></head><body><div class="close"><div class="ok"><h2>Expected</h2><p>${esc(expected)}</p></div><div class="no"><h2>Actual</h2><p>${esc(actual)}</p></div></div></body></html>`);
+// The verdict's mark as a shape, not a glyph (a font without ✓, ✗ or ⊘ draws a box): a check, a cross, a slashed ring.
+const MARKS = {
+  check: '<path d="M2 26 L9 19 L19 30 L41 6 L48 13 L19 44 Z"/>',
+  cross: '<path d="M4 11 L11 4 L24 17 L37 4 L44 11 L31 24 L44 37 L37 44 L24 31 L11 44 L4 37 L17 24 Z"/>',
+  none: '<circle cx="24" cy="24" r="20" fill="none" stroke="currentColor" stroke-width="6"/><path d="M36 8 L40 12 L12 40 L8 36 Z"/>',
+};
+/** The closing card's HTML: the verdict first and largest (none when there is no verdict), then Expected and Actual. */
+export function closingHtml(expected, actual, verdict) {
+  const v = verdictLine(verdict);
+  const head = v ? `<div class="verdict" data-verdict="${v.verdict}" style="color:#${v.colour}"><svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true">${MARKS[v.mark]}</svg><span>${esc(v.words)}</span></div>` : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${PAGE_CSS}</style></head><body><div class="close">${head}<div class="exp"><h2 style="color:#${EXPECTED_COLOUR}">Expected</h2><p>${esc(expected)}</p></div><div class="act"><h2 style="color:#${actualColour(verdict)}">Actual</h2><p>${esc(actual)}</p></div></div></body></html>`;
+}
+
+async function closingCard(page, expected, actual, verdict, hold) {
+  await page.setContent(closingHtml(expected, actual, verdict));
   await page.waitForTimeout(hold);
 }
 
@@ -473,9 +490,12 @@ export async function play(file, { headed = false, force = false, env = process.
       : unmet.length > 0
         ? `Not shown in this recording: ${unmet.length === 1 ? 'the check at step' : 'the checks at steps'} ${unmet.map(e => e.step).join(', ')} did not hold.`
         : mask(sub(board.closing.actual))
-    manifest.closing = { expected: mask(sub(board.closing.expected)), actual, shown: !stopped && unmet.length === 0 }
-    // Held at least as long as its words take to read, as the step captions are.
-    await closingCard(page, manifest.closing.expected, actual, readingMs(`${manifest.closing.expected} ${actual}`, { ...pace, captionMs: pace.closingMs }));
+    // The verdict the card states first: what this run showed (a step that stopped it, an expectation that did not
+    // hold), never what the storyboard says it should show.
+    const verdict = storyboardVerdict(board.kind === 'verification' ? 'verification' : 'reproduction', { stopped: Boolean(stopped), unmet: unmet.length })
+    manifest.closing = { expected: mask(sub(board.closing.expected)), actual, shown: !stopped && unmet.length === 0, verdict }
+    // Held at least as long as its words take to read, the verdict's included, as the step captions are.
+    await closingCard(page, manifest.closing.expected, actual, verdict, readingMs(`${verdictLine(verdict).words} ${manifest.closing.expected} ${actual}`, { ...pace, captionMs: pace.closingMs }));
     const video = page.video();
     await rec.close();
     const webm = join(out, `${board.name}.webm`);

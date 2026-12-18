@@ -3,7 +3,7 @@
 //
 //   npx --no-install achilles-caption <recording.mp4> <captions.json>            writes <name>.vtt and <name>.captioned.mp4
 //   npx --no-install achilles-caption <recording.mp4> <captions.json> --force    replace an earlier result
-//   npx --no-install achilles-caption <captions.json> --check                    validate the captions only
+//   npx --no-install achilles-caption <captions.json> --check                    validate the captions only (exit 1: no verdict)
 //   npx --no-install achilles-caption --help
 //
 // WHY. A web reproduction is played by achilles-video, which shows its captions while it records. A native
@@ -34,7 +34,9 @@
 //
 // CUES. The title card first, held for its reading time (at least 2.5 s); then the footage: before step 1 a grey
 // "Setting up the test" line, each step until the next one, the last step until the footage ends; then the closing
-// card, held for its reading time (250 ms a word of what it shows, at least `closingMs`, default 4 s, at most 12 s;
+// card, opening with the run's verdict in large type ("✓ PASSED", "✗ FAILED", "⊘ SKIPPED", ..., from the captions
+// file's `closing.verdict`, the outcome the run recorded; no verdict line when none is recorded, and the run then
+// fails its `verdictShown` check), held for its reading time (250 ms a word of what it shows, at least `closingMs`, default 4 s, at most 12 s;
 // Expected and Actual longer than 58 words together are shortened on the card, kept whole in the .vtt and the
 // manifest). The cards are added before and after the
 // footage, never over it, and the footage is neither cut nor slowed. Captions are numbered "Step N:" unless they already
@@ -50,7 +52,8 @@
 // just before the next caption) is listed in `lateResults` and printed as a warning, `resultsSettled` is false; the run does
 // not fail on it (a screen that animates on its own changes too): achilles-watch's frame decides.
 //
-// Exit 0 written and every check passed; 1 written but a check failed; 2 bad input or no ffmpeg.
+// Exit 0 written and every check passed; 1 written but a check failed (a closing with no verdict included; --check:
+// valid but no verdict); 2 bad input or no ffmpeg.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, resolve } from 'node:path';
@@ -58,6 +61,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import Ajv from 'ajv/dist/2020.js';
+import { actualColour, EXPECTED_COLOUR, verdictLine, VERDICTS } from './lib/verdict.mjs';
 
 const require = createRequire(import.meta.url);
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'caption-track.schema.json');
@@ -83,6 +87,15 @@ export function checkCaptions(c) {
   if (/\$\{env:/.test(c.title)) out.push('/title uses ${env:…}: a caption never carries a secret');
   for (const k of ['expected', 'actual']) if (/\$\{env:/.test(c.closing[k])) out.push(`/closing/${k} uses \${env:…}: a caption never carries a secret`);
   return out;
+}
+
+/**
+ * What a valid captions object lacks to make evidence: a closing with no recorded verdict. Such a recording is still
+ * captioned (its card then shows Expected and Actual with no verdict line, never a guessed one), but it fails the
+ * `verdictShown` check and is not cited. Returns a list of problems.
+ */
+export function evidenceProblems(c) {
+  return c?.closing?.verdict ? [] : [`/closing/verdict is missing: the closing card would show no verdict, so its reader cannot tell whether the run passed. Record the run's outcome (${VERDICTS.join(', ')}): in a Playwright fixture from testInfo.status and testInfo.expectedStatus (platform-steps.md §"Captioned recording"), for a recording made outside a test from the result you recorded; never from Expected and Actual reading alike`];
 }
 
 // ANSI escape sequences (colour, cursor, OSC links), as a Playwright error message carries them.
@@ -165,11 +178,15 @@ export function layoutCues(c, durationMs) {
   }
   const label = c.label === 'discovery' ? 'Discovery walk (not the run)' : 'Recording of the run';
   const title = cleanText(c.title);
-  const closingText = `Expected: ${cleanText(c.closing.expected)}\nActual: ${cleanText(c.closing.actual)}`;
-  // the card's text: a long Expected / Actual shortened to what is read within the hold; held for what it shows
+  // the verdict first, on a line of its own; none when the run recorded none (never guessed from Expected and Actual)
+  const verdict = verdictLine(c.closing.verdict);
+  const head = verdict ? `${verdict.text}\n` : '';
+  const closingText = `${head}Expected: ${cleanText(c.closing.expected)}\nActual: ${cleanText(c.closing.actual)}`;
+  // the card's text: a long Expected / Actual shortened to what is read within the hold; held for what it shows,
+  // the verdict's words included
   const card = closingOnCard(c.closing.expected, c.closing.actual);
   const titleMs = titleHoldMs(title);
-  const closingMs = closingHoldMs(`${card.expected} ${card.actual}`, c.closingMs ?? 4000);
+  const closingMs = closingHoldMs(`${verdict ? `${verdict.words} ` : ''}${card.expected} ${card.actual}`, c.closingMs ?? 4000);
   const at = (ms) => titleMs + ms; // a footage time on the captioned timeline
   const cues = [{ kind: 'title', startMs: 0, endMs: titleMs, text: `${title}\n${label}` }];
   if (steps[0].atMs >= READABLE_MS) cues.push({ kind: 'setup', startMs: at(0), endMs: at(Math.min(steps[0].atMs, durationMs)), text: SETUP_TEXT });
@@ -186,7 +203,7 @@ export function layoutCues(c, durationMs) {
     else if (end - start + READING_SLACK_MS < s.needMs) hurried.push({ text: s.text, atMs: s.atMs, shownMs: end - start, needMs: s.needMs });
   });
   // `cardText`: what the card draws, when it is shorter than the full `text` (which the .vtt keeps)
-  cues.push({ kind: 'closing', startMs: at(durationMs), endMs: at(durationMs) + closingMs, text: closingText, ...(card.cut ? { cardText: `Expected: ${card.expected}\nActual: ${card.actual}` } : {}) });
+  cues.push({ kind: 'closing', startMs: at(durationMs), endMs: at(durationMs) + closingMs, text: closingText, ...(verdict ? { verdict: verdict.verdict } : {}), ...(card.cut ? { cardText: `${head}Expected: ${card.expected}\nActual: ${card.actual}` } : {}) });
   return { cues, dropped, hurried, titleMs, closingMs, footageStartMs: titleMs, footageEndMs: at(durationMs), totalMs: at(durationMs) + closingMs };
 }
 
@@ -269,8 +286,28 @@ const assTime = (ms) => {
   const cs = Math.round(ms / 10); const h = Math.floor(cs / 360000); const m = Math.floor(cs / 6000) % 60; const s = Math.floor(cs / 100) % 60;
   return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
 };
-/** A closing cue's Expected and Actual as its card draws them (`cardText` when it was shortened). */
-const closingParts = (q) => cleanText(q.cardText ?? q.text).replace(/^Expected: /, '').split(/\nActual: /);
+/** A closing cue's Expected and Actual as its card draws them (`cardText` when it was shortened), without the verdict line. */
+const closingParts = (q) => cleanText(q.cardText ?? q.text).split('\n').slice(q.verdict ? 1 : 0).join('\n').replace(/^Expected: /, '').split(/\nActual: /);
+/** The verdict line's size, against the card's text size: achilles-video's 52 css px over its 26. */
+const VERDICT_SCALE = 2;
+/**
+ * The verdict's mark as an ASS vector drawing `h` px tall (a check, a cross, or a circle with a slash), so it is drawn
+ * whatever font libass finds: Arial has no ✓, ✗ or ⊘, and a font without them draws a box or nothing.
+ */
+export function markDrawing(mark, h) {
+  const r = (x) => Math.round(x * h);
+  if (mark === 'check') return `m ${r(0)} ${r(0.55)} l ${r(0.14)} ${r(0.41)} l ${r(0.38)} ${r(0.65)} l ${r(0.86)} ${r(0.08)} l ${r(1)} ${r(0.22)} l ${r(0.38)} ${r(0.93)}`;
+  if (mark === 'cross') return `m ${r(0.04)} ${r(0.18)} l ${r(0.18)} ${r(0.04)} l ${r(0.5)} ${r(0.36)} l ${r(0.82)} ${r(0.04)} l ${r(0.96)} ${r(0.18)} l ${r(0.64)} ${r(0.5)} l ${r(0.96)} ${r(0.82)} l ${r(0.82)} ${r(0.96)} l ${r(0.5)} ${r(0.64)} l ${r(0.18)} ${r(0.96)} l ${r(0.04)} ${r(0.82)} l ${r(0.36)} ${r(0.5)}`;
+  // a ring (outer clockwise, inner counter-clockwise) and a bar across it, top right to bottom left
+  const c = 0.5; const ro = 0.48; const ri = 0.36; const k = 0.5523;
+  const circle = (rad, cw) => {
+    const p = (x, y) => `${r(c + x * rad)} ${r(c + y * rad)}`;
+    return cw
+      ? `m ${p(0, -1)} b ${p(k, -1)} ${p(1, -k)} ${p(1, 0)} b ${p(1, k)} ${p(k, 1)} ${p(0, 1)} b ${p(-k, 1)} ${p(-1, k)} ${p(-1, 0)} b ${p(-1, -k)} ${p(-k, -1)} ${p(0, -1)}`
+      : `m ${p(0, -1)} b ${p(-k, -1)} ${p(-1, -k)} ${p(-1, 0)} b ${p(-1, k)} ${p(-k, 1)} ${p(0, 1)} b ${p(k, 1)} ${p(1, k)} ${p(1, 0)} b ${p(1, -k)} ${p(k, -1)} ${p(0, -1)}`;
+  };
+  return `${circle(ro, true)} ${circle(ri, false)} m ${r(0.8)} ${r(0.12)} l ${r(0.88)} ${r(0.2)} l ${r(0.2)} ${r(0.88)} l ${r(0.12)} ${r(0.8)}`;
+}
 /**
  * The closing card's text size: achilles-video's 26 css px at the recording's scale, made smaller only when Expected
  * and Actual, wrapped at the card's width, would not fit in 90% of its height (a landscape recording, a long text).
@@ -284,7 +321,9 @@ export function closingFontSize(q, size, band) {
     // bold glyphs average about 0.6 em; each label line is about half a line of text; one blank line between the two
     const perLine = Math.max(8, Math.floor((size.width - 2 * side) / (f * 0.6)));
     const lines = [exp ?? '', act ?? ''].reduce((n, t) => n + t.split('\n').reduce((m, l) => m + Math.max(1, Math.ceil(l.length / perLine)), 0), 0);
-    return (lines + 2) * f * 1.25;
+    // the verdict line, at VERDICT_SCALE, and the blank line under it
+    const head = q.verdict ? (VERDICT_SCALE + 1) * f * 1.25 : 0;
+    return (lines + 2) * f * 1.25 + head;
   };
   while (fs > 12 && tall(fs) > 0.9 * H) fs = Math.floor(fs * 0.95);
   return fs;
@@ -292,7 +331,8 @@ export function closingFontSize(q, size, band) {
 /**
  * The cues as an ASS script, styled as achilles-video draws its cards and captions: the title card centred (bold
  * white title, grey label), each step in the strip under the footage (bold white, centred), the closing card centred
- * and bold like the title, EXPECTED in green and ACTUAL in red over large white text.
+ * and bold like the title: the verdict first, large, in its colour with its mark (green ✓ PASSED, red ✗ FAILED, grey
+ * ⊘ SKIPPED, ...), then EXPECTED in grey and ACTUAL in the verdict's colour (grey with no verdict) over large white text.
  */
 export function toAss(cues, size, band, fontName = 'Arial') {
   const W = size.width; const playY = size.height + band.height;
@@ -313,7 +353,11 @@ export function toAss(cues, size, band, fontName = 'Arial') {
       const [exp, act] = closingParts(q);
       const fs = closingFontSize(q, size, band);
       const label = (l, hex) => `{\\fs${Math.round(labelFs * fs / bodyFs)}\\fsp3\\c${ass(hex)}&}${l}{\\fsp0}\\N{\\fs${fs}\\c${ass('FFFFFF')}&}`;
-      return `${label('EXPECTED', '86EFAC')}${text(exp ?? '')}\\N\\N${label('ACTUAL', 'FCA5A5')}${text(act ?? '')}`;
+      const v = verdictLine(q.verdict);
+      const vfs = Math.round(fs * VERDICT_SCALE);
+      // the mark drawn as a shape, its height about a capital's, then the verdict's words; a blank line under them
+      const head = v ? `{\\fs${vfs}\\c${ass(v.colour)}&\\p1\\pbo${Math.round(vfs * 0.05)}}${markDrawing(v.mark, Math.round(vfs * 0.74))}{\\p0} ${v.words}\\N\\N` : '';
+      return `${head}${label('EXPECTED', EXPECTED_COLOUR)}${text(exp ?? '')}\\N\\N${label('ACTUAL', actualColour(q.verdict))}${text(act ?? '')}`;
     }
     // a step's caption centred in the strip, both ways: one line sits in the middle, not at the top of a strip sized for two
     return `{\\an5\\pos(${Math.round(W / 2)},${size.height + Math.round(band.height / 2)})}${text(q.text)}`;
@@ -435,7 +479,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     '-map', '[v]', ...(audio ? ['-map', '[a]', '-c:a', 'aac'] : []), '-bf', '0',
     '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
     '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
-  const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, ...(holdMs ? { lastFrameHeldMs: holdMs } : {}), title: cleanText(captions.title), label: captions.label ?? 'run', closing: { expected: cleanText(captions.closing.expected), actual: cleanText(captions.closing.actual) }, cues,
+  const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, ...(holdMs ? { lastFrameHeldMs: holdMs } : {}), title: cleanText(captions.title), label: captions.label ?? 'run', closing: { expected: cleanText(captions.closing.expected), actual: cleanText(captions.closing.actual), ...(captions.closing.verdict ? { verdict: captions.closing.verdict } : {}) }, cues,
     layout: { titleMs: layout.titleMs, footageStartMs: layout.footageStartMs, footageEndMs: layout.footageEndMs, closingMs: layout.closingMs, totalMs: layout.totalMs },
     band: { top: size.height, height: band.height, fontSize: band.fontSize, font: font ? resolve(font) : 'Arial (system)' }, vtt: files.vtt, mp4: null, checks: {} };
   if (dropped.length) {
@@ -481,7 +525,10 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   if (hurried.length) {
     manifest.warnings = [...(manifest.warnings ?? []), ...hurried.map((x) => `${x.text.replace(/\n/g, ' / ')} is on screen ${(x.shownMs / 1000).toFixed(1)} s, less than its reading time (${(x.needMs / 1000).toFixed(1)} s): await caption() before the step's actions, so the recording holds it`)];
   }
-  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.everyStepShown && manifest.checks.everyStepReadable ? 'ok' : 'failed';
+  // the closing card states the run's verdict: without one the reader has to compare two paragraphs, so it is no evidence
+  manifest.checks.verdictShown = Boolean(verdictLine(captions.closing.verdict));
+  if (!manifest.checks.verdictShown) manifest.warnings = [...(manifest.warnings ?? []), ...evidenceProblems(captions)];
+  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.everyStepShown && manifest.checks.everyStepReadable && manifest.checks.verdictShown ? 'ok' : 'failed';
   writeFileSync(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
@@ -499,11 +546,16 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   try { captions = JSON.parse(readFileSync(capFile, 'utf8')); } catch (e) { err(`${capFile}: ${e.message}`); return 2; }
   const problems = checkCaptions(captions);
   if (problems.length) { err(`${capFile} does not validate:\n${problems.map((p) => `  - ${p}`).join('\n')}`); return 2; }
-  if (check) { out(`${capFile}: valid captions, ${captions.steps.length} steps`); return 0; }
+  if (check) {
+    const gaps = evidenceProblems(captions);
+    if (gaps.length) { err(`${capFile}: valid captions, ${captions.steps.length} steps, but not evidence:\n${gaps.map((p) => `  - ${p}`).join('\n')}`); return 1; }
+    out(`${capFile}: valid captions, ${captions.steps.length} steps, verdict ${captions.closing.verdict}`);
+    return 0;
+  }
   if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
   try {
     const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force'), ...(font ? { font } : {}) });
-    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}${m.resultsSettled === false ? `, results settled: false (${m.lateResults.length} step${m.lateResults.length > 1 ? 's' : ''})` : ''}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
+    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}, verdict shown: ${m.checks.verdictShown}${m.closing.verdict ? ` (${verdictLine(m.closing.verdict).text})` : ''}${m.resultsSettled === false ? `, results settled: false (${m.lateResults.length} step${m.lateResults.length > 1 ? 's' : ''})` : ''}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
     for (const b of m.blankCues ?? []) err(`no caption drawn: ${b} (no font found? pass --font <file.ttf>)`);
     for (const w of [...(m.warnings ?? []), ...(m.lateResults ?? []).map((x) => x.warning)]) err(`warning: ${w}`);
     return m.status === 'ok' ? 0 : 1;

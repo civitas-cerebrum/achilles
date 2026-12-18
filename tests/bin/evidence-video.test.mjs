@@ -194,6 +194,8 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
   // One expectation did not hold, so the closing card must not claim the scripted actual.
   assert.equal(manifest.closing.shown, false)
   assert.match(manifest.closing.actual, /^Not shown in this recording: the check at step 7 did not hold/)
+  // and its verdict is what the run showed: a reproduction whose check did not hold did not reproduce the defect
+  assert.equal(manifest.closing.verdict, 'not-reproduced')
   // A second run with the same name refuses to overwrite.
   const again = spawnSync(process.execPath, [CLI, join(d, 'board.json')], { encoding: 'utf8' })
   assert.equal(again.status, 2)

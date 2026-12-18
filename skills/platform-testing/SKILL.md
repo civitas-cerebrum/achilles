@@ -274,7 +274,7 @@ Web steps auto-wait for actionability; device animations and transitions take re
 
 ### Failure evidence
 
-A web failure has a trace, the DOM and the console. A platform failure's evidence floor, before any classification: the page source (`page-source`, attached by the fixture), the screenshot (`failure-screenshot`), the device log (syslog on iOS, logcat on Android), a screen recording where the failure involves motion or timing, and the app and OS versions. Detail: [`../failure-diagnosis/SKILL.md`](../failure-diagnosis/SKILL.md); bundles a human will open: [`../evidence-capture/SKILL.md`](../evidence-capture/SKILL.md).
+A web failure has a trace, the DOM and the console. A platform failure's evidence floor, before any classification: the page source (`page-source`, attached by the fixture), the screenshot (`failure-screenshot`), the device log (syslog on iOS, logcat on Android), a screen recording where the failure involves motion or timing (cited only once captioned by `achilles-caption` with the run's verdict on its closing card: [`references/platform-steps.md`](references/platform-steps.md) §"Captioned recording"; a manual `adb shell screenrecord` capture too), and the app and OS versions. Detail: [`../failure-diagnosis/SKILL.md`](../failure-diagnosis/SKILL.md); bundles a human will open: [`../evidence-capture/SKILL.md`](../evidence-capture/SKILL.md).
 
 ### Device capabilities
 
