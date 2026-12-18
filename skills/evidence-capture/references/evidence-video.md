@@ -95,9 +95,10 @@ spec (an `adb shell screenrecord` capture, a `playwright-cli` video).
 - **No recorded outcome, no verdict.** A card with no `closing.verdict` shows Expected and Actual with no verdict
   line, never a guessed one, and it is not evidence: `achilles-caption` fails its `verdictShown` check (exit 1, the
   file still written; `--check` on the captions exits 1), `achilles-watch --check` refuses a closing card with no
-  verdict and a watcher whose `captionAsRead` leaves the verdict out, and the sign-off hook refuses a bundle holding
-  an evidence video without one, and a defect confirmation whose video lacks one or does not show the defect
-  reproduced.
+  verdict and a watcher whose `captionAsRead` leaves the verdict out, the sign-off hook notes a bundle holding
+  an evidence video without one (the video is captioned again and replaced; an MP4 it cannot identify as evidence,
+  such as an `achilles-show` replay with no manifest, is not read), and a defect confirmation whose video lacks one
+  or does not show the defect reproduced is not recorded.
 - **A recording made outside a spec** (adb, `playwright-cli`, a screen capture) is captioned through
   `achilles-caption` before it is cited: a captions file with its steps' start times and a `closing` with the
   verdict the run recorded (§"Device recordings"). An MP4 with no manifest beside it (`<name>.json` from
@@ -235,7 +236,7 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   when the video's captions are not in its picture: it carries a subtitle track, or its achilles-caption manifest
   does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough). Six
   PAYEX-3357 "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed
-  bare frames. `achilles-video --verify` refuses an MP4 with a subtitle track, and the sign-off hook refuses a
+  bare frames. `achilles-video --verify` refuses an MP4 with a subtitle track, and the sign-off hook notes a
   `.captioned.mp4` whose manifest does not show the captions burned in. A failed watch is a finding: no caption on
   screen is fixed by captioning again; a caption that does not match its screen is fixed by recording again
   with the step on screen, or by moving an off-screen check out of the video.

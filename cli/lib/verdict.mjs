@@ -5,7 +5,7 @@
 // paragraphs to learn whether the test passed. The outcome is always the one the run recorded (Playwright's
 // testInfo.status against its expectedStatus, achilles-video's own steps and expectations, a reproducer's result),
 // never inferred from Expected and Actual reading alike. A card with no recorded outcome shows no verdict line, and
-// the checks (achilles-caption, achilles-watch --check, the sign-off hook) refuse it as evidence.
+// the checks (achilles-caption, achilles-watch --check) refuse it as evidence, and the sign-off hook notes it.
 //
 // Rules: skills/evidence-capture/references/evidence-video.md §"The verdict on the closing card".
 

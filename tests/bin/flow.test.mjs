@@ -206,7 +206,7 @@ test('captions come from method, path, actor, status and checks; failing beats h
 });
 
 // Every evidence video's closing card states the run's verdict first, and its manifest records it as closing.verdict
-// in cli/lib/verdict.mjs's words: the sign-off hook refuses a bundle video without one and achilles-watch checks that
+// in cli/lib/verdict.mjs's words: the sign-off hook notes a bundle video without one and achilles-watch checks that
 // the card is read from it. flow-model has no imports (it runs in the page too), so this test holds the two together.
 test('the closing card opens with the verdict in the words every evidence video uses; outcome is one of verdict.mjs VERDICTS', () => {
   const t = read(PAYSLIPS); const o = read(ORDERS);

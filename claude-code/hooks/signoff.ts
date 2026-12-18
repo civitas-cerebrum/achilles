@@ -30,10 +30,10 @@ import { commands, nestedCommand } from './shell'
 // itself (from their reports, keyed on their agent id, so no author writes it) and, at sign-off,
 // advises when the receipt or the evidence bundle for that ticket is missing, incomplete or older
 // than the newest spec. The refusals: a bundle whose HAR or console log still holds a live
-// credential, on every sign-off surface, because a published credential cannot be unpublished; a
-// bundle holding an evidence video that ends on a closing card that states no run verdict (closing.verdict in
-// the manifest beside the MP4), since its reader would have to compare Expected and Actual; and
-// a defect that reaches the tracker without an independent confirmation. A reproducer's verdict (the
+// credential, on every sign-off surface, because a published credential cannot be unpublished; and
+// a defect that reaches the tracker without an independent confirmation. A bundle's evidence video that ends on a
+// closing card stating no run verdict (closing.verdict in the manifest beside the MP4) is advice, not a refusal: the
+// video can be captioned again and re-attached, so it is not irreversible (CONTRIBUTING: advise by default). A reproducer's verdict (the
 // standard defect evidence, its defect-repro JSON block) is recorded by the adapter at the
 // reproducer's turn end; a bug or rework filing must cite a defect id recorded as `bug`, and a
 // sign-off is refused while a sentinel of the ticket, or a verdict comment reporting defects, has
@@ -136,6 +136,24 @@ const VERDICT_RULE = `${VIDEO_REF} §"The verdict on the closing card"`
 /** The manifest an evidence MP4's closing card is recorded in. */
 export function videoManifestPath(mp4: string): string {
   return /\.captioned\.mp4$/i.test(mp4) ? mp4.replace(/\.captioned\.mp4$/i, '.captions.json') : mp4.replace(/\.mp4$/i, '.json')
+}
+
+/**
+ * The bundle's MP4s that are evidence videos, the ones whose closing card is checked: `video.mp4` (a storyboard's or
+ * an API flow's), a device `recording.mp4` with no captioned copy beside it, a `.captioned.mp4`, and any MP4 with a
+ * manifest beside it (a reproduction's `<defect-id>.mp4`, `flow/flow.mp4`). Any other MP4, such as an achilles-show
+ * replay (`<test-folder>.mp4`, no manifest: a watchable run, not evidence), is not checked; nor is a raw recording
+ * beside its captioned copy (the forensic original).
+ */
+export async function evidenceVideos($: EngineInterface, mp4s: string[]): Promise<string[]> {
+  const out: string[] = []
+  for (const f of mp4s) {
+    const name = basename(f)
+    if (/\.captioned\.mp4$/i.test(name)) { out.push(f); continue }
+    if (mp4s.includes(f.replace(/\.mp4$/i, '.captioned.mp4'))) continue
+    if (/^(video|recording)\.mp4$/i.test(name) || (await $.fs.stat(videoManifestPath(f)).catch(() => undefined))) out.push(f)
+  }
+  return out
 }
 
 /** What an evidence MP4's closing card lacks: its manifest, or a verdict in it. Undefined when the card states one. */
@@ -308,13 +326,12 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
       return { deny: `achilles: the evidence bundle ${bundle.slice(top.length + 1)} still holds a live credential, so this sign-off would publish it:\n${secrets.map(s => `  - ${s}`).join('\n')}\nRedact each value (keep the field, replace the value with [REDACTED]) or delete the file, record what was removed in the bundle's summary.md under "## Redactions", then sign off again.` }
   }
   if (bundle) {
-    // the bundle's evidence video must say on its closing card whether the run passed: a raw recording beside its
-    // captioned copy (recording.mp4 next to recording.captioned.mp4) is the forensic original, not the evidence video
-    const { mp4s } = await bundleArtifacts($, bundle)
-    const cited = mp4s.filter(f => !(/\.captioned\.mp4$/i.test(f) ? false : mp4s.includes(f.replace(/\.mp4$/i, '.captioned.mp4'))))
+    // each evidence video must say on its closing card whether the run passed (advice: a video can be captioned again
+    // and re-attached after the sign-off, so the call goes through)
+    const cited = await evidenceVideos($, (await bundleArtifacts($, bundle)).mp4s)
     const verdicts = (await Promise.all(cited.map(f => videoVerdictProblem($, f, f.slice(top.length + 1))))).filter((s): s is string => Boolean(s))
     if (verdicts.length > 0)
-      return { deny: `achilles: the evidence bundle ${bundle.slice(top.length + 1)} holds an evidence video whose closing card does not state the run's verdict, so this sign-off would publish a video that leaves its reader to compare Expected and Actual:\n${verdicts.map(s => `  - ${s}`).join('\n')}\nThen sign off again.` }
+      await note($, agentId, `Caption or record each evidence video below again so its closing card states the run's verdict, replace it in the bundle and on the ticket, and check it with npx --no-install achilles-watch. The evidence bundle ${bundle.slice(top.length + 1)} holds an evidence video whose closing card does not state the run's verdict, so its reader has to compare Expected and Actual:\n${verdicts.map(s => `  - ${s}`).join('\n')}\nReferences:\n- ${VIDEO_REF}`)
   }
   const unconfirmed = await unconfirmedForSignoff($, top, key, surface)
   if (unconfirmed.length > 0)
