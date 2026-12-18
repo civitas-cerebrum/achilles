@@ -27,7 +27,7 @@ Adversarial probing of the whole app (or a named page set) after the suite is gr
 
 After the last wave, one doc-writer consolidates `bug-discovery-report.md` (phase 7 of the expert skill): findings by severity and priority, reproduction spec per finding or an explicit `app-bug` flag, coverage notes (charter versus actuals, areas not probed and why). Filing tickets is a separate doc-writer dispatch loading `bug-report` per finding the user asks for; each one first searches the tracker for an existing ticket (`bug-report` Step 0b), so a finding that already has one becomes a comment, not a duplicate.
 
-A hunt tests no change, so its findings have no main build to compare with: their origin is `not-applicable` ([`../references/baseline-reproduction.md`](../references/baseline-reproduction.md) §"Not applicable: runs without a change"). A hunt run against a change build (a PR preview, a ticket's branch) is a change test, and each confirmed defect gets its baseline on main before it is reported.
+A hunt tests no change, so its findings have no main build to compare with, and the report says the baseline is not applicable ([`../references/baseline-reproduction.md`](../references/baseline-reproduction.md) §"Not applicable: runs without a change"). A hunt run against a change build (a PR preview, a ticket's branch) is a change test: before the report calls a finding the change's or an existing issue, the orchestrator sends it to an `achilles-reproducer` with the main build in its brief, as verify-change step 7a does.
 
 Commit per journey `docs(bug-hunt): j-<slug> — N findings`; reproduction specs commit with their journey.
 

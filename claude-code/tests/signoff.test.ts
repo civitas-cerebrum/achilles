@@ -478,6 +478,18 @@ test('a bug or real-in-source verdict is recorded only with its baseline on the 
   id = await run({ baseline: { ...DEVICE, platform: 'ios', restored: false } })
   expect(recorded(id)).toBe(false)
   expect(last()).toContain('a ios baseline')
+  // A swap that started and then failed still has to put the change build back.
+  id = await run({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'android', 'main-build': DEVICE['main-build'], reason: 'baseline not checked: the main build crashed on launch' } })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('a android baseline that does not confirm')
+  // No platform: nobody can tell whether a device was swapped.
+  id = await run({ baseline: { ...DEVICE, platform: undefined } })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('names no platform')
+  // A live pre-existing defect shows its capture from main.
+  id = await run({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'pre-existing', observed: 4 } })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('no capture from the main build')
 
   // Adjacent traffic, each recorded with its origin: web introduced, web pre-existing, device introduced,
   // flaky with enough attempts, not checked with its reason, no change under test, a source baseline,
@@ -488,14 +500,17 @@ test('a bug or real-in-source verdict is recorded only with its baseline on the 
     if (origin) expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/${got}.json`) ?? '{}').baseline.origin).toBe(origin)
   }
   await ok({}, 'introduced')
-  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'pre-existing', observed: 4 } }, 'pre-existing')
-  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'worsened', observed: 2, reason: 'main drops one field; the PR drops two' } }, 'worsened')
+  const MAIN_SHOT = ['.achilles/runs/x/repro/04.png']
+  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT } }, 'pre-existing')
+  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'worsened', observed: 2, evidence: MAIN_SHOT, reason: 'main drops one field; the PR drops two' } }, 'worsened')
+  await ok({ baseline: { ...DEVICE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT } }, 'pre-existing')
   await ok({ baseline: DEVICE }, 'introduced')
   await ok({ baseline: { ...DEVICE, platform: 'ios', result: 'not-reachable', attempts: 1 } }, 'introduced')
   await ok({ reproduction: { attempts: 3, observed: 1 }, baseline: { ...WEB_BASELINE, attempts: 9 } }, 'introduced')
   await ok({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'android', reason: 'baseline not checked: no main-branch debug build is published' } }, 'undetermined')
   await ok({ baseline: { result: 'not-applicable', origin: 'not-applicable', reason: 'no change under test: exploratory run on staging' } }, 'not-applicable')
-  await ok({ verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 }, baseline: { result: 'reproduced', origin: 'pre-existing', method: 'source', 'main-build': 'origin/main 9b07e3d', attempts: 1, observed: 1 } }, 'pre-existing')
+  await ok({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'ios', 'main-build': 'com.example.app 5.12.0 (409)', restored: true, reason: 'baseline not checked: the main build crashed on launch; PR build reinstalled' } }, 'undetermined')
+  await ok({ verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 }, baseline: { result: 'reproduced', origin: 'pre-existing', method: 'source', platform: 'web', 'main-build': 'origin/main 9b07e3d', attempts: 1, observed: 1 } }, 'pre-existing')
   await ok({ verdict: 'not-a-bug', baseline: undefined })
   await ok({ verdict: 'spec-ambiguity', baseline: undefined, evidence: [], video: undefined })
 })

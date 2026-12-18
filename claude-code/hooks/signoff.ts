@@ -444,11 +444,14 @@ export async function baselineGaps($: EngineInterface, cwd: string, block: Recor
     const need = baselineAttemptsNeeded(num(rep.attempts), num(rep.observed))
     if (!(num(b.attempts) >= need)) gaps.push(`baseline.origin introduced on ${Number.isNaN(num(b.attempts)) ? 'no' : num(b.attempts)} clean attempt(s) on main; seen ${num(rep.observed)}/${num(rep.attempts)} on the change build, it needs at least ${need}, else the origin is undetermined (${BASELINE_REF} §"Attempts on main")`)
   }
+  if (origin !== 'not-applicable' && !['web', 'android', 'ios', 'api'].includes(str(b.platform))) gaps.push(`a baseline that names no platform (baseline.platform: web, android, ios or api), so nobody can tell whether a device was swapped (${BASELINE_REF} §"The record")`)
+  const evidence = Array.isArray(b.evidence) ? b.evidence.filter((x): x is string => typeof x === 'string') : []
+  if ((origin === 'pre-existing' || origin === 'worsened') && b.method !== 'source' && evidence.length === 0) gaps.push(`baseline.origin ${origin} with no capture from the main build (baseline.evidence)`)
   const onDevice = b.platform === 'android' || b.platform === 'ios'
-  if (onDevice && b.method !== 'source' && ['reproduced', 'not-reproduced', 'not-reachable'].includes(result) && b.restored !== true)
+  if (onDevice && b.method !== 'source' && (str(b['main-build']).trim() || ['reproduced', 'not-reproduced', 'not-reachable'].includes(result)) && b.restored !== true)
     gaps.push(`a ${str(b.platform)} baseline that does not confirm the change build was reinstalled and verified afterwards (baseline.restored: true); reinstall the PR build before handing back (${BASELINE_REF} §"The main build")`)
   const at = (p: string) => (p.startsWith('/') ? p : `${cwd}/${p}`)
-  for (const f of Array.isArray(b.evidence) ? b.evidence.filter((x): x is string => typeof x === 'string') : [])
+  for (const f of evidence)
     if (!(await $.fs.stat(at(f)).catch(() => undefined))) gaps.push(`the baseline evidence ${f} does not exist`)
   return gaps
 }

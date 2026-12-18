@@ -24,7 +24,7 @@ const CITERS = [
   ['skills/review/SKILL.md', []],
   ['skills/platform-testing/SKILL.md', ['platform']],
 ];
-const NAMES = { web: /\b(web|environment without the change)\b/i, platform: /\b(device|main-branch debug build)\b/i };
+const NAMES = { web: /\b(on the web|web UI|the main environment|environment without the change)\b/i, platform: /\b(on a device|main-branch debug build|debug build of the main branch)\b/i };
 
 export function run(report) {
   const detail = [];
@@ -39,8 +39,10 @@ export function run(report) {
   for (const [file, sides] of CITERS) {
     if (!existsSync(file)) { detail.push(`${file} is missing`); continue; }
     const text = readFileSync(file, 'utf8');
-    if (!text.includes(name)) detail.push(`${file} does not cite ${name}`);
-    for (const side of sides) if (!NAMES[side].test(text)) detail.push(`${file} does not name the ${side} side of the baseline`);
+    // The side has to be named where the rule is cited, not anywhere in the file.
+    const citing = text.split('\n').filter((l) => l.includes(name)).join('\n');
+    if (!citing) detail.push(`${file} does not cite ${name}`);
+    else for (const side of sides) if (!NAMES[side].test(citing)) detail.push(`${file} cites ${name} without naming its ${side} side`);
   }
   const schema = existsSync(SCHEMA) ? JSON.parse(readFileSync(SCHEMA, 'utf8')) : {};
   const baseline = schema.properties?.baseline?.properties ?? {};

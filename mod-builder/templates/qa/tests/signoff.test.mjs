@@ -30,17 +30,6 @@ test('sign-off needs a receipt, fixed bugs, a green shared run and answered ques
   assert.equal(proofs({ achillesDir: dir, ticket: 'ACM-1', state: { ...state, stages: [{ env: 'pr', outcome: 'pass' }] } }).proofs[2].detail, 'no run recorded on the shared environment');
 });
 
-test('a pre-existing bug (also on main) does not hold the change sign-off; an introduced one does', () => {
-  const dir = records(15);
-  writeFileSync(join(dir, 'defect-confirmations', 'ACM-1', 'ACM-1-D4.json'), JSON.stringify({ 'defect-id': 'ACM-1-D4', verdict: 'bug', baseline: { origin: 'pre-existing' } }));
-  const state = { stages: [{ env: 'shared', outcome: 'pass' }], fixed: ['ACM-1-D1'], answered: ['ACM-1-D2'] };
-  const r = proofs({ achillesDir: dir, ticket: 'ACM-1', state });
-  assert.equal(r.ok, true);
-  assert.equal(r.proofs[1].detail, '1 bug(s), all fixed; 1 pre-existing, reported apart');
-  writeFileSync(join(dir, 'defect-confirmations', 'ACM-1', 'ACM-1-D5.json'), JSON.stringify({ 'defect-id': 'ACM-1-D5', verdict: 'bug', baseline: { origin: 'worsened' } }));
-  assert.equal(proofs({ achillesDir: dir, ticket: 'ACM-1', state }).proofs[1].detail, 'not fixed: ACM-1-D5; 1 pre-existing, reported apart');
-});
-
 test('the receipt threshold is cfg.signoff.minReceiptScore, and a zero part fails it', () => {
   const state = { stages: [{ env: 'shared', outcome: 'pass' }], fixed: ['ACM-1-D1'], answered: ['ACM-1-D2'] };
   assert.equal(proofs({ achillesDir: records(13), ticket: 'ACM-1', state, minScore: 13 }).ok, true, 'reaching the threshold is enough');

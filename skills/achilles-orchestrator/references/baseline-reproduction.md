@@ -18,7 +18,7 @@ A `real-in-source` defect has no live reproduction to repeat, so its baseline is
 
 ## Not applicable: runs without a change
 
-A run that tests no change (an exploratory bug hunt on one environment, a suite repair, a nightly failure, a coverage pass) has no change build and so no main build to compare with. Its defects carry `origin: not-applicable` with the reason (`no change under test: exploratory run on <environment>`). The rule applies again the moment a run is about a change, whatever the workflow.
+A run that tests no change (an exploratory bug hunt on one environment, a suite repair, a nightly failure, a coverage pass) has no change build and so no main build to compare with. Its report says the baseline is not applicable, and a defect a reproducer confirms in it carries `origin: not-applicable` with the reason (`no change under test: exploratory run on <environment>`). The rule applies again the moment a run is about a change, whatever the workflow.
 
 ## The main build
 
@@ -53,12 +53,12 @@ The reproducer's return carries a `baseline` object ([`schemas/subagent-returns/
 | `result` | what happened on main: `reproduced`, `not-reproduced`, `not-reachable` (the steps cannot be taken on main because the change adds the screen, field or endpoint they go through), `not-checked`, `not-applicable` |
 | `origin` | the classification, below |
 | `method` | `live` (the steps on the main build) or `source` (the main branch's code, for `real-in-source`) |
-| `platform` | `web`, `android`, `ios`, `api` (the target the steps ran on) |
+| `platform` | `web`, `android`, `ios`, `api` (the target the steps ran on); required unless the origin is `not-applicable` |
 | `change-build`, `main-build` | the identity of each: URL and commit, or app id, version and build number |
 | `attempts`, `observed` | the counts on main |
-| `restored` | platform only: the change build reinstalled and its identity verified (`true`), or what is left on the device |
+| `restored` | android and ios: `true` once the change build is reinstalled and its identity verified; required whenever a main build was named for a device, also when the baseline then failed |
 | `reason` | required for `undetermined` and `not-applicable`; what the classification rests on otherwise |
-| `evidence` | the captures from the main build (a screenshot, the response), paths that exist |
+| `evidence` | the captures from the main build (a screenshot, the response), paths that exist; at least one for a live `pre-existing` or `worsened` |
 
 | `origin` | When | Reported |
 |---|---|---|

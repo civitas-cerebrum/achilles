@@ -19,6 +19,8 @@ baseline:
   attempts: 4
   observed: 4
   reason: main already drops the date of birth; the PR also moves the address into the birth-month blank
+  evidence:
+    - .achilles/runs/qa-x/repro-d2/main-04-paragraph-3.png
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

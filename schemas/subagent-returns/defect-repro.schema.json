@@ -149,7 +149,7 @@
         },
         "restored": {
           "type": "boolean",
-          "description": "android and ios: the change build reinstalled on the device and its identity verified after the baseline."
+          "description": "android and ios: true once the change build is reinstalled on the device and its identity verified; required whenever a main build is named for a device."
         },
         "reason": {
           "type": "string",
@@ -333,46 +333,106 @@
           }
         },
         {
+          "type": "object",
           "if": {
+            "type": "object",
             "required": [
-              "result",
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "not": {
+                  "const": "not-applicable"
+                }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
               "platform"
             ],
             "properties": {
-              "result": {
-                "enum": [
-                  "reproduced",
-                  "not-reproduced",
-                  "not-reachable"
-                ],
-                "type": "string"
-              },
               "platform": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "platform",
+              "main-build"
+            ],
+            "properties": {
+              "platform": {
+                "type": "string",
                 "enum": [
                   "android",
                   "ios"
-                ],
+                ]
+              },
+              "main-build": {
                 "type": "string"
               },
               "method": {
+                "type": "string",
                 "not": {
                   "const": "source"
                 }
               }
-            },
-            "type": "object"
+            }
           },
           "then": {
+            "type": "object",
             "required": [
               "restored"
             ],
             "properties": {
               "restored": {
-                "const": true,
-                "type": "boolean"
+                "type": "boolean",
+                "const": true
               }
-            },
-            "type": "object"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "origin",
+              "method"
+            ],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "enum": [
+                  "pre-existing",
+                  "worsened"
+                ]
+              },
+              "method": {
+                "type": "string",
+                "const": "live"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "evidence"
+            ],
+            "properties": {
+              "evidence": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
           }
         }
       ]

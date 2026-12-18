@@ -12,6 +12,7 @@ baseline:
   result: reproduced
   origin: pre-existing
   method: source
+  platform: web
   main-build: origin/main 9b07e3d
   attempts: 1
   observed: 1
