@@ -233,6 +233,11 @@ export function beats(t) {
   });
   const cl = closing(t);
   out.push({ kind: 'closing', caption: `${cl.verdict}. Expected: ${cl.expected} Actual: ${cl.actual}`, ms: readingMs(`${cl.expected} ${cl.actual}`, 6000) });
+  // A failing beat is the one to watch: it holds at least as long as the longest other beat of the
+  // video (title, passing or unchecked call, closing) plus 1.5 s.
+  const isBad = b => b.kind === 'call' && ['fail', 'error'].includes(b.state);
+  const longest = Math.max(0, ...out.filter(b => !isBad(b)).map(b => b.ms));
+  for (const b of out) if (isBad(b)) b.ms = Math.max(b.ms, longest + 1500);
   return out;
 }
 

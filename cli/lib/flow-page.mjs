@@ -38,8 +38,10 @@ button:focus-visible,.node:focus-visible{outline:2px solid var(--acc);outline-of
 .spine{display:flex;flex-direction:column;gap:8px}
 .node{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:center;background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--none);border-radius:10px;padding:8px 12px;cursor:pointer;text-align:left;width:100%}
 .node.pass{border-left-color:var(--ok)}.node.fail,.node.error{border-left-color:var(--bad)}
-.node[aria-current=true]{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
-.node.pass[aria-current=true]{border-left-color:var(--ok)}.node.fail[aria-current=true],.node.error[aria-current=true]{border-left-color:var(--bad)}
+/* The selected card's ring takes the call's verdict colour: green passed, red failed or errored, grey unchecked. */
+.node{--ring:var(--none)}.node.pass{--ring:var(--ok)}.node.fail,.node.error{--ring:var(--bad)}
+.node[aria-current=true]{border-color:var(--ring);box-shadow:0 0 0 1px var(--ring)}
+.node:focus-visible{outline-color:var(--ring)}
 .verb{font:600 12px var(--mono);padding:2px 6px;border-radius:5px;background:var(--deep);color:var(--mut)}
 .path{font:13px var(--mono);overflow-wrap:anywhere}
 .st{font:600 13px var(--mono)}

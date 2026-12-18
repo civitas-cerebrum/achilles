@@ -193,13 +193,35 @@ test('captions come from method, path, actor, status and checks; failing beats h
   assert.match(caption(o.calls[0], o), /^Step 1: Client sends GET \/orders: the request failed \(Request timed out after 3s.*\)\. No checks on this call\.$/);
   const b = beats(t);
   assert.deepEqual(b.map(x => x.kind), ['title', 'call', 'call', 'call', 'call', 'call', 'call', 'closing']);
-  assert.ok(b[6].ms >= 6000 && b[6].ms > Math.max(...b.slice(1, 6).map(x => x.ms)), 'the failing beat is the longest call beat');
+  const others = b.filter((x, i) => i !== 6);
+  assert.ok(b[6].ms >= Math.max(...others.map(x => x.ms)) + 1500, 'the failing beat outlasts every other beat by 1.5 s, the closing card included');
+  assert.ok(b[6].ms >= 6000);
   const c = closing(t);
   assert.equal(c.verdict, '✗ Failed · 1 of 10 checks');
   assert.equal(c.expected, 'Step 6 (GET /employees/me/payslips, Employee): items.*.employeeId = 3307 for every element.');
   assert.equal(c.actual, 'items.1.employeeId = 4512.');
   assert.equal(closing(o).verdict, '✓ Passed · 1 check');
   assert.match(closing({ ...o, test: { ...o.test, status: 'timedOut' } }).actual, /ended timedOut outside the recorded API checks/);
+});
+
+test('a failing beat holds at least the longest other beat plus 1.5 s, even when a later passing caption is longer', () => {
+  const t = read(PAYSLIPS);
+  // A short failing call early, then a passing call with a long caption (a long path).
+  const fail = t.calls[5];
+  const checks = Array.from({ length: 12 }, (_, k) => ({ kind: 'field', path: `items.${k}.payrollPeriodDescription`, expected: `period ${k}`, actual: `period ${k}`, pass: true }));
+  const long = { ...t.calls[4], id: 'c7', seq: 7, checks };
+  const o = { ...t, calls: [fail, long] };
+  const b = beats(o);
+  const bad = b.find(x => x.state === 'fail');
+  const rest = b.filter(x => x !== bad);
+  assert.ok(rest.some(x => x.kind === 'call' && x.ms > 8000), 'the passing beat is long');
+  assert.equal(bad.ms, Math.max(...rest.map(x => x.ms)) + 1500);
+  // errored calls count as failing beats too
+  const e = beats(read(ORDERS));
+  assert.ok(e[1].state === 'error' && e[1].ms >= Math.max(...e.filter((x, i) => i !== 1).map(x => x.ms)) + 1500);
+  // nothing failing: lengths follow the captions
+  const pass = beats({ ...t, calls: t.calls.slice(0, 5) });
+  assert.ok(pass.filter(x => x.kind === 'call').every(x => x.ms >= 3000));
 });
 
 test('flow.mmd is a Mermaid sequenceDiagram: one participant per actor and API, the carried values and the failed check as notes', () => {
@@ -246,6 +268,19 @@ test('the page runs without errors in every view, for a failing flow and one wit
       await page.click('#v-flow');
       await page.locator('.node').first().click();
       assert.deepEqual(errors, [], f);
+      // the selected card's ring takes the call's verdict colour
+      const ring = async i => {
+        await page.locator('.node').nth(i).click();
+        return page.locator('.node').nth(i).evaluate(n => { const cs = getComputedStyle(n); return { top: cs.borderTopColor, shadow: cs.boxShadow }; });
+      };
+      const colour = name => page.evaluate(v => { const d = document.createElement('i'); d.style.color = `var(${v})`; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; }, name);
+      const states = read(f).calls.map(callState);
+      for (const [i, st] of states.entries()) {
+        const want = await colour(st === 'pass' ? '--ok' : st === 'none' ? '--none' : '--bad');
+        const got = await ring(i);
+        assert.equal(got.top, want, `${f} call ${i} (${st}) ring`);
+        assert.ok(got.shadow.includes(want), `${f} call ${i} (${st}) ring shadow`);
+      }
       if (f === PAYSLIPS) {
         assert.equal(await page.locator('#badge').textContent(), '✗ Failed · 1 of 10 checks');
         assert.equal(await page.locator('.link .inf').count(), 3, 'three carried values, each labelled');
