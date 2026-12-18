@@ -50,6 +50,8 @@ export function run(report) {
   for (const o of ['introduced', 'worsened', 'goal-not-met', 'pre-existing', 'undetermined', 'not-applicable']) if (!(baseline.origin?.enum ?? []).includes(o)) detail.push(`${SCHEMA}: baseline.origin does not allow ${o}`);
   if (!baseline.restored) detail.push(`${SCHEMA}: baseline has no restored field (the device side's reinstall)`);
   if (!baseline['install-grant']) detail.push(`${SCHEMA}: baseline has no install-grant field (the device side's grant)`);
+  if (!schema.properties?.['cross-platform']?.properties?.checks) detail.push(`${SCHEMA}: no cross-platform record (where else the defect happens)`);
+  if (!/## Other platforms: where else it happens/.test(rule)) detail.push(`${RULE}: the cross-platform section is missing`);
   if (!baseline['main-commit-source'] || !baseline.criterion) detail.push(`${SCHEMA}: baseline has no main-commit-source or criterion field`);
   if (!baseline['main-verified'] || !baseline.drift) detail.push(`${SCHEMA}: baseline has no main-verified or drift field (the proof the main build is main)`);
   report(`baseline-reproduction rule: web and platform how-to, schema origin, ${CITERS.length} citing files`, detail.length === 0, detail);

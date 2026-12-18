@@ -104,6 +104,8 @@ A `bug` or `real-in-source` verdict on a change is not finished until you have r
 - **Platform**: install the main build in place of the change build on the same device, drive the same steps in your own device session (`npx wdio session -s <slug> …`, [`../achilles-orchestrator/references/platform-inspection-protocol.md`](../achilles-orchestrator/references/platform-inspection-protocol.md)), then reinstall the change build and verify its identity before you hand back, also when the baseline failed halfway (`restored`).
 - **`real-in-source`**: read the same lines on the main branch (`git show <main-ref>:<file>`), `method: source`.
 
+**Other platforms.** When the product has other client platforms (web and native apps), check a `bug` on each other platform's main build too (web: staging built from main; a device: that platform's main debug build), same claim and oracle, staging only and within the brief's budget, and return the `cross-platform` record: `platforms`, `own`, `source`, and per other platform `checked`, `not-applicable` (with `checked-how`) or `not-checked` (for a listed `reason-kind`). Rule: [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"Other platforms: where else it happens".
+
 The verdict is about the change build and does not move with the baseline: a defect seen on both builds is still a `bug`, with `origin: pre-existing`. The baseline's captures go under your run directory with the others; the recording of a `bug` stays the change build's reproduction, and a pre-existing defect's main-build screenshot or response is enough evidence of the baseline.
 
 ## The standard defect evidence (your return)
@@ -119,6 +121,7 @@ The block carries:
 - `ticket` (the ticket key under test) and `defect-id` (`<TICKET>-D<n>`, from the brief);
 - `verdict`;
 - `reproduction` (`attempts`, `observed`, `identified-by` for a `bug`: how each failure was confirmed to be this defect, and `varied` when it varied);
+- `cross-platform` (required for `bug`): the product's client platforms and, for each one other than the defect's, its check, as [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"Other platforms: where else it happens" defines it;
 - `baseline` (required for `bug` and `real-in-source`): `result`, `origin`, `method`, `platform`, `change-build`, `main-build`, `main-commit`, `main-commit-date`, `main-commit-source`, `main-verified`, `drift`, `tip-overlap`, `merge-base-build`, `criterion`, `criterion-reading`, `not-the-goal`, `signature-match`, `signature-diff`, `claim-reproduced`, `attempts`, `observed`, `identified-by`, `goal`, `restored` and `install-grant` on a device, `reason`, `evidence`, as [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"The record" defines them;
 - `root-cause`: one entry per layer, `file:line` or why that source was unavailable;
 - `severity`: `level`, one of `critical`, `high`, `medium`, `low`, `info` by the ordered questions of the severity rubric ([`finding-and-ledger-schema.md`](../achilles-orchestrator/references/finding-and-ledger-schema.md) §"Severity rubric (the single authority)"), and the `reason` in a sentence: what is lost, by whom, whether there is a way round. No ranges, no conditions, no other scale;

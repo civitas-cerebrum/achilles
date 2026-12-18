@@ -205,7 +205,7 @@ type Surface = { kind: 'transition' | 'comment' | 'pr'; key: string; branchBound
 export type Confirmation = { ticket?: unknown; 'defect-id'?: unknown; verdict?: unknown; recordedBy?: unknown }
 
 /** The adapter-recorded confirmation of one defect id, or why there is none. */
-export async function confirmationOf($: EngineInterface, top: string, defectId: string): Promise<{ verdict: string; path: string } | { missing: string }> {
+export async function confirmationOf($: EngineInterface, top: string, defectId: string): Promise<{ verdict: string; path: string; record: Record<string, unknown> } | { missing: string }> {
   const ticket = defectId.replace(/-D[0-9]+$/, '')
   const path = `${top}/${CONFIRMATIONS}/${ticket}/${defectId}.json`
   const text = await readText($, path)
@@ -219,7 +219,7 @@ export async function confirmationOf($: EngineInterface, top: string, defectId: 
   } catch {
     return { missing: `${defectId}: the confirmation is not readable JSON` }
   }
-  return { verdict: str(c.verdict), path }
+  return { verdict: str(c.verdict), path, record: c as Record<string, unknown> }
 }
 
 /** The ticket's defect ids its sentinels cite: `[SENTINEL <KEY>-D<n>]` in any spec under the checkout. */
@@ -231,6 +231,21 @@ async function sentinelIds($: EngineInterface, top: string, key: string): Promis
     for (const m of ((await readText($, f)) ?? '').matchAll(re)) ids.add(m[1]!)
   }
   return [...ids]
+}
+
+/** The confirmed bugs a sign-off would report whose other client platforms are not accounted for. */
+async function crossPlatformForSignoff($: EngineInterface, top: string, key: string, surface: Surface): Promise<string[]> {
+  const out: string[] = []
+  const ids = new Set(await sentinelIds($, top, key))
+  if (surface.kind === 'comment' && surface.body && REPORTS_DEFECTS.test(surface.body)) for (const m of surface.body.matchAll(DEFECT_ID)) ids.add(m[1]!)
+  const exists = async (p: string) => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${top}/${p}`).catch(() => undefined))
+  for (const id of ids) {
+    const c = await confirmationOf($, top, id)
+    if ('missing' in c || c.verdict !== 'bug') continue
+    const gaps = await crossPlatformGaps(c.record, exists)
+    if (gaps.length > 0) out.push(`the sentinel [SENTINEL ${id}]: ${gaps.join('; ')}`)
+  }
+  return out
 }
 
 /** What makes a sign-off report defects nobody confirmed: sentinels without a `bug` verdict, a defect-reporting comment with no confirmation at all. */
@@ -266,8 +281,12 @@ export async function judgeFiling($: EngineInterface, text: string, w?: Who): Pr
   for (const id of cited) {
     const c = await confirmationOf($, top, id)
     if ('missing' in c) problems.push(c.missing)
-    else if (c.verdict === 'bug') bug = true
-    else problems.push(`${id}: the reproducer's verdict is \`${c.verdict}\`, not \`bug\``)
+    else if (c.verdict !== 'bug') problems.push(`${id}: the reproducer's verdict is \`${c.verdict}\`, not \`bug\``)
+    else {
+      const gaps = await crossPlatformGaps(c.record, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${top}/${p}`).catch(() => undefined)))
+      if (gaps.length > 0) problems.push(`${id}: ${gaps.join('; ')}; the ticket says where else it happens ("Also reproduced on web (staging main, <commit>): 3/3", or "Android only: not reproduced on web (0/3)") (${BASELINE_REF} §"Other platforms: where else it happens")`)
+      else bug = true
+    }
   }
   if (bug) return {}
   return { deny: `achilles: this defect filing has no independently confirmed bug behind it:\n${problems.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/<ticket>/<defect-id>.json. A defect with another verdict is filed only on the user's decision, from the main session (${CONFIRM_REF}).` }
@@ -288,6 +307,9 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
       return { deny: `achilles: the evidence bundle ${bundle.slice(top.length + 1)} still holds a live credential, so this sign-off would publish it:\n${secrets.map(s => `  - ${s}`).join('\n')}\nRedact each value (keep the field, replace the value with [REDACTED]) or delete the file, record what was removed in the bundle's summary.md under "## Redactions", then sign off again.` }
   }
   const unconfirmed = await unconfirmedForSignoff($, top, key, surface)
+  const unplaced = unconfirmed.length > 0 ? [] : await crossPlatformForSignoff($, top, key, surface)
+  if (unplaced.length > 0)
+    return { deny: `achilles: this sign-off reports defects of a product with other client platforms, and does not say where else they happen:\n${unplaced.map(s => `  - ${s}`).join('\n')}\nMessage the reproducer of each to check the other platforms' main builds (same claim and oracle, staging only, within the brief's budget) and return its cross-platform record: each other platform checked, not applicable with how that was checked, or not checked for a listed reason (${BASELINE_REF} §"Other platforms: where else it happens").` }
   if (unconfirmed.length > 0)
     return { deny: `achilles: this sign-off reports defects that no independent reproducer confirmed:\n${unconfirmed.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/${key}/<defect-id>.json. Sign off once every defect has a recorded verdict; remove the sentinel of any defect whose verdict is not \`bug\` (${CONFIRM_REF}).` }
   const problems: string[] = []
@@ -490,6 +512,56 @@ export function mainProofGaps(b: Record<string, unknown>, origin: string): strin
   return gaps
 }
 
+const CLIENT_PLATFORMS = new Set(['web', 'android', 'ios'])
+/** The reasons a platform of the product may go unchecked: what the brief forbids, or what cannot be had. */
+export const CROSS_PLATFORM_SKIP = new Set(['budget', 'safety', 'build-unavailable', 'environment-unavailable', 'device-unavailable'])
+
+/** What a bug verdict's record of the product's other client platforms lacks: the platform list and where it came from, and for each other platform a check (its main build and proof, counts, the signature on the claim, evidence), not-applicable with how that was checked, or not-checked for a listed reason. */
+export async function crossPlatformGaps(block: Record<string, unknown>, exists: (path: string) => Promise<boolean> = async () => true): Promise<string[]> {
+  if (String(block.verdict) !== 'bug') return []
+  const cp = block['cross-platform'] as Record<string, unknown> | undefined
+  if (!cp || typeof cp !== 'object') return [`no cross-platform record: say which client platforms the product has (web, android, ios) and, for each one other than the defect's, whether the defect reproduces on its main build (cross-platform: platforms, own, source, checks) (${BASELINE_REF} §"Other platforms: where else it happens")`]
+  const gaps: string[] = []
+  const platforms = Array.isArray(cp.platforms) ? cp.platforms.map(String) : []
+  const own = str(cp.own)
+  if (platforms.length === 0 || platforms.some(p => !CLIENT_PLATFORMS.has(p))) gaps.push('cross-platform names no client platforms of the product (platforms: web, android, ios)')
+  else if (!platforms.includes(own)) gaps.push(`cross-platform: own platform ${own} is not in platforms (${platforms.join(', ')})`)
+  if (!str(cp.source).trim()) gaps.push('cross-platform does not say how the platforms were learned (source: the app context, the capabilities files, the brief)')
+  const checks = Array.isArray(cp.checks) ? (cp.checks as Record<string, unknown>[]) : []
+  const seen = new Map<string, number>()
+  for (const c of checks) seen.set(str(c?.platform), (seen.get(str(c?.platform)) ?? 0) + 1)
+  if (seen.has(own)) gaps.push(`cross-platform: own platform ${own} is checked as another platform`)
+  for (const [p, n] of seen) if (n > 1) gaps.push(`cross-platform: ${p} has more than one entry`)
+  for (const p of platforms) if (p !== own && !seen.has(p)) gaps.push(`cross-platform: ${p} has no cross-platform entry (checked, not-applicable with how it was checked, or not-checked for a listed reason)`)
+  for (const c of checks) {
+    if (!c || typeof c !== 'object') continue
+    const p = str(c.platform)
+    const status = str(c.status)
+    if (status === 'checked') {
+      const build = (c.build ?? {}) as Record<string, unknown>
+      const src = (build.source ?? {}) as Record<string, unknown>
+      if (!str(build.id).trim() || !['embedded', 'ci-metadata', 'deployment-record', 'local-build'].includes(str(src.kind)) || !str(src.ref).trim()) gaps.push(`${p}: the build does not say where its commit or version was read (build: id, source: kind, ref, as main-commit-source)`)
+      const a = typeof c.attempts === 'number' ? c.attempts : 0
+      const o = typeof c.observed === 'number' ? c.observed : Number.NaN
+      if (!(a >= 1)) gaps.push(`${p}: no attempts`)
+      else if (!(o >= 0) || o > a) gaps.push(`${p}: observed ${String(c.observed)} of ${a} attempts`)
+      const sig = str(c['signature-match'])
+      if (!['full', 'partial', 'none'].includes(sig)) gaps.push(`${p}: no signature-match (full, partial or none, on the claim and its oracle)`)
+      else if (sig === 'none' && o > 0) gaps.push(`${p}: signature-match none, yet observed ${o}: what failed there is not this defect`)
+      const ev = Array.isArray(c.evidence) ? c.evidence.filter((x): x is string => typeof x === 'string') : []
+      if (ev.length === 0) gaps.push(`${p}: no evidence from that platform's build`)
+      for (const f of ev) if (!(await exists(f))) gaps.push(`${p}: the evidence ${f} does not exist`)
+    } else if (status === 'not-applicable') {
+      if (!str(c.reason).trim() || !str(c['checked-how']).trim()) gaps.push(`${p}: not-applicable without how it was checked (reason and checked-how: the feature is absent there, and where that was seen)`)
+    } else if (status === 'not-checked') {
+      const kind = str(c['reason-kind'])
+      if (!CROSS_PLATFORM_SKIP.has(kind)) gaps.push(`${p}: not-checked for "${kind}", which is not a listed reason (${[...CROSS_PLATFORM_SKIP].join(', ')})`)
+      else if (!str(c.reason).trim()) gaps.push(`${p}: not-checked with no reason`)
+    } else gaps.push(`${p}: status "${status}" is not checked, not-applicable or not-checked`)
+  }
+  return gaps
+}
+
 /** Attempts on main a clean baseline needs: as many as on the change build, or, for a defect seen only some of the time, enough to expect it three times at that rate. */
 export function baselineAttemptsNeeded(attempts: number, observed: number): number {
   if (!(attempts > 0) || !(observed > 0)) return 0
@@ -579,6 +651,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const blocks = confirmationBlocks(`${e.answer}\n${report ?? ''}`)
   const top = await checkoutRoot($, cwd)
   const refused: string[] = []
+  const incomplete: string[] = []
   const optedOut = await videoOptedOut($, { agentId: w.expert.agentId, run: w.run, brief: w.expert.brief ? under(cwd, w.expert.brief) : undefined })
   let gaps: string[] = []
   for (const block of blocks) {
@@ -596,8 +669,12 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
       const text = `${JSON.stringify(record, null, 2)}\n`
       await $.fs.write(path, text)
       await writeReceiptHash($, path, hashText(text))
+      // Where else it happens is a separate axis: the confirmation stands, and sign-off and filing wait for the record.
+      const cross = await crossPlatformGaps(block, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).catch(() => undefined)))
+      if (cross.length > 0) incomplete.push(...cross.map(g => `${id}: ${g}`))
     }
   }
+  if (incomplete.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect without saying where else it happens:\n- ${incomplete.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the same reproducer returns its cross-platform record (${BASELINE_REF} §"Other platforms: where else it happens").`)
   if (blocks.length === 0) refused.push('its return carries no defect-repro JSON block (defect-id, verdict)')
   if (refused.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} handed back a confirmation the adapter could not record:\n- ${refused.join('\n- ')}\nThe defect stays unconfirmed; message this reproducer with the gap quoted so it completes its report, and dispatch a fresh one only if that answer is still incomplete (${CONFIRM_REF}).`)
 }

@@ -54,6 +54,10 @@ baseline:
     brief: .achilles/runs/qa-x/briefs/repro-d2.md
     line: "Main build: you may install the main debug build in place of the PR build on this device, then reinstall the PR build."
     granted-by: the user, in the delegate context
+cross-platform:
+  platforms: [android]
+  own: android
+  source: "tests/platform/docs/app-context.md: the product ships an android app only"
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

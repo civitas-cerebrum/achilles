@@ -42,6 +42,7 @@ Each defect is placed by its origin, the baseline on the main build ([`../baseli
 
 - **`introduced`, `worsened` and `goal-not-met`**: the ticket's defects. They are part of its verdict; a `worsened` one names the part that already exists on main, a `goal-not-met` one the criterion or ticket goal it misses.
 - **`pre-existing`**: listed apart as existing issues, each worded "also on main (<main build>): not introduced by this change", and they do not change the ticket's verdict. A criterion the change was meant to satisfy that fails on both builds is still a failed criterion.
+- **Other platforms**: every defect of a product with more than one client carries one line per other platform from its cross-platform record ("Also reproduced on web (staging main, <commit>): 3/3", "Android only: not reproduced on web: 0/3"), and a cause read from it is worded as a hypothesis ([`../baseline-reproduction.md`](../baseline-reproduction.md) §"Other platforms: where else it happens").
 - **`undetermined`**: with the ticket's defects, labelled `baseline not checked: <reason>`, and the verdict says their origin is open.
 
 ### Posting to the tracker

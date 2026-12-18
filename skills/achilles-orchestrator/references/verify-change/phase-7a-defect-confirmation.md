@@ -70,8 +70,9 @@ Each brief carries:
    more budget than the brief grants returns `blocked` and says how much.
 7. **The suspect script** the walk left for this suspicion (`tests/e2e/inspect/<ticket>/suspect-<n>.spec.ts`, phase 6 §6f) and the command that runs it. It shows how to trigger the claim; it does not decide it. A suspicion without a script is reproduced by hand.
 8. **The main build** for the baseline ([`../baseline-reproduction.md`](../baseline-reproduction.md)): on the web the URL of the environment without the change and the commit it serves; on a device the main-branch debug build (its path or CI artifact, app id and build number), the change build to reinstall afterwards, and the grant for a main baseline on that device (any main-branch build, tip or merge-base, as many swaps as the baseline needs, and the reinstall), on a line of its own that names who granted it (the reproducer returns it as `install-grant`); the reproducer still proves the build is main and records its drift before using it, and for a defect seen on main names the criterion it maps to; for source, the main ref. When none can be had, the brief says so and why, and the reproducer returns `baseline not checked` with that reason.
-9. **The defect id** `<TICKET>-D<n>`, which the sentinel, the audit and any filed ticket cite.
-10. **The return schema** `schemas/subagent-returns/defect-repro.schema.json`.
+9. **The product's client platforms** (web, android, ios, from the app context, the capabilities files or the user) and, for each other than the defect's, where its main build is: the staging URL built from main, or the platform's main debug build and device, with the budget that applies there ([`../baseline-reproduction.md`](../baseline-reproduction.md) §"Other platforms: where else it happens").
+10. **The defect id** `<TICKET>-D<n>`, which the sentinel, the audit and any filed ticket cite.
+11. **The return schema** `schemas/subagent-returns/defect-repro.schema.json`.
 
 ## The verdicts
 
@@ -132,7 +133,7 @@ session, which the harness never binds; the ticket records that decision.
 A doc-writer consolidates the recorded confirmations (and the reproducers' reports they point to)
 into one file per ticket:
 
-1. A verdict table: id, ticket and AC, verdict, origin (`introduced`, `worsened`, `goal-not-met`, `pre-existing`, `undetermined: <reason>`), severity, one line.
+1. A verdict table: id, ticket and AC, verdict, origin (`introduced`, `worsened`, `goal-not-met`, `pre-existing`, `undetermined: <reason>`), other platforms (one line each: reproduced n/m, not reproduced, not applicable, not checked), severity, one line.
 2. One section per defect: the evidence, the root cause with `file:line`, the reproduction
    steps as the reproducer wrote them, and the baseline (main build, counts, origin).
 3. The source versions read (commit or image build date), and the total budget spent.

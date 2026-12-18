@@ -49,6 +49,10 @@ baseline:
     - .achilles/runs/qa-x/repro-d2/main-04-paragraph-3.png
   identified-by: the same misplaced address in paragraph 3 on main, same screen text
   signature-match: full
+cross-platform:
+  platforms: [web]
+  own: web
+  source: tests/e2e/docs/app-context.md describes a web application with no native clients
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

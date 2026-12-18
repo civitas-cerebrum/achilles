@@ -1375,6 +1375,257 @@
         }
       ]
     },
+    "cross-platform": {
+      "type": "object",
+      "required": [
+        "platforms",
+        "own",
+        "source"
+      ],
+      "properties": {
+        "platforms": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "web",
+              "android",
+              "ios"
+            ]
+          },
+          "description": "The product's client platforms."
+        },
+        "own": {
+          "type": "string",
+          "enum": [
+            "web",
+            "android",
+            "ios"
+          ],
+          "description": "The platform the defect was found on."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How the platform list was learned: the app context, the capabilities files, the brief."
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "platform",
+              "status"
+            ],
+            "properties": {
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "web",
+                  "android",
+                  "ios"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "checked",
+                  "not-applicable",
+                  "not-checked"
+                ]
+              },
+              "build": {
+                "type": "object",
+                "required": [
+                  "id",
+                  "source"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The commit or version of that platform's main build."
+                  },
+                  "source": {
+                    "type": "object",
+                    "required": [
+                      "kind",
+                      "ref"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "embedded",
+                          "ci-metadata",
+                          "deployment-record",
+                          "local-build"
+                        ]
+                      },
+                      "ref": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              },
+              "attempts": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "observed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "signature-match": {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "partial",
+                  "none"
+                ]
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              },
+              "checked-how": {
+                "type": "string",
+                "minLength": 1,
+                "description": "not-applicable: where the feature's absence on that platform was seen."
+              },
+              "reason-kind": {
+                "type": "string",
+                "enum": [
+                  "budget",
+                  "safety",
+                  "build-unavailable",
+                  "environment-unavailable",
+                  "device-unavailable"
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "type": "object",
+                "if": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "checked"
+                    }
+                  }
+                },
+                "then": {
+                  "type": "object",
+                  "required": [
+                    "build",
+                    "attempts",
+                    "observed",
+                    "signature-match",
+                    "evidence"
+                  ],
+                  "properties": {
+                    "build": {
+                      "type": "object"
+                    },
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "observed": {
+                      "type": "integer"
+                    },
+                    "signature-match": {
+                      "type": "string"
+                    },
+                    "evidence": {
+                      "type": "array",
+                      "minItems": 1
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "if": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "not-applicable"
+                    }
+                  }
+                },
+                "then": {
+                  "type": "object",
+                  "required": [
+                    "reason",
+                    "checked-how"
+                  ],
+                  "properties": {
+                    "reason": {
+                      "type": "string"
+                    },
+                    "checked-how": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "if": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "not-checked"
+                    }
+                  }
+                },
+                "then": {
+                  "type": "object",
+                  "required": [
+                    "reason-kind",
+                    "reason"
+                  ],
+                  "properties": {
+                    "reason-kind": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "description": "One entry per platform other than own."
+        }
+      },
+      "description": "Where else the defect happens: the same claim checked on each other client platform's main build. A separate axis from the baseline origin. Rule: skills/achilles-orchestrator/references/baseline-reproduction.md §\"Other platforms: where else it happens\"."
+    },
     "root-cause": {
       "type": "array",
       "minItems": 1,
@@ -1667,6 +1918,32 @@
         ],
         "properties": {
           "baseline": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "if": {
+        "type": "object",
+        "required": [
+          "verdict"
+        ],
+        "properties": {
+          "verdict": {
+            "type": "string",
+            "const": "bug"
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "required": [
+          "cross-platform"
+        ],
+        "properties": {
+          "cross-platform": {
             "type": "object"
           }
         }

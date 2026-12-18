@@ -9,6 +9,10 @@ reproduction:
   attempts: 2
   observed: 0
   identified-by: the saved paragraph 3 shows the address in the birth-month blank, the claimed signature
+cross-platform:
+  platforms: [web]
+  own: web
+  source: tests/e2e/docs/app-context.md describes a web application with no native clients
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

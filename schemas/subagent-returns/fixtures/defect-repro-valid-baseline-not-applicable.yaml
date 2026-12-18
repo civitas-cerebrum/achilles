@@ -15,6 +15,10 @@ baseline:
   origin: not-applicable
   platform: web
   reason: "no change under test: exploratory run on the staging environment"
+cross-platform:
+  platforms: [web]
+  own: web
+  source: tests/e2e/docs/app-context.md describes a web application with no native clients
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

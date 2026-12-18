@@ -16,6 +16,10 @@ baseline:
   platform: web
   change-build: https://pr-1234.preview.example.test (commit 4f2a9c1)
   reason: "baseline not checked: no main environment holds the template feature's test data, and the reproduction writes data, so production is ruled out"
+cross-platform:
+  platforms: [web]
+  own: web
+  source: tests/e2e/docs/app-context.md describes a web application with no native clients
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

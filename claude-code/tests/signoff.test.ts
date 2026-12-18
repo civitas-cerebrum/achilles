@@ -1,7 +1,7 @@
 import type { Engine as EngineInterface } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { baselineAttemptsNeeded, baselineGaps, receiptProblems, videoOptOut } from '../hooks/signoff'
+import { baselineAttemptsNeeded, baselineGaps, crossPlatformGaps, receiptProblems, videoOptOut } from '../hooks/signoff'
 import { ROOT, START, ended, engine, notes, spawnExpert, startRun, type Harness } from './harness'
 
 // Converted from the 0.2.x specs 69 (adversarial-verification receipt) and 70 (evidence bundle and
@@ -211,7 +211,9 @@ const TIP = { against: '2c4e8a1', files: ['src/app/save/save-step.component.html
 const MAIN_PROOF = { 'tip-overlap': TIP, 'main-commit': '9b07e3d', 'main-commit-date': '2026-12-10', 'main-commit-source': { kind: 'embedded', ref: 'the version endpoint, field commit' }, 'main-verified': { command: 'git merge-base --is-ancestor 9b07e3d origin/main', exit: 0, against: '2c4e8a1' }, drift: DRIFT_NONE }
 const GRANT = { brief: '.achilles/runs/x/briefs/grant.md', line: 'Main build: you may install the main debug build on this device, then reinstall the PR build.', 'granted-by': 'the user, in the delegate context' }
 const WEB_BASELINE = { result: 'not-reproduced', origin: 'introduced', method: 'live', platform: 'web', 'change-build': 'https://pr-1.preview.test (4f2a9c1)', 'main-build': 'https://main.preview.test (9b07e3d)', ...MAIN_PROOF, attempts: 4, observed: 0 }
-const BUG = { ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4, 'identified-by': 'paragraph 3 shows the address in the birth-month blank' }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4', baseline: WEB_BASELINE }
+/** Where else the defect happens: a web-only product checks no other platform. */
+const SINGLE = { platforms: ['web'], own: 'web', source: 'tests/e2e/docs/app-context.md: a web application, no native clients' }
+const BUG = { 'cross-platform': SINGLE, ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4, 'identified-by': 'paragraph 3 shows the address in the birth-month blank' }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4', baseline: WEB_BASELINE }
 /** The run searches the tracker, as the duplicate check before a defect filing needs. */
 const searched = ($: EngineInterface, agentId: string) => $.tool.call({ tool: 'mcp__atlassian__searchJiraIssuesUsingJql', agentId, jql: 'parent = ABC-1 OR (issuetype in (Bug, Rework) AND text ~ "wrong blank")' } as never)
 const file = (agentId: string, fields: Record<string, unknown>, tool = 'mcp__atlassian__createJiraIssue') => ({ tool, agentId, projectKey: 'ABC', ...fields })
@@ -628,4 +630,63 @@ test('baselineGaps, called directly: goal not met, the main build proven and clo
   // 6. A device swap names its grant.
   await one({ ...DEVICE, 'install-grant': undefined }, 'names no grant for the install')
   expect((await gaps({ ...DEVICE, method: 'source' })).join('\n')).not.toContain('install-grant')
+})
+
+// Cross-platform: a defect of a product with other client platforms is also checked on their main builds.
+const WEB_CHECK = { platform: 'web', status: 'checked', build: { id: 'staging, main 9b07e3d', source: { kind: 'deployment-record', ref: 'staging deployment history, entry 412' } }, attempts: 3, observed: 3, 'signature-match': 'full', evidence: ['.achilles/runs/x/repro/web-04.png'] }
+const MULTI = { platforms: ['android', 'web', 'ios'], own: 'android', source: 'tests/capabilities/*.json and app-context.md', checks: [WEB_CHECK, { platform: 'ios', status: 'not-checked', 'reason-kind': 'build-unavailable', reason: 'no iOS main build is published to CI' }] }
+
+test('crossPlatformGaps, called directly: every other platform of the product is checked, not applicable with how it was checked, or not checked for a listed reason', async () => {
+  const exists = async (p: string) => p === '.achilles/runs/x/repro/web-04.png'
+  const gaps = (cp: unknown, extra: Record<string, unknown> = {}) => crossPlatformGaps({ ...BUG, ...extra, 'cross-platform': cp }, exists)
+  const one = async (cp: unknown, needle: string) => expect((await gaps(cp)).join('\n')).toContain(needle)
+
+  expect(await gaps(SINGLE)).toEqual([])
+  expect(await gaps(MULTI)).toEqual([])
+  expect(await gaps(undefined, { verdict: 'not-a-bug' })).toEqual([])
+  expect(await gaps({ ...MULTI, checks: [WEB_CHECK, { platform: 'ios', status: 'not-applicable', reason: 'the iOS app has no saved cards screen', 'checked-how': 'app-context.md lists no saved cards screen for ios; the ios repository has no such page' }] })).toEqual([])
+
+  await one(undefined, 'no cross-platform record')
+  await one({ ...MULTI, platforms: undefined }, "names no client platforms of the product")
+  await one({ ...MULTI, own: 'web' }, 'own platform web is checked as another platform')
+  await one({ ...MULTI, own: 'macos' }, 'own platform macos is not in platforms')
+  await one({ ...MULTI, source: '' }, 'does not say how the platforms were learned')
+  await one({ ...MULTI, checks: [WEB_CHECK] }, 'ios has no cross-platform entry')
+  // A check: the build and its proof, counts, the signature on the claim, evidence that exists.
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, build: { id: 'staging' } }, MULTI.checks[1]] }, 'web: the build does not say where its commit or version was read')
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, attempts: 0 }, MULTI.checks[1]] }, 'web: no attempts')
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, observed: 4 }, MULTI.checks[1]] }, 'web: observed 4 of 3 attempts')
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, 'signature-match': undefined }, MULTI.checks[1]] }, 'web: no signature-match')
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, 'signature-match': 'none', observed: 3 }, MULTI.checks[1]] }, 'web: signature-match none, yet observed 3')
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, evidence: [] }, MULTI.checks[1]] }, 'web: no evidence')
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, evidence: ['gone.png'] }, MULTI.checks[1]] }, 'web: the evidence gone.png does not exist')
+  // Not applicable needs how it was checked; not checked needs a listed reason.
+  await one({ ...MULTI, checks: [WEB_CHECK, { platform: 'ios', status: 'not-applicable', reason: 'no such screen' }] }, 'ios: not-applicable without how it was checked')
+  await one({ ...MULTI, checks: [WEB_CHECK, { platform: 'ios', status: 'not-checked', 'reason-kind': 'no time', reason: 'later' }] }, 'ios: not-checked for "no time"')
+  await one({ ...MULTI, checks: [WEB_CHECK, { platform: 'ios', status: 'not-checked', 'reason-kind': 'budget' }] }, 'ios: not-checked with no reason')
+  await one({ ...MULTI, checks: [WEB_CHECK, WEB_CHECK, MULTI.checks[1]] }, 'web has more than one entry')
+})
+
+test('a confirmed bug with no cross-platform record is recorded with a note; sign-off and filing are refused until the reproducer completes it', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  bundle(h, 'abc-1-widget-toggle-20260812-150715')
+  h.write(`${ROOT}/.achilles/runs/x/repro/web-04.png`, 'png')
+  h.write(`${ROOT}/tests/widget.spec.ts`, "test('TC-2 · [SENTINEL ABC-1-D1] the address sits in its blank @known-defect', () => {})")
+  await searched($, orchestrator)
+
+  await reproduce($, h, orchestrator, { ...BUG, 'cross-platform': undefined })
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(true)
+  expect(notes(session, orchestrator).join('\n')).toContain('no cross-platform record')
+  const signoff = await $.tool.call(tracker(orchestrator, 'Done') as never)
+  expect(signoff.deny).toContain('[SENTINEL ABC-1-D1]: no cross-platform record')
+  const filing = await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 address in the wrong blank' }) as never)
+  expect(filing.deny).toContain('ABC-1-D1: no cross-platform record')
+
+  // The same reproducer completes its report: a multi-platform record with each other platform accounted for.
+  await reproduce($, h, orchestrator, { ...BUG, 'cross-platform': MULTI })
+  expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`) ?? '{}')['cross-platform'].checks[0].observed).toBe(3)
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
+  expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 address in the wrong blank' }) as never)).deny).toBeUndefined()
 })

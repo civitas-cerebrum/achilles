@@ -132,6 +132,28 @@ The reproducer's return carries a `baseline` object ([`schemas/subagent-returns/
 
 A `pre-existing` defect read against a `change-goal` criterion is refused.
 
+## Other platforms: where else it happens
+
+The baseline answers *did the change cause it*. A product with more than one client (a web app and native apps over the same backend) raises a second question the ticket reader needs: *where else does it happen*. When the product has other client platforms, a confirmed `bug` is also checked on each other platform's main build, with the same claim and oracle. This is a separate axis: it never changes the verdict or the origin.
+
+**Which platforms the product has.** From the project's app context (`tests/e2e/docs/app-context.md`, `tests/platform/docs/app-context.md`), the capabilities files (`tests/capabilities/*.json`, their `platformName`), the page repository's per-platform selectors, and a `platforms` line in the brief. Record the list as `platforms`, the defect's own platform as `own`, and where the list came from as `source`. A product with one client records that one platform and checks nothing else.
+
+**The other platforms' main builds.** On the web, the environment built from main (staging, or the main preview), proven as a main build is (`deployment-record`, `embedded`); on a device, that platform's main-branch debug build, installed under the brief's main-baseline grant and followed by the reinstall of whatever was on the device. Run the same steps as close as the platform allows, as many times as on the change build, and match on the claim, not the title (`signature-match`, §"Is it this defect?").
+
+**Safety on every platform.** The rules of the main build hold on each one: staging or another non-production environment only, never production for a flow that writes; an order, payment or other metered action only within the brief's budget; a device only with the grant. A platform that cannot be checked within those rules is `not-checked` with that reason.
+
+**The record** (`cross-platform` in the return): `platforms`, `own`, `source`, and `checks`, one entry per other platform:
+
+| `status` | Needs |
+|---|---|
+| `checked` | `build` (`id`: the commit or version, and `source`: `kind` and `ref` as in `main-commit-source`), `attempts`, `observed`, `signature-match`, `evidence` (paths that exist) |
+| `not-applicable` | `reason` (the feature does not exist on that platform) and `checked-how` (where that was seen: the app context, that platform's page repository, the app itself) |
+| `not-checked` | `reason-kind`, one of `budget`, `safety`, `build-unavailable`, `environment-unavailable`, `device-unavailable`, and the `reason` in a sentence |
+
+**What it tells the ticket.** One line per other platform, from the record: "Also reproduced on web (staging main, <commit>): 3/3", or "Android only: not reproduced on web (staging main, <commit>): 0/3", or "Not checked on iOS: no iOS main build is published". Seen on every platform suggests a shared cause (the backend, an API, shared data); seen on one suggests that client. Write that as a hypothesis ("likely a shared, backend-side cause"), never as a finding: where a defect shows is evidence about its cause, not a root cause.
+
+A confirmed `bug` without its cross-platform record is recorded with a note; the harness refuses its sign-off and its filing until the reproducer returns the record ([`docs/harness/claude-code.md`](../../../docs/harness/claude-code.md), hook 3).
+
 ## Where it is reported
 
 [`verify-change/reporting.md`](verify-change/reporting.md) §"9c. Reporting" (the defect list and the existing-issues list), §"9d. Filing the defects" (a pre-existing defect is a standalone bug, never a rework sub-task of the ticket), the defect audit ([`verify-change/phase-7a-defect-confirmation.md`](verify-change/phase-7a-defect-confirmation.md) §"The audit: `docs/evidence/<ticket>/defect-audit.md`"), and the ticket text ([`../../bug-report/SKILL.md`](../../bug-report/SKILL.md) §"Step 0: a confirmed verdict, or no ticket"). A reviewer refuses a defect classified without a baseline ([`../../review/SKILL.md`](../../review/SKILL.md) §"Mode 4: adversarial probe (verify-change)"), and the harness refuses to record such a confirmation ([`docs/harness/claude-code.md`](../../../docs/harness/claude-code.md), hook 3).

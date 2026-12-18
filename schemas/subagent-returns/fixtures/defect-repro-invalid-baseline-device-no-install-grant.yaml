@@ -45,6 +45,10 @@ baseline:
   observed: 0
   restored: true
   reason: the main build saves every field in its own blank; PR build 51203 reinstalled and verified
+cross-platform:
+  platforms: [android]
+  own: android
+  source: "tests/platform/docs/app-context.md: the product ships an android app only"
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10
