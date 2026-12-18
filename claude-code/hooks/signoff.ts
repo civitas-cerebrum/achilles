@@ -31,7 +31,7 @@ import { commands, nestedCommand } from './shell'
 // advises when the receipt or the evidence bundle for that ticket is missing, incomplete or older
 // than the newest spec. The refusals: a bundle whose HAR or console log still holds a live
 // credential, on every sign-off surface, because a published credential cannot be unpublished; a
-// bundle whose evidence videos all end on a closing card that states no run verdict (closing.verdict in
+// bundle holding an evidence video that ends on a closing card that states no run verdict (closing.verdict in
 // the manifest beside the MP4), since its reader would have to compare Expected and Actual; and
 // a defect that reaches the tracker without an independent confirmation. A reproducer's verdict (the
 // standard defect evidence, its defect-repro JSON block) is recorded by the adapter at the
@@ -305,9 +305,9 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
     // captioned copy (recording.mp4 next to recording.captioned.mp4) is the forensic original, not the evidence video
     const { mp4s } = await bundleArtifacts($, bundle)
     const cited = mp4s.filter(f => !(/\.captioned\.mp4$/i.test(f) ? false : mp4s.includes(f.replace(/\.mp4$/i, '.captioned.mp4'))))
-    const verdicts = await Promise.all(cited.map(f => videoVerdictProblem($, f, f.slice(top.length + 1))))
-    if (cited.length > 0 && verdicts.every(Boolean))
-      return { deny: `achilles: the evidence bundle ${bundle.slice(top.length + 1)} has no evidence video whose closing card states the run's verdict, so this sign-off would publish a video that leaves its reader to compare Expected and Actual:\n${verdicts.map(s => `  - ${s}`).join('\n')}\nThen sign off again.` }
+    const verdicts = (await Promise.all(cited.map(f => videoVerdictProblem($, f, f.slice(top.length + 1))))).filter((s): s is string => Boolean(s))
+    if (verdicts.length > 0)
+      return { deny: `achilles: the evidence bundle ${bundle.slice(top.length + 1)} holds an evidence video whose closing card does not state the run's verdict, so this sign-off would publish a video that leaves its reader to compare Expected and Actual:\n${verdicts.map(s => `  - ${s}`).join('\n')}\nThen sign off again.` }
   }
   const unconfirmed = await unconfirmedForSignoff($, top, key, surface)
   if (unconfirmed.length > 0)

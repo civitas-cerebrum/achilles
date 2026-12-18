@@ -421,7 +421,7 @@ test('a sign-off whose bundle video ends on a closing card with no verdict is re
   // an older video.json, from before the verdict
   h.write(`${EVI}/${dir}/video.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a' } }))
   const refused = (await $.tool.call(tracker(orchestrator, 'Done') as never)).deny
-  expect(refused).toContain("has no evidence video whose closing card states the run's verdict")
+  expect(refused).toContain("holds an evidence video whose closing card does not state the run's verdict")
   expect(refused).toContain('video.mp4 ends on a closing card with no verdict (video.json has no closing.verdict)')
   expect(refused).toContain('npx --no-install achilles-caption')
   // the same on a verdict-shaped comment
@@ -435,6 +435,11 @@ test('a sign-off whose bundle video ends on a closing card with no verdict is re
   h.write(`${EVI}/${dir}/recording.captioned.mp4`, 'mp4')
   h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'failed' } }))
   expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
+  // one good video does not carry another without a verdict: each cited video states its own
+  h.write(`${EVI}/${dir}/extra.mp4`, 'mp4')
+  h.write(`${EVI}/${dir}/extra.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a' } }))
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('extra.mp4 ends on a closing card with no verdict')
+  h.files.delete(`${EVI}/${dir}/extra.mp4`)
   // a verdict that is not one: refused
   h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'ok' } }))
   expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('closing.verdict "ok" in recording.captions.json is not one of')

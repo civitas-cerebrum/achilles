@@ -133,3 +133,23 @@ test('the documented captioned fixture writes closing.verdict from testInfo.stat
   assert.equal(none.c.closing.verdict, undefined);
   assert.match(captionTrack.evidenceProblems(none.c).join('\n'), /closing\/verdict is missing/);
 });
+
+test('the sign-off hook knows the same verdicts as the tools', () => {
+  const hook = readFileSync(new URL('../../claude-code/hooks/signoff.ts', import.meta.url), 'utf8');
+  const list = /const VIDEO_VERDICTS = \[([^\]]*)\]/.exec(hook)?.[1];
+  assert(list, 'signoff.ts lists VIDEO_VERDICTS');
+  assert.deepEqual(list.split(',').map((x) => x.trim().replace(/^'|'$/g, '')), VERDICTS);
+  const schema = JSON.parse(readFileSync(new URL('../../schemas/caption-track.schema.json', import.meta.url), 'utf8'));
+  assert.deepEqual(schema.properties.closing.properties.verdict.enum, VERDICTS);
+});
+
+test('a two-line verdict (DEFECT REPRODUCED on a phone) is counted as two lines when the card\'s text is sized', () => {
+  const size = { width: 1080, height: 2400 };
+  const long = 'word '.repeat(50).trim();
+  const fs = (verdict) => {
+    const { cues } = captionTrack.layoutCues({ title: 't', steps: [{ caption: 'a', atMs: 0 }], closing: { expected: long, actual: long, ...(verdict ? { verdict } : {}) } }, 10000);
+    return captionTrack.closingFontSize(cues.at(-1), size, captionTrack.bandFor(cues, size));
+  };
+  assert.ok(fs('passed') <= fs(undefined));
+  assert.ok(fs('reproduced') <= fs('passed'), `${fs('reproduced')} <= ${fs('passed')}`);
+});

@@ -93,8 +93,8 @@ defect video, and any recording made outside a spec (an `adb shell screenrecord`
 - **No recorded outcome, no verdict.** A card with no `closing.verdict` shows Expected and Actual with no verdict
   line, never a guessed one, and it is not evidence: `achilles-caption` fails its `verdictShown` check (exit 1, the
   file still written; `--check` on the captions exits 1), `achilles-watch --check` refuses a closing card with no
-  verdict and a watcher whose `captionAsRead` leaves the verdict out, and the sign-off hook refuses a bundle whose
-  evidence videos all lack one, and a defect confirmation whose video lacks one or does not show the defect
+  verdict and a watcher whose `captionAsRead` leaves the verdict out, and the sign-off hook refuses a bundle holding
+  an evidence video without one, and a defect confirmation whose video lacks one or does not show the defect
   reproduced.
 - **A recording made outside a spec** (adb, `playwright-cli`, a screen capture) is captioned through
   `achilles-caption` before it is cited: a captions file with its steps' start times and a `closing` with the

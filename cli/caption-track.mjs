@@ -321,8 +321,10 @@ export function closingFontSize(q, size, band) {
     // bold glyphs average about 0.6 em; each label line is about half a line of text; one blank line between the two
     const perLine = Math.max(8, Math.floor((size.width - 2 * side) / (f * 0.6)));
     const lines = [exp ?? '', act ?? ''].reduce((n, t) => n + t.split('\n').reduce((m, l) => m + Math.max(1, Math.ceil(l.length / perLine)), 0), 0);
-    // the verdict line, at VERDICT_SCALE, and the blank line under it
-    const head = q.verdict ? (VERDICT_SCALE + 1) * f * 1.25 : 0;
+    // the verdict, at VERDICT_SCALE, as it wraps (the mark about two characters wide), and the blank line under it
+    const v = verdictLine(q.verdict);
+    const perVerdictLine = Math.max(4, Math.floor((size.width - 2 * side) / (f * VERDICT_SCALE * 0.6)));
+    const head = v ? (Math.ceil((v.words.length + 2) / perVerdictLine) * VERDICT_SCALE + 1) * f * 1.25 : 0;
     return (lines + 2) * f * 1.25 + head;
   };
   while (fs > 12 && tall(fs) > 0.9 * H) fs = Math.floor(fs * 0.95);

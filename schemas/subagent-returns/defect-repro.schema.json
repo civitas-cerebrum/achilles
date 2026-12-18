@@ -158,7 +158,7 @@
     "video": {
       "type": "string",
       "pattern": "(\\.mp4$|^skipped$)",
-      "description": "The captioned reproduction MP4 (H.264, at least 1280x720, one caption per reproduction step), recorded with `npx achilles-video`; required for every bug, whatever its surface (a defect off the screen shows its request and response on the evidence page). The literal `skipped` only under the evidence-video opt-out, with `video-skipped` saying so."
+      "description": "The captioned reproduction MP4 (H.264, at least 1280x720, one caption per reproduction step), recorded with `npx achilles-video` (or a recording captioned with `npx achilles-caption`), its manifest beside it (`<name>.json` or `<base>.captions.json`) recording the closing card's verdict, `reproduced` for a bug; required for every bug, whatever its surface (a defect off the screen shows its request and response on the evidence page). The literal `skipped` only under the evidence-video opt-out, with `video-skipped` saying so."
     },
     "video-skipped": {
       "type": "string",
