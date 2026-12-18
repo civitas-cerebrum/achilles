@@ -225,6 +225,31 @@ export function toVtt(cues) {
  * an escape. Those three become look-alikes (U+FF5B, U+FF5D, U+29F5) in the picture only; the .vtt sidecar keeps
  * the text as written.
  */
+/**
+ * Breaks every token longer than `perLine` characters, so libass (which wraps only at spaces) never runs it off the
+ * card or the strip: after the last . / _ or - that fits, else before a camelCase capital, anywhere as a last resort. Words that fit are untouched.
+ * Live run, 2026-12-18: consumerWebMenuAndCheckout.paymentMethods.buttonDelete was clipped on both sides.
+ */
+export function breakLongTokens(text, perLine) {
+  const n = Math.max(4, Math.floor(perLine));
+  const chunks = (w) => {
+    const out = [];
+    let rest = w;
+    while (rest.length > n) {
+      let cut = -1;
+      for (let i = n - 1; i > 0; i -= 1) if ('./_-'.includes(rest[i])) { cut = i + 1; break; }
+      // then before a capital that follows a lower-case letter (camelCase), then anywhere
+      if (cut < 0) for (let i = n; i > 1; i -= 1) if (/[a-z0-9]/.test(rest[i - 1]) && /[A-Z]/.test(rest[i])) { cut = i; break; }
+      if (cut < 0) cut = n;
+      out.push(rest.slice(0, cut)); rest = rest.slice(cut);
+    }
+    return [...out, rest].join('\n');
+  };
+  return String(text).split('\n').map((l) => l.split(' ').map((w) => (w.length > n ? chunks(w) : w)).join(' ')).join('\n');
+}
+// the characters a line of bold text holds at `fs` px in `width` px: bold Arial averages about 0.6 em, wider in capitals
+export const charsPerLine = (width, fs) => Math.floor(width / (fs * 0.62));
+
 export const trackText = (t) => t.replace(/\{/g, '\uFF5B').replace(/\}/g, '\uFF5D').replace(/\\/g, '\u29F5');
 
 /** The cue texts of an SRT document, in order. */
@@ -352,11 +377,12 @@ export function toAss(cues, size, band, fontName = 'Arial') {
   const u = cssPx(size);
   const titleFs = Math.round(34 * u); const subFs = Math.round(18 * u); const labelFs = Math.round(15 * u); const bodyFs = Math.round(26 * u);
   const side = Math.round(28 * u);
-  const text = (t) => trackText(cleanText(t)).replace(/\n/g, '\\N');
+  // a token longer than its line is broken before libass draws it (libass wraps only at spaces, and clips the rest)
+  const text = (t, fs = band.fontSize, width = W - 2 * band.margin) => trackText(breakLongTokens(cleanText(t), charsPerLine(width, fs))).replace(/\n/g, '\\N');
   const body = (q) => {
     if (q.kind === 'title') {
       const [head, ...rest] = cleanText(q.text).split('\n');
-      return `{\\b1\\fs${titleFs}}${text(head)}\\N\\N{\\b0\\fs${subFs}\\c${ass('D1D5DB')}&}${text(rest.join('\n'))}`;
+      return `{\\b1\\fs${titleFs}}${text(head, titleFs, W - 2 * side)}\\N\\N{\\b0\\fs${subFs}\\c${ass('D1D5DB')}&}${text(rest.join('\n'), subFs, W - 2 * side)}`;
     }
     if (q.kind === 'closing') {
       // what the card draws: the shortened text when Expected and Actual were too long to read within the hold
@@ -367,7 +393,7 @@ export function toAss(cues, size, band, fontName = 'Arial') {
       const vfs = Math.round(fs * VERDICT_SCALE);
       // the mark drawn as a shape, its height about a capital's, then the verdict's words; a blank line under them
       const head = v ? `{\\fs${vfs}\\c${ass(v.colour)}&\\p1\\pbo${Math.round(vfs * 0.05)}}${markDrawing(v.mark, Math.round(vfs * 0.74))}{\\p0} ${v.words}\\N\\N` : '';
-      return `${head}${label('EXPECTED', EXPECTED_COLOUR)}${text(exp ?? '')}\\N\\N${label('ACTUAL', actualColour(q.verdict))}${text(act ?? '')}`;
+      return `${head}${label('EXPECTED', EXPECTED_COLOUR)}${text(exp ?? '', fs, W - 2 * side)}\\N\\N${label('ACTUAL', actualColour(q.verdict))}${text(act ?? '', fs, W - 2 * side)}`;
     }
     // a step's caption centred in the strip, both ways: one line sits in the middle, not at the top of a strip sized for two
     return `{\\an5\\pos(${Math.round(W / 2)},${size.height + Math.round(band.height / 2)})}${text(q.text)}`;
@@ -413,6 +439,25 @@ function inked(ffmpeg, file, crop, t) {
 export const bandInked = (ffmpeg, file, size, band, t) => inked(ffmpeg, file, `${size.width}:${band.height}:0:${size.height}`, t);
 /** Whether a card (the whole frame) carries text at `t` seconds. */
 export const cardInked = (ffmpeg, file, size, band, t) => inked(ffmpeg, file, `${size.width}:${size.height + band.height}:0:0`, t);
+// Clipped text: the rendered text box reaches past the card or the strip, so its ink touches their outer pixels
+// (the cards and the strip keep a side margin, so text that fits never does). EDGE_PX wide, more than EDGE_LIT bright.
+const EDGE_PX = 3;
+const EDGE_LIT = 2;
+function litPixels(ffmpeg, file, crop, t) {
+  const r = spawnSync(ffmpeg, ['-v', 'error', '-ss', String(Math.max(0, t)), '-i', file, '-frames:v', '1', '-vf', `crop=${crop},format=gray`, '-f', 'rawvideo', '-'], { maxBuffer: 64 * 1024 * 1024 });
+  let lit = 0; for (const b of r.stdout ?? []) if (b > 128) lit += 1;
+  return lit;
+}
+/** Whether a card's text (the whole frame) touches its left, right, top or bottom edge at `t` seconds: clipped. */
+export function cardClipped(ffmpeg, file, size, band, t) {
+  const W = size.width; const H = size.height + band.height;
+  return [`${EDGE_PX}:${H}:0:0`, `${EDGE_PX}:${H}:${W - EDGE_PX}:0`, `${W}:${EDGE_PX}:0:0`, `${W}:${EDGE_PX}:0:${H - EDGE_PX}`].some((c) => litPixels(ffmpeg, file, c, t) > EDGE_LIT);
+}
+/** Whether the strip's caption touches the strip's left, right or bottom edge at `t` seconds: clipped. */
+export function bandClipped(ffmpeg, file, size, band, t) {
+  const W = size.width; const y = size.height; const h = band.height;
+  return [`${EDGE_PX}:${h}:0:${y}`, `${EDGE_PX}:${h}:${W - EDGE_PX}:${y}`, `${W}:${EDGE_PX}:0:${y + h - EDGE_PX}`].some((c) => litPixels(ffmpeg, file, c, t) > EDGE_LIT);
+}
 
 // A step's result on screen before the next caption replaces it: the screen should be still for the last
 // SETTLED_MS of each step's cue (achilles-watch looks 400 ms before the end, a viewer needs a moment more). Two frames
@@ -526,6 +571,13 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     if (tracks) manifest.warnings = [...(manifest.warnings ?? []), subtitleTrackProblem(tracks, files.mp4)];
     const blank = cues.filter((q) => !(q.kind === 'title' || q.kind === 'closing' ? cardInked : bandInked)(ffmpeg, files.mp4, size, band, (q.startMs + q.endMs) / 2000));
     manifest.checks.captionsBurned = blank.length === 0;
+    // every caption and card fits: no rendered text reaches past its card or strip (a long token clipped, live)
+    const clipped = cues.filter((q) => (q.kind === 'title' || q.kind === 'closing' ? cardClipped : bandClipped)(ffmpeg, files.mp4, size, band, (q.startMs + q.endMs) / 2000));
+    manifest.checks.textFits = clipped.length === 0;
+    if (clipped.length) {
+      manifest.clipped = clipped.map((q) => `${q.startMs}-${q.endMs} ms (${q.kind}): ${q.text.split('\n')[0].slice(0, 80)}`);
+      manifest.warnings = [...(manifest.warnings ?? []), ...manifest.clipped.map((c) => `text clipped at the edge of its ${/closing|title/.test(c) ? 'card' : 'strip'}: ${c}; shorten it, or break the long word`)];
+    }
     if (blank.length) manifest.blankCues = blank.map((q) => `${q.startMs}-${q.endMs} ms: ${q.text.split('\n')[0]}`);
     // each step's result still on screen at the end of its cue (a warning: see lateResults)
     const late = lateResults(ffmpeg, files.mp4, size, cues);
@@ -536,14 +588,15 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   rmSync(tmp, { recursive: true, force: true });
   manifest.checks.everyStepShown = dropped.length === 0;
   // every step on screen for its reading time, as in a storyboard video
-  manifest.checks.everyStepReadable = hurried.length === 0;
+  // readable: on screen for its reading time, and drawn whole (a clipped caption or card is not readable however long)
+  manifest.checks.everyStepReadable = hurried.length === 0 && manifest.checks.textFits !== false;
   if (hurried.length) {
     manifest.warnings = [...(manifest.warnings ?? []), ...hurried.map((x) => `${x.text.replace(/\n/g, ' / ')} is on screen ${(x.shownMs / 1000).toFixed(1)} s, less than its reading time (${(x.needMs / 1000).toFixed(1)} s): await caption() before the step's actions, so the recording holds it`)];
   }
   // the closing card states the run's verdict: without one the reader has to compare two paragraphs, so it is no evidence
   manifest.checks.verdictShown = Boolean(verdictLine(captions.closing.verdict));
   if (!manifest.checks.verdictShown) manifest.warnings = [...(manifest.warnings ?? []), ...evidenceProblems(captions)];
-  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.noSubtitleTrack && manifest.checks.everyStepShown && manifest.checks.everyStepReadable && manifest.checks.verdictShown ? 'ok' : 'failed';
+  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.textFits && manifest.checks.noSubtitleTrack && manifest.checks.everyStepShown && manifest.checks.everyStepReadable && manifest.checks.verdictShown ? 'ok' : 'failed';
   writeFileSync(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
@@ -570,7 +623,7 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
   try {
     const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force'), ...(font ? { font } : {}) });
-    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, no subtitle track: ${m.checks.noSubtitleTrack}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}, verdict shown: ${m.checks.verdictShown}${m.closing.verdict ? ` (${verdictLine(m.closing.verdict).text})` : ''}${m.resultsSettled === false ? `, results settled: false (${m.lateResults.length} step${m.lateResults.length > 1 ? 's' : ''})` : ''}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
+    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, text fits: ${m.checks.textFits}, no subtitle track: ${m.checks.noSubtitleTrack}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}, verdict shown: ${m.checks.verdictShown}${m.closing.verdict ? ` (${verdictLine(m.closing.verdict).text})` : ''}${m.resultsSettled === false ? `, results settled: false (${m.lateResults.length} step${m.lateResults.length > 1 ? 's' : ''})` : ''}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
     for (const b of m.blankCues ?? []) err(`no caption drawn: ${b} (no font found? pass --font <file.ttf>)`);
     for (const w of [...(m.warnings ?? []), ...(m.lateResults ?? []).map((x) => x.warning)]) err(`warning: ${w}`);
     return m.status === 'ok' ? 0 : 1;

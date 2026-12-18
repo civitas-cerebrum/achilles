@@ -36,6 +36,10 @@
 
 ### Added
 
+- **No caption or card text is clipped: long unbroken words are broken, and the pixels at the edges are checked** (`cli/caption-track.mjs`, `cli/evidence-video.mjs`).
+  - **Why:** in a live run a closing Actual naming `consumerWebMenuAndCheckout.paymentMethods.buttonDelete` ran off both sides of the card, clipped, while `everyStepReadable` reported true (libass wraps only at spaces).
+  - **What changed:** `achilles-caption` breaks a token longer than its line after `.` `/` `_` `-`, else before a camelCase capital, else anywhere (titles, step captions, the closing card); a new `textFits` check reads the outer pixels of every card and strip, lists any clipped cue in `clipped` and fails `everyStepReadable` and `status`. Storyboard videos wrap such words in the browser (`overflow-wrap: anywhere`).
+
 - **Captions must be in the picture: a subtitle track alone fails every video check** (`cli/lib/burned.mjs`, `cli/caption-track.mjs`, `cli/watch-video.mjs`, `cli/evidence-video.mjs`, `claude-code/hooks/signoff.ts`).
   - **Why:** six PAYEX-3357 videos named `*.captioned.mp4` carried their captions only as a mov_text track; their manifests said `captionTrack: true` and every check passed, while Test Lab and Jira's player showed bare frames (re-caption job, 2026-12-18).
   - **What refuses it now:** `achilles-caption` checks its copy carries no subtitle track (`checks.noSubtitleTrack`, also when the recording it is given has one; part of `status`); `achilles-watch --check` fails a video with a subtitle track or an achilles-caption manifest without `checks.captionsBurned: true`, whatever the watcher wrote; `achilles-video --verify` refuses an MP4 with a subtitle track; the sign-off hook refuses a `.captioned.mp4` whose manifest does not show the captions burned in. Each message says to render them into the picture with `achilles-caption`.

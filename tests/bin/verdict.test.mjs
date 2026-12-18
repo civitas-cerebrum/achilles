@@ -95,6 +95,8 @@ test('the storyboard card\'s HTML: the verdict first, as an svg mark and words; 
   // 1.36 times the 26 px text, the svg mark scaled with it
   assert.match(pass, /\.close \.verdict\{[^}]*font-size:35px/);
   assert.match(pass, /\.close \.verdict svg\{width:32px;height:32px/);
+  // a long unbroken key wraps inside the card instead of running off it (live, 2026-12-18)
+  assert.match(pass, /\.close p\{[^}]*overflow-wrap:anywhere/);
   assert.match(closingHtml('e', 'a', 'reproduced'), /<span>DEFECT REPRODUCED<\/span>.*color:#FCA5A5">Actual</);
   assert.match(closingHtml('e', 'a', 'blocked'), /<span>BLOCKED<\/span>.*color:#D1D5DB">Actual</);
   const none = closingHtml('e', 'a', undefined);

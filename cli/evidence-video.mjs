@@ -56,7 +56,7 @@ const require = createRequire(import.meta.url);
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'evidence-video.schema.json');
 const VERBS = ['goto', 'click', 'fill', 'press', 'select', 'check', 'uncheck', 'scroll', 'upload', 'waitFor', 'expect', 'download', 'pause'];
 const DEFAULTS = { actionMs: 400, captionMs: 2000, wordMs: 400, settleMs: 1200, evidenceMs: 5000, closingMs: 4000, timeoutMs: 30000, waitMs: 180000 };
-const CAP_CSS = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;max-width:1100px;background:rgba(17,24,39,.93);color:#fff;font:600 20px/1.35 -apple-system,Segoe UI,Arial,sans-serif;padding:14px 22px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);pointer-events:none;white-space:pre-wrap;text-align:center';
+const CAP_CSS = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;max-width:1100px;background:rgba(17,24,39,.93);color:#fff;font:600 20px/1.35 -apple-system,Segoe UI,Arial,sans-serif;padding:14px 22px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center';
 
 const HELP = `achilles-video <storyboard.json> [--check] [--headed] [--force]
 achilles-video --verify <file.mp4> [--phone]
@@ -216,9 +216,9 @@ main{padding:20px 28px 160px} .b{background:#fff;border-radius:8px;padding:14px 
 .b.bad{border-left:6px solid #b91c1c} .b h3{margin:0 0 8px;font-size:15px;color:#374151;text-transform:uppercase;letter-spacing:.04em}
 pre{white-space:pre-wrap;margin:0;font:14px/1.45 ui-monospace,Menlo,monospace} mark{background:#fde047;padding:0 2px;font-weight:700}
 .card{display:flex;flex-direction:column;justify-content:center;align-items:center;height:100vh;background:#111827;color:#fff;text-align:center;padding:0 80px}
-.card h1{font-size:34px;margin:0 0 14px} .card p{font-size:18px;color:#d1d5db;margin:0;white-space:pre-line}
+.card h1{font-size:34px;margin:0 0 14px;overflow-wrap:anywhere} .card p{font-size:18px;color:#d1d5db;margin:0;white-space:pre-line}
 .close{display:flex;flex-direction:column;justify-content:center;height:100vh;background:#111827;color:#fff;padding:0 110px}
-.close h2{font-size:15px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 8px;color:#9ca3af} .close p{font-size:26px;line-height:1.4;margin:0 0 36px}
+.close h2{font-size:15px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 8px;color:#9ca3af} .close p{font-size:26px;line-height:1.4;margin:0 0 36px;overflow-wrap:anywhere}
 .close .verdict{display:flex;align-items:center;gap:12px;font-size:35px;font-weight:800;letter-spacing:.02em;margin:0 0 40px}
 .close .verdict svg{width:32px;height:32px;flex:none}`;
 
