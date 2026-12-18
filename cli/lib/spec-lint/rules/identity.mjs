@@ -28,9 +28,9 @@ const CODE_IN_TEXT = [
 ];
 
 /**
- * The step rules a scenario block applies to its Steps only (scenario-lint): a "[" and a fixed wait or duration. An
- * expected result is not held to them, as a block's Expected is not: "the code expires after 30 s" and "the list
- * reads []" are observations, and the block's Expected becomes the `expected` annotation word for word.
+ * The step rules that concern acting, not observing: a "[" and a fixed wait or duration. scenario-lint applies them to
+ * a block's Steps only, and an expected result is not held to them either: "the code expires after 30 s" and "the
+ * list reads []" are observations.
  */
 const STEPS_ONLY = new Set(STEP_FORBIDDEN.filter((p) => p.re.source === '\\[' || /fixed wait/.test(p.what)));
 

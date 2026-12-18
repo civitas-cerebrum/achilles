@@ -62,8 +62,15 @@ for (const region of ['region-1', 'region-2']) {
 
 ```ts
 // tests/e2e/wallet-payments.spec.ts (family: wallet payments)
-test('CHK-03 · Cancelling the payment modal returns to checkout without an order',
-  { tag: ['@e2e', '@checkout', '@negative'] }, async ({ steps, checkout, orders }) => {
+test('CHK-03 · Cancelling the payment modal returns to checkout without an order', {
+  tag: ['@e2e', '@checkout', '@negative'],
+  annotation: [                                                             // the block's Steps and Expected (TB-I5)
+    { type: 'step', description: 'Add one item to the basket and go to checkout' },
+    { type: 'step', description: 'Choose the wallet provider and continue to payment' },
+    { type: 'step', description: 'In the payment modal, choose "Cancel and return"' },
+    { type: 'expected', description: 'Checkout is shown again with the basket unchanged, and the order is not placed' },
+  ],
+}, async ({ steps, checkout, orders }) => {
   const req: Requirements = { payment: 'wallet', items: { count: 1 } };
   const { order } = await checkout.arriveWithPlannedBasket(req);          // step 1: chore shared by 6 scenarios → verb
 
