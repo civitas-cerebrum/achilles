@@ -18,6 +18,12 @@
 - **Release rules as a Claude Code hook** (`.claude/hooks/release-guard.mjs`, `.claude/settings.json`, CONTRIBUTING §"Release rules").
   - **Why:** two rules lived only in the maintainer's head: no patch number past 9 (after `x.y.9` comes `x.(y+1).0`), and no release without the maintainer's explicit approval.
   - **How:** a PreToolUse hook refuses a tag, `npm version`, `gh release` or a `package.json` / `plugin.json` version past patch 9, and asks the maintainer before any tag, `npm version`, `npm publish`, `gh release create|edit|upload|delete` or publish-workflow dispatch, whatever the permission mode. The same hook is in element-interactions and wasapi.
+- **verify-change runs every step, every time** (`skills/achilles-orchestrator/workflows/verify-change.md`).
+  - **Why:** a person's numbered step list replaced a run's plan, and the diff review, durable tests, negative control and adversarial review dropped out.
+  - **Now:** instructions are folded into the steps they belong to; every step stays in the plan; a step that cannot run is reported BLOCKED with its reason. Briefs no longer scope a round tighter than its table, and 8b is no longer scoped down for cost. What still narrows a run is named: step 2 without a PR, a premise gone at 4b, and a verbatim scope reduction quoted from the user (orchestrator §7); the 4b depth sets how wide each step goes, never whether it runs.
+- **Orders on a test environment are allowed** (`skills/test-data-conventions/SKILL.md` rule 9).
+  - **Why:** the rule only said what to exclude off a test environment, so agents on staging stopped before the pay tap and checkout went untested.
+  - **Now:** on a declared test environment an agent places the order without asking, after confirming the backend, with test instruments or cash, within the scenario's spend policy and the brief's budget (a `one-confirming-run` order stays once per change, and a project's per-run spend opt-in still applies), recording each order id and leaving release to the janitor. Projects may tighten this in their own conventions.
 
 ### Fixed
 
