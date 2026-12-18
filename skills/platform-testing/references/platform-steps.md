@@ -284,7 +284,7 @@ recording itself gives every step time to be read), and attaches the recording a
 ```ts
 // tests/platform/fixtures/captioned.ts
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test as base } from './base';
@@ -332,6 +332,9 @@ export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
     }));
     try {
       execFileSync('npx', ['--no-install', 'achilles-caption', mp4, join(dir, 'captions.json')], { stdio: 'pipe' });
+      // a step whose result reached the screen just before the next caption: a warning, the run is still ok
+      const late = JSON.parse(readFileSync(join(dir, 'recording.captions.json'), 'utf8')).lateResults ?? [];
+      for (const x of late) testInfo.annotations.push({ type: 'caption-warning', description: x.warning });
     } catch (e) {
       // exit 1: written, but a check failed (a step with no time on screen, footage changed); exit 2: nothing written.
       // The test's own result stands; the evidence problem is noted, and whatever was written is still attached.

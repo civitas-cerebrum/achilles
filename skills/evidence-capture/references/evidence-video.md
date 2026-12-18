@@ -111,8 +111,8 @@ card** of its own, bold and centred like the title card (EXPECTED in green, ACTU
 The closing card is held for its reading time at a plain reading pace, 250 ms a word plus 400 ms, at least
 `closingMs` (4 s), at most 12 s: a card has nothing else to watch, unlike a step caption read while its screen is
 watched (400 ms a word). At 400 ms a word a 50-word Expected and Actual held the card 20.8 s, a third of the
-video (live, 2026-12-18). Expected and Actual longer than 46 words together (what 12 s reads) are shortened on the
-card, each keeping up to half and a shorter one leaving the rest to the other, ending in "…"; the full texts stay
+video (live, 2026-12-18). Expected and Actual longer than 58 words together (what 15 s reads; up to there the 12 s
+hold reads them a little faster rather than drop a clause) are shortened on the card, each keeping up to half and a shorter one leaving the rest to the other, ending in "…"; the full texts stay
 in the `.vtt`, the manifest's `closing` and the cue's `text` (the card's text is its `cardText`). This differs
 from the storyboard video's closing (item 5 above) on purpose. The cards come before and after the
 footage, so it is never covered, cut or slowed, and every player shows the captions.

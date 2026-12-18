@@ -35,7 +35,7 @@
 // CUES. The title card first, held for its reading time (at least 2.5 s); then the footage: before step 1 a grey
 // "Setting up the test" line, each step until the next one, the last step until the footage ends; then the closing
 // card, held for its reading time (250 ms a word of what it shows, at least `closingMs`, default 4 s, at most 12 s;
-// Expected and Actual longer than 46 words together are shortened on the card, kept whole in the .vtt and the
+// Expected and Actual longer than 58 words together are shortened on the card, kept whole in the .vtt and the
 // manifest). The cards are added before and after the
 // footage, never over it, and the footage is neither cut nor slowed. Captions are numbered "Step N:" unless they already
 // start with "Step"; a caption repeated from the step before continues its cue. A ${env:NAME} placeholder in
@@ -109,8 +109,13 @@ export const titleHoldMs = (text) => Math.max(2500, 400 + words(text) * 300);
 export const CLOSING_WORD_MS = 250;
 export const CLOSING_MAX_MS = 12000;
 export const closingHoldMs = (text, min = 4000) => Math.max(min, Math.min(CLOSING_MAX_MS, 400 + words(text) * CLOSING_WORD_MS));
-/** The words a closing card shows, Expected and Actual together: as many as are read within CLOSING_MAX_MS (46). */
-export const CLOSING_MAX_WORDS = Math.floor((CLOSING_MAX_MS - 400) / CLOSING_WORD_MS);
+/**
+ * The words a closing card shows, Expected and Actual together: as many as are read in 15 s at CLOSING_WORD_MS (58).
+ * The hold stops at 12 s, so a card of 47 to 58 words is read a little faster (down to about 200 ms a word, still a
+ * plain reading pace) rather than lose a clause: cutting the live closing's 49 words to 46 dropped "on the screen
+ * mentions Braintree", the clause the test is named for.
+ */
+export const CLOSING_MAX_WORDS = Math.floor((15000 - 400) / CLOSING_WORD_MS);
 /**
  * Expected and Actual as the card draws them: when together they have more than CLOSING_MAX_WORDS words, each keeps
  * its words up to half the budget, a shorter one leaving the rest to the other, and a shortened text ends in "…".

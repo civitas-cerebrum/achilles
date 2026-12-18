@@ -52,29 +52,31 @@ test('cues: a title card, the steps numbered and a repeat merged under the foota
 });
 
 test('the closing card is held at most 12 s: a long Expected and Actual are shortened on the card, kept whole in the .vtt', () => {
-  assert.equal(captionTrack.CLOSING_MAX_WORDS, 46, 'what 12 s reads at 250 ms a word, after 400 ms');
-  // the live closing (Pixel 7, 2026-12-18): 28 + 20 words were held 20.8 s at 400 ms a word
+  assert.equal(captionTrack.CLOSING_MAX_WORDS, 58, 'what 15 s reads at 250 ms a word, after 400 ms');
+  // the live closing (Pixel 7, 2026-12-18): 28 + 21 words were held 20.8 s at 400 ms a word; now 12 s, and every
+  // word drawn (cut to 46, it lost "on the screen mentions Braintree", the clause the test is named for)
   const expected = '"Your payment methods" lists Pay by Bank app (its bank), Credit or Debit card (brand and last four digits) and PayPal (masked account); no text on the screen mentions Braintree';
   const actual = 'Pay by Bank app, Credit or Debit card and PayPal listed with their details, the PayPal account masked; no Braintree text';
   const live = layoutCues({ ...base, closing: { expected, actual } }, 20000);
-  const closing = live.cues.at(-1);
-  assert.equal(live.closingMs, 400 + 46 * 250);
-  assert.ok(live.closingMs <= captionTrack.CLOSING_MAX_MS);
-  assert.equal(closing.text, `Expected: ${expected}\nActual: ${actual}`, 'the cue keeps the full texts');
-  // the shorter Actual (21 words) is kept whole, the Expected gets the other 25 and ends in "…"
-  assert.equal(closing.cardText, `Expected: ${expected.split(' ').slice(0, 25).join(' ')}…\nActual: ${actual}`);
-  assert.match(toVtt(live.cues), /mentions Braintree\nActual: Pay by Bank/, 'the .vtt carries the full text');
+  assert.equal(live.closingMs, captionTrack.CLOSING_MAX_MS);
+  assert.equal(live.cues.at(-1).text, `Expected: ${expected}\nActual: ${actual}`);
+  assert.equal(live.cues.at(-1).cardText, undefined, 'nothing cut');
+  // a longer Expected: the shorter Actual (21 words) is kept whole, the Expected gets the other 37 and ends in "…"
+  const longer = `${expected} ${'and more words to read '.repeat(3)}`.trim();
+  const cut = layoutCues({ ...base, closing: { expected: longer, actual } }, 20000);
+  assert.equal(cut.closingMs, captionTrack.CLOSING_MAX_MS);
+  assert.equal(cut.cues.at(-1).text, `Expected: ${longer}\nActual: ${actual}`, 'the cue keeps the full texts');
+  assert.equal(cut.cues.at(-1).cardText, `Expected: ${longer.split(' ').slice(0, 37).join(' ')}…\nActual: ${actual}`);
+  assert.match(toVtt(cut.cues), /words to read\nActual: Pay by Bank/, 'the .vtt carries the full text');
   // both long: each keeps half; a very long Actual (a failure message) never holds the card past the cap
   const both = captionTrack.closingOnCard('e '.repeat(60), 'a '.repeat(60));
-  assert.deepEqual([both.expected.split(' ').length, both.actual.split(' ').length, both.cut], [23, 23, true]);
+  assert.deepEqual([both.expected.split(' ').length, both.actual.split(' ').length, both.cut], [29, 29, true]);
   const failure = layoutCues({ ...base, closing: { expected: 'paid', actual: `failed: ${'word '.repeat(200)}` } }, 20000);
-  assert.equal(failure.closingMs, 400 + 46 * 250, "held for the 46 words it shows, under the cap");
-  assert.match(failure.cues.at(-1).cardText, /^Expected: paid\nActual: failed: (word ){43}word…$/);
+  assert.equal(failure.closingMs, captionTrack.CLOSING_MAX_MS);
+  assert.match(failure.cues.at(-1).cardText, /^Expected: paid\nActual: failed: (word ){55}word…$/);
   // short texts are not touched: no cardText, the hold at least closingMs
   assert.equal(layoutCues(base, 20000).cues.at(-1).cardText, undefined);
-  // the longest card that can be drawn is read within the cap
-  assert.equal(captionTrack.closingHoldMs('w '.repeat(captionTrack.CLOSING_MAX_WORDS)), 400 + 46 * 250);
-  assert.ok(captionTrack.closingHoldMs('w '.repeat(captionTrack.CLOSING_MAX_WORDS)) <= captionTrack.CLOSING_MAX_MS);
+  assert.equal(layoutCues(base, 20000).closingMs, 4000);
   // an explicit closingMs is a floor the author asked for, even above the cap
   assert.equal(layoutCues({ ...base, closingMs: 15000 }, 20000).closingMs, 15000);
 });
@@ -237,13 +239,13 @@ test('the closing card draws the shortened text, and its text shrinks only when 
   const long = layoutCues({ ...base, closing: { expected: 'e '.repeat(60), actual: 'a '.repeat(60) } }, 20000).cues;
   const ass = captionTrack.toAss(long, size, captionTrack.bandFor(long, size));
   const closing = ass.split('\n').find((l) => l.includes(',Closing,'));
-  assert.equal((closing.match(/\be\b/g) ?? []).length, 23, 'the card shows the shortened Expected');
+  assert.equal((closing.match(/\be\b/g) ?? []).length, 29, 'the card shows the shortened Expected');
   assert.match(closing, /e…\\N\\N/);
   const band = captionTrack.bandFor(long, size);
   assert.equal(captionTrack.closingFontSize(long.at(-1), size, band), Math.round(26 * 1080 / 412), 'a phone card fits at full size');
   // a landscape recording: the same text at 26 css px would overflow the card's height, so it is drawn smaller
   const wide = { width: 2400, height: 1080 };
-  const longest = { kind: 'closing', text: `Expected: ${'expected word '.repeat(23)}\nActual: ${'actual word '.repeat(23)}` };
+  const longest = { kind: 'closing', text: `Expected: ${'expected word '.repeat(29)}\nActual: ${'actual word '.repeat(29)}` };
   assert.ok(captionTrack.closingFontSize(longest, wide, { height: 60 }) < Math.round(26 * 1080 / 412));
 });
 
@@ -379,10 +381,10 @@ test('endMs: a recording whose file ends at the last screen change is held to th
 
 test('a step whose screen changed in the last second of its caption is a lateResults warning; a settled result is not', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 180000 }, () => {
   // step 2's caption at 5 s; the screen step 1 led to appears at `changeAt` s (live: 0.32-0.41 s before the next caption)
-  const run = (changeAt) => {
+  const run = (changeAt, graph = `color=c=0x203040:s=320x240:r=10:d=${changeAt}[a];color=c=0xE0E0E0:s=320x240:r=10:d=${10 - changeAt}[b];[a][b]concat=n=2:v=1:a=0[v]`) => {
     const d = mkdtempSync(join(tmpdir(), 'cap-settle-'));
     const rec = join(d, 'recording.mp4');
-    const gen = spawnSync(ffmpeg, ['-v', 'error', '-filter_complex', `color=c=0x203040:s=320x240:r=10:d=${changeAt}[a];color=c=0xE0E0E0:s=320x240:r=10:d=${10 - changeAt}[b];[a][b]concat=n=2:v=1:a=0[v]`, '-map', '[v]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec], { encoding: 'utf8' });
+    const gen = spawnSync(ffmpeg, ['-v', 'error', '-filter_complex', graph, '-map', '[v]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec], { encoding: 'utf8' });
     assert.equal(gen.status, 0, gen.stderr);
     writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'open the basket', atMs: 5000 }] }));
     const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
@@ -400,4 +402,9 @@ test('a step whose screen changed in the last second of its caption is a lateRes
   assert.equal(held.m.resultsSettled, true);
   assert.equal(held.m.lateResults, undefined);
   assert.doesNotMatch(held.r.stderr, /warning/);
+  // a small part of a still screen that keeps changing (a 16x16 spinner blinking every 0.3 s, 0.3% of the picture)
+  // is no late result
+  const spinner = run(0, 'color=c=0x203040:s=320x240:r=10:d=10[bg];color=c=0xFFFFFF:s=16x16:r=10:d=10[dot];[bg][dot]overlay=x=150:y=110:enable=\'lt(mod(t,0.6),0.3)\'[v]');
+  assert.equal(spinner.m.resultsSettled, true);
+  assert.equal(spinner.m.lateResults, undefined);
 });
