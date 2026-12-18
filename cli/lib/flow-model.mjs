@@ -20,7 +20,10 @@ export function actorOf(c) {
 
 export function apiOf(c) {
   if (c.provider) return c.provider;
-  try { return new URL(c.request.url).host; } catch { return 'API'; }
+  // Read the host as text: the URL may already be masked (a declared secret host), and new URL() would
+  // turn the mask into its punycode form.
+  const m = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?([^/?#]+)/i.exec(String(c.request.url || ''));
+  return m ? m[1] : 'API';
 }
 
 /** A value as one line of text: strings as they are, anything else as JSON. */

@@ -112,6 +112,35 @@ test('a value of a secret env var in a transcript never reaches flow.html or flo
     assert.ok(!text.includes('"north"'), `${f} has no team`);
     assert.ok(!text.includes('dana.m'), `${f} has no username`);
     assert.ok(!text.includes('payslips.example.test'), `${f} has no host`);
+    assert.ok(!text.includes('xn--'), `${f}: the masked host is not punycoded`);
+  }
+  assert.match(readFileSync(join(out, 'flow.mmd'), 'utf8'), /participant S1 as ••••test/);
+});
+
+test('a whole base URL declared secret: masked everywhere, the transcript still renders, the page runs', { timeout: 120000 }, async () => {
+  const out = tmp('flow-mask-url-');
+  const r = run([PAYSLIPS, '--out', out], { E2E_SECRET_ENV: 'PAYSLIPS_BASE', PAYSLIPS_BASE: 'https://payslips.example.test' });
+  assert.equal(r.status, 0, r.stderr);
+  const html = readFileSync(join(out, 'flow.html'), 'utf8');
+  const mmd = readFileSync(join(out, 'flow.mmd'), 'utf8');
+  for (const text of [html, mmd]) {
+    assert.ok(!text.includes('payslips.example.test'));
+    assert.ok(!text.includes('xn--'));
+  }
+  assert.match(mmd, /participant S1 as API/, 'no host left to read: the API is named "API"');
+  if (!hasChromium) return;
+  const { chromium } = await import('@playwright/test');
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(`file://${join(out, 'flow.html')}`);
+    for (const v of ['#v-seq', '#v-mat', '#v-flow']) await page.click(v);
+    assert.deepEqual(errors, []);
+    assert.ok(!(await page.content()).includes('xn--'));
+  } finally {
+    await browser.close();
   }
 });
 

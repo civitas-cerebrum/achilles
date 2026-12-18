@@ -172,16 +172,20 @@ async function withPage(html, fn) {
   }
 }
 
+// Chromium now and then refuses a capture of a fresh page ("Unable to capture screenshot"): one retry.
+async function capture(page, options) {
+  try { await page.screenshot(options); } catch {
+    await page.waitForTimeout(250);
+    await page.screenshot(options);
+  }
+}
+
 /** flow.png: the failing call, or the last call when all pass. */
 export async function renderPng(html, outFile) {
   return withPage(html, async (page, file) => {
     await page.goto(`file://${file}`);
     await page.evaluate(() => window.__flow.focus());
-    // Chromium now and then refuses the first capture of a fresh page ("Unable to capture screenshot"): one retry.
-    try { await page.screenshot({ path: outFile, fullPage: true }); } catch {
-      await page.waitForTimeout(250);
-      await page.screenshot({ path: outFile, fullPage: true });
-    }
+    await capture(page, { path: outFile, fullPage: true });
     return { file: outFile };
   });
 }
@@ -202,7 +206,7 @@ export async function renderVideo(t, html, outDir, { ffmpeg = ffmpegBinary(), ma
     for (const [i, b] of list.entries()) {
       if (i > 0) await page.evaluate(n => window.__flow.beat(n), i);
       const png = join(scratch, `beat-${String(i).padStart(3, '0')}.png`);
-      await page.screenshot({ path: png });
+      await capture(page, { path: png });
       frames.push({ png, ms: b.ms });
       manifestBeats.push({ n: i, kind: b.kind, ...(b.callId ? { callId: b.callId, state: b.state } : {}), caption: mask(b.kind === 'title' ? `${t.test.title}` : b.caption), atMs, durationMs: b.ms });
       atMs += b.ms;
