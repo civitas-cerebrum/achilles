@@ -36,7 +36,7 @@ const FD_REF = 'skills/failure-diagnosis/SKILL.md'
 const MAP_REF = 'skills/journey-mapping/SKILL.md'
 const MAP = 'tests/e2e/docs/journey-map.md'
 const SENTINEL = '<!-- journey-mapping:generated -->'
-const EVIDENCE = /trace\.zip|\.trace([^a-z]|$)|error-context\.md|test-failed-[0-9]*\.png|video\.webm|page@[0-9a-f]*\.jpe?g|results\.json|\/test-results\/|\/playwright-report\/|show-trace|show-report|gh run download|actions\/runs\/[^ ]*\/artifacts/
+const EVIDENCE = /trace\.zip|\.trace([^a-z]|$)|error-context\.md|test-failed-[0-9]*\.png|video\.(webm|mp4)|page@[0-9a-f]*\.jpe?g|results\.json|\/test-results\/|\/playwright-report\/|show-trace|show-report|gh run download|actions\/runs\/[^ ]*\/artifacts/
 const CODE = /\.(ts|mts|cts|js|mjs|cjs)$/
 
 type W = { tool: string; file_path: string; content?: string; old_string?: string; new_string?: string; replace_all?: boolean }

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Achilles — Autonomous QA by Civitas Cerebrum</title>
-  <meta name="description" content="An autonomous quality assurance solution that builds, grows, guards, and repairs your test suite — powered by Playwright and driven by agents." />
+  <meta name="description" content="An autonomous quality assurance solution that builds, grows, guards, and repairs your test suite for web and native apps, powered by Playwright and Appium and driven by agents." />
   <meta property="og:title" content="Achilles — Autonomous QA by Civitas Cerebrum" />
   <meta property="og:description" content="What if your full regression suite built itself overnight? Achilles turns a project with no tests into a maintained suite in one autonomous run." />
   <meta property="og:type" content="website" />
@@ -723,7 +723,7 @@
       <div class="mode-card c-pink reveal">
         <div class="mode-icon c-pink">🔍</div>
         <h3 class="mode-title">Companion Mode</h3>
-        <p class="mode-desc">On-demand, evidence-first verification of a single flow. Returns a shareable bundle: per-step screenshots, video recording, Playwright trace, HAR file, console log, and a pass/fail summary — ready to drop into any ticket.</p>
+        <p class="mode-desc">On-demand, evidence-first verification of a single flow. Returns a shareable bundle: per-step screenshots, a captioned MP4, Playwright trace, HAR file, console log, and a pass/fail summary — ready to drop into any ticket.</p>
         <span class="mode-tag c-pink">Companion</span>
       </div>
 
@@ -1099,7 +1099,8 @@
           <li><b><code>compliance-refactor</code></b> is the refactor workflow's proof: ledger, plan, pin, prove.</li>
           <li><b><code>achilles-self-repair</code></b> repairs a red suite unattended, one worker per failing spec file.</li>
           <li><b><code>achilles-show</code></b> replays a spec slowed down and saves the video.</li>
-          <li><b><code>achilles-video</code></b> plays a storyboard into a captioned reproduction video.</li>
+          <li><b><code>achilles-video</code></b> plays a storyboard into the captioned MP4 every verdict carries.</li>
+          <li><b><code>achilles-flow</code></b> draws a test's API calls as a flow page, a Mermaid sequence and a captioned MP4.</li>
           <li><b><code>achilles-caption</code></b> adds a caption track to a device recording, footage unchanged.</li>
           <li><b><code>achilles-device-unlock</code></b> unlocks a locked Android test device with the PIN from <code>.env</code>, over adb.</li>
           <li><b><code>achilles-selector-evidence</code></b> records live evidence for a page-repository entry, on the web or on a device.</li>
@@ -1128,7 +1129,7 @@
     <div class="section-header reveal">
       <div class="section-tag">Differentiators</div>
       <h2 class="section-title">Built different,<br /><span class="grad">by design</span></h2>
-      <p class="section-desc">Achilles is a harness-neutral QA methodology with a Claude Code adapter: one orchestrator agent, five expert agents, 8 hooks, JSON-Schema return contracts. It outputs Playwright suites you run without the agent.</p>
+      <p class="section-desc">Achilles is a harness-neutral QA methodology with a Claude Code adapter: one orchestrator agent, five expert agents, 8 hooks, JSON-Schema return contracts. It outputs Playwright suites for web apps, and Appium tests for Android and iOS apps on the same runner, that you run without the agent.</p>
     </div>
 
     <div class="diffs-grid">
@@ -1189,7 +1190,7 @@
       <div class="diff-card reveal">
         <div class="diff-icon">⌨️</div>
         <h4 class="diff-title">CLIs</h4>
-        <p class="diff-desc"><code>achilles-mutate</code>, <code>achilles-show</code>, <code>achilles-self-repair</code>, <code>achilles-scenario-lint</code>, <code>achilles-selector-evidence</code>, <code>achilles-video</code>, <code>achilles-caption</code>, <code>achilles-spec-lint</code>, <code>compliance-refactor</code>, <code>achilles-device-unlock</code>: the 10 bins in <code>package.json</code>.</p>
+        <p class="diff-desc"><code>achilles-mutate</code>, <code>achilles-show</code>, <code>achilles-self-repair</code>, <code>achilles-scenario-lint</code>, <code>achilles-selector-evidence</code>, <code>achilles-video</code>, <code>achilles-flow</code>, <code>achilles-caption</code>, <code>achilles-spec-lint</code>, <code>compliance-refactor</code>, <code>achilles-device-unlock</code>: the 11 bins in <code>package.json</code>.</p>
       </div>
       <div class="diff-card reveal">
         <div class="diff-icon">🧹</div>

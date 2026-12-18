@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { checkStoryboard, matcher, pick, substituter } from '../../cli/evidence-video.mjs';
+import { checkStoryboard, ffmpegBinary, isPhoneSize, matcher, pick, substituter, videoPolicy, videoProblems } from '../../cli/evidence-video.mjs';
 
 const CLI = new URL('../../cli/evidence-video.mjs', import.meta.url).pathname;
 const base = { name: 'demo', title: 'Demo', baseURL: 'http://127.0.0.1:1', steps: [{ caption: 'Open the page', goto: '/' }], closing: { expected: 'e', actual: 'a' } };
@@ -63,6 +63,56 @@ test('--check validates without a browser; --help exits 0', () => {
   assert.equal(bad.status, 2)
   assert.match(bad.stderr, /more than one action/)
   assert.equal(spawnSync(process.execPath, [CLI, '--help'], { encoding: 'utf8' }).status, 0)
+})
+
+test('evidence videos are on unless ACHILLES_EVIDENCE_VIDEO says off; --policy prints the setting', () => {
+  assert.deepEqual(videoPolicy({}), { required: true, setting: 'on' })
+  assert.equal(videoPolicy({ ACHILLES_EVIDENCE_VIDEO: 'on' }).required, true)
+  assert.equal(videoPolicy({ ACHILLES_EVIDENCE_VIDEO: 'yes-please' }).required, true)
+  for (const v of ['off', 'OFF', '0', 'false', 'no']) assert.deepEqual(videoPolicy({ ACHILLES_EVIDENCE_VIDEO: v }), { required: false, setting: 'off', reason: 'opted out: ACHILLES_EVIDENCE_VIDEO=off' })
+  const on = spawnSync(process.execPath, [CLI, '--policy'], { encoding: 'utf8', env: { ...process.env, ACHILLES_EVIDENCE_VIDEO: '' } })
+  assert.equal(on.status, 0)
+  assert.equal(on.stdout.trim(), 'on')
+  const off = spawnSync(process.execPath, [CLI, '--policy'], { encoding: 'utf8', env: { ...process.env, ACHILLES_EVIDENCE_VIDEO: 'off' } })
+  assert.match(off.stdout, /^off \(opted out: ACHILLES_EVIDENCE_VIDEO=off\)/)
+})
+
+test('an evidence MP4 is H.264, decodes and is at least HD unless phone-size; a storyboard viewport below HD is refused', () => {
+  assert.deepEqual(videoProblems({ decoded: true, codec: 'h264', width: 1920, height: 1080 }), [])
+  assert.deepEqual(videoProblems({ decoded: true, codec: 'h264', width: 1280, height: 720 }), [])
+  assert.match(videoProblems({ decoded: true, codec: 'vp8', width: 1920, height: 1080 }).join(), /not h264/)
+  assert.match(videoProblems({ decoded: true, codec: 'h264', width: 1024, height: 576 }).join(), /below 1280x720/)
+  assert.deepEqual(videoProblems({ decoded: true, codec: 'h264', width: 390, height: 844 }, { phone: true }), [])
+  assert.match(videoProblems({ decoded: false, reason: 'moov atom not found' }).join(), /does not decode \(moov atom not found\)/)
+  assert.equal(isPhoneSize({ width: 390, height: 844 }), true)
+  assert.equal(isPhoneSize({ width: 1024, height: 768 }), false)
+  assert.equal(isPhoneSize({ width: 320, height: 568 }), false)
+  assert.match(videoProblems({ decoded: true, codec: 'h264', width: 100, height: 100 }, { phone: true }).join(), /portrait and at least 360 px wide/)
+  assert.deepEqual(checkStoryboard({ ...base, viewport: { width: 390, height: 844 } }), [])
+  assert.deepEqual(checkStoryboard({ ...base, viewport: { width: 1280, height: 720 } }), [])
+  assert.match(checkStoryboard({ ...base, viewport: { width: 1024, height: 768 } }).join(), /below HD/)
+  assert.deepEqual(checkStoryboard({ ...base, kind: 'verification' }), [])
+  assert.match(checkStoryboard({ ...base, kind: 'demo' }).join(), /kind/)
+})
+
+test('--verify passes a Full HD H.264 MP4 and refuses one below HD, a .webm and a missing file', { skip: !ffmpegBinary() && 'no ffmpeg' }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'ev-verify-'))
+  const make = (name, size, codec = ['-c:v', 'libx264', '-pix_fmt', 'yuv420p']) => {
+    const r = spawnSync(ffmpegBinary(), ['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `testsrc=size=${size}:rate=10:duration=1`, ...codec, join(d, name)], { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+    return join(d, name)
+  }
+  const verify = (...args) => spawnSync(process.execPath, [CLI, '--verify', ...args], { encoding: 'utf8' })
+  const hd = verify(make('hd.mp4', '1920x1080'))
+  assert.equal(hd.status, 0, hd.stdout + hd.stderr)
+  assert.equal(JSON.parse(hd.stdout).codec, 'h264')
+  assert.equal(JSON.parse(hd.stdout).width, 1920)
+  const small = verify(make('small.mp4', '640x360'))
+  assert.equal(small.status, 1)
+  assert.match(small.stdout, /below 1280x720/)
+  assert.equal(verify(make('phone.mp4', '390x844'), '--phone').status, 0)
+  assert.match(verify(make('clip.webm', '1920x1080', ['-c:v', 'libvpx'])).stdout, /is not an \.mp4/)
+  assert.match(verify(join(d, 'nope.mp4')).stdout, /does not exist/)
 })
 
 // A live recording against a small local app: a form that posts and shows the backend's error, and a download.
@@ -148,7 +198,12 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
   const again = spawnSync(process.execPath, [CLI, join(d, 'board.json')], { encoding: 'utf8' })
   assert.equal(again.status, 2)
   assert.match(again.stderr, /never overwritten/)
-  if (manifest.video.mp4) assert.equal(manifest.video.mp4.decoded, true)
+  // The MP4 is not optional: always written, H.264, Full HD by default.
+  assert.ok(manifest.video.mp4?.file && existsSync(manifest.video.mp4.file), 'the MP4 is written')
+  assert.equal(manifest.video.mp4.decoded, true)
+  assert.equal(manifest.video.mp4.codec, 'h264')
+  assert.deepEqual([manifest.video.mp4.width, manifest.video.mp4.height], [1920, 1080])
+  assert.equal(manifest.video.mp4.problems, undefined)
 })
 
 test('a routes module sets up the recorded context: its notice is on the title card and in the manifest, and a finish() that throws fails the recording', { skip: !hasChromium && 'no Playwright Chromium installed', timeout: 120000 }, async () => {

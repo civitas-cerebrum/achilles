@@ -3,9 +3,10 @@ name: evidence-capture
 description: >
   Evidence-first verification of one functional task, loaded by an `author`
   dispatch: compose one Steps-API spec with per-step screenshots, run it with
-  video, trace, HAR and console capture, and freeze an immutable, redacted
-  bundle under `tests/e2e/evidence/<slug>-<ts>/` that a human can open or
-  attach to a ticket. Triggers: "verify this flow with evidence", "screenshot
+  video, trace, HAR and console capture, record the captioned MP4 every
+  verdict carries, and freeze an immutable, redacted bundle under
+  `tests/e2e/evidence/<slug>-<ts>/` that a human can open or attach to a
+  ticket. Triggers: "verify this flow with evidence", "screenshot
   every step", "record this scenario", "show me proof that X works",
   "evidence package for X", "daily QA task", and the evidence run inside the
   verify-change workflow. Not for growing a durable suite, expanding
@@ -24,6 +25,7 @@ The deliverable is the bundle, not the test. The spec is the means; the bundle i
 4. **Pass criterion**: one sentence; the verdict is grounded in it, not in your reading.
 5. **Bundle slug**: kebab-case; and an optional app build id for `summary.md`.
 6. **Mode**: `live` (default: phases 1–5), `dry-run` (compose only; `summary.md` says `Verdict: NOT RUN`), `existing` (wrap a named spec with the capture flags without modifying it).
+7. **Evidence video**: on unless the brief carries `Evidence video: off (<reason>)` or the environment has `ACHILLES_EVIDENCE_VIDEO=off` ([`references/evidence-video.md`](references/evidence-video.md) §"Always on, and the opt-out"). Not a question to ask: no line means on.
 
 Any missing input is a `NEEDS_CONTEXT` return listing the missing items; do not guess.
 
@@ -39,7 +41,7 @@ A failing run is a first-class outcome: one in-bundle retry after fixing a suspe
 
 ## Phase 4: bundle
 
-**A watchable video** of a flow or a reproduction is a storyboard played by `npx --no-install achilles-video`: captioned steps at a readable pace, an off-camera login, an evidence page and the expected and actual result ([`references/evidence-video.md`](references/evidence-video.md)).
+**The captioned MP4 is part of every bundle**, whatever the verdict: a storyboard whose captions are the spec's steps, in the same order and numbering as the screenshots, played by `npx --no-install achilles-video` (`kind: verification` for a pass, `reproduction` for a failure), copied to `<bundle>/video.mp4` and checked with `npx --no-install achilles-video --verify`: captioned steps at a readable pace, an off-camera login, an evidence page and the expected and actual result ([`references/evidence-video.md`](references/evidence-video.md)). The run's own Playwright recording stays in the bundle as the forensic copy; it is not the evidence video. Under the opt-out no MP4 is recorded, and `summary.md` says `Video: skipped (opted out: <reason>)`. An API-only verdict (every step a `steps.api*` call, nothing to film) carries the flow video instead: `npx --no-install achilles-flow <test-results/…/api-transcript.json> --out <bundle>/flow --all`, its `flow.mp4` copied to `<bundle>/video.mp4` and checked with `--verify` the same way, `flow.html` and `flow.mmd` kept beside it.
 
 Layout, `summary.md` sections and verdict definitions: [`references/bundle-and-summary.md`](references/bundle-and-summary.md). `PASSED` (every assertion resolved, criterion reflected in the final assertion; surprising side observations go in Notes), `FAILED` (an assertion failed), `INCONCLUSIVE` (the runner never reached the criterion: crash, setup error, unreachable network). The verdict is read from the run output, never from how the screenshots look. Every link in `summary.md` points at a file that exists; missing captures are named under `## Capture gaps`.
 
@@ -52,7 +54,7 @@ On a native app (`E2E_PLATFORM=ios` or `android`) there is no browser: no trace,
 | Screenshot per meaningful step | through the `driver` fixture in the bundle spec, or `npx wdio session -s <slug> screenshot` in the discovery walk; `steps.screenshot()` only once [`platform-steps.md`](../platform-testing/references/platform-steps.md) lists it as a platform step. The fixture attaches `failure-screenshot` on a failure | `NN-<step>.png`, `failure-screenshot.png` |
 | Page source at the end and at a failure | `steps.getPageSource()` written by the spec; the fixture also attaches `page-source` and `failure-screenshot` on a failure | `NN-<step>.xml`, `failure-screenshot.png`, `page-source.xml` |
 | Device log for the run's time window | syslog on iOS, logcat on Android, read through the `driver` fixture (in the spec or in the fixture's `onSessionStarted`); where the spec cannot read it, a named capture gap, and a framework gap ([framework-gap.md](../achilles-orchestrator/references/framework-gap.md)) when the framework offers no way. `npx wdio session -s <slug> logs` belongs to a separate reproduction session, never to the run | `device.log` |
-| Screen recording | started and stopped through the `driver` fixture around the scenario, its steps' start times noted, then captioned with `npx --no-install achilles-caption` ([evidence-video.md](references/evidence-video.md) §"Device recordings"); otherwise a named capture gap (framework gap when no way exists). A recording of the discovery walk is labelled as such (`label: "discovery"`), never as the run | `recording.mp4`, `recording.captioned.mp4`, `recording.vtt` |
+| Screen recording | started and stopped through the `driver` fixture around the scenario, its steps' start times noted, then captioned with `npx --no-install achilles-caption` ([evidence-video.md](references/evidence-video.md) §"Device recordings"); the captioned recording is the evidence video here, required like the web one (`npx --no-install achilles-video --verify`, with `--phone` for a phone-size recording) except under the opt-out. Where no way exists it is a named capture gap and a framework gap, and the evidence is incomplete (the return says so). A recording of the discovery walk is labelled as such (`label: "discovery"`), never as the run | `recording.mp4`, `recording.captioned.mp4`, `recording.vtt` |
 | Target | platform, capabilities file path, device model or class, OS version, real or virtual (from the capabilities file and the ledger `devices[]` entry when one exists), app version (from the run's attachments or the `## Test Infrastructure` section of `tests/platform/docs/app-context.md`) | `summary.md` §Environment |
 
 - Phase 1 discovery uses the [platform inspection protocol](../achilles-orchestrator/references/platform-inspection-protocol.md) with the run's capabilities file and the session name `companion-<slug>`, closed before Phase 2. Never answer a system alert the task does not name.
@@ -67,7 +69,7 @@ Any captured `network.har` or `console.log` gets a redaction pass before anythin
 ## Hard rules
 
 1. The bundle is the deliverable; a passing test without a bundle is a failure of this skill. Phase 4 runs even when Phase 3 failed.
-2. No capture is dropped to make the run faster; a capture that failed to record is a named gap.
+2. No capture is dropped to make the run faster; a capture that failed to record is a named gap. The captioned MP4 is never a gap you can ship as complete: without it (and without the opt-out) the return is `BLOCKED` naming what stopped the recording.
 3. No raw selectors outside the bundle-scoped exception; the spec is a proper Steps API test.
 4. No edits to durable files (`journey-map.md`, `app-context.md`, `adversarial-findings.md`, `playwright.config.ts`, `package.json`, committed specs).
 5. No exfiltration: bundle contents never leave the machine unless the brief authorises both the artifact and the destination.
@@ -78,4 +80,4 @@ Any captured `network.har` or `console.log` gets a redaction pass before anythin
 
 ## Return
 
-`DONE` with the verdict, the absolute bundle path, the capture-gap and redaction summaries, and the design findings. The next step (graduate into a durable test via the author-scenario workflow, diagnose a failure, file a ticket) is the orchestrator's `NEEDS_CONTEXT` question to the user, not yours; include in `summary` the one line the orchestrator needs: the cascade-relevant facts you observed (project scaffolded or not, repository entries reused or proposed).
+`DONE` with the verdict, the absolute bundle path, `video` (the bundle's `video.mp4` path, after `--verify` passed; or `video: skipped` with `video-skipped: "opted out: <reason>"` under the opt-out), the capture-gap and redaction summaries, and the design findings. The next step (graduate into a durable test via the author-scenario workflow, diagnose a failure, file a ticket) is the orchestrator's `NEEDS_CONTEXT` question to the user, not yours; include in `summary` the one line the orchestrator needs: the cascade-relevant facts you observed (project scaffolded or not, repository entries reused or proposed).

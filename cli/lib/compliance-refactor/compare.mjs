@@ -37,6 +37,141 @@ function alignActions(before, after) {
 
 export const entryText = (e) => (e.type === 'check' ? e.text : e.type === 'action' ? actionText(e) : e.text);
 
+/**
+ * A helper's parameter given a name or a property chain is recorded as the caller wrote it (`passed.id` for
+ * `employee.id` in `expectRenewalDue(served, 0, passed)`), so an inlined helper pairs with the helper's check. A
+ * refactor can as well keep the helper's own name (`[row, employee] = [served.rows[0], passed]` and `employee.id`):
+ * the same value under the name the helper gave it, which is how the record read every helper before. So an entry
+ * that carries that reading (`plain`) and finds no partner as recorded is read with the helper's names where that
+ * reading does find one: a partner on the other side, as recorded or read the same way, or a claim that names it.
+ * The entry is never read so where its recorded text has a partner or a claim, and the reading changes the names in
+ * the text only: what it checks and how strictly is compared as for any other entry.
+ */
+function settleAliases(bEntries, aEntries, claims, ids) {
+  if (!bEntries.some((e) => e.plain) && !aEntries.some((e) => e.plain)) return;
+  const key = (e) => `${e.type === 'opaque' ? 'action' : e.type}\0${entryText(e)}`;
+  const plainKey = (e) => key({ ...e, ...e.plain });
+  const bag = (es) => { const m = new Map(); for (const e of es) m.set(key(e), (m.get(key(e)) || 0) + 1); return m; };
+  const take = (m, k) => { const n = m.get(k) || 0; if (n) m.set(k, n - 1); return n > 0; };
+  // what each side has with no partner as recorded
+  const aLeft = bag(aEntries); const bLeft = bag(bEntries);
+  const bOpen = bEntries.filter((e) => !take(aLeft, key(e)));
+  const aOpen = aEntries.filter((e) => !take(bLeft, key(e)));
+  const mine = (c) => !c.test || ids.includes(c.test);
+  const named = { before: new Set(), after: new Set() };
+  for (const c of (claims.checks || []).filter(mine)) { named.before.add(`check\0${c.before}`); for (const t of c.after || []) named.after.add(`check\0${t}`); }
+  for (const c of (claims.actions || []).filter(mine)) { if (c.dropped !== undefined) named.before.add(`action\0${c.dropped}`); if (c.added !== undefined) named.after.add(`action\0${c.added}`); }
+  const read = (e) => { e.recorded = entryText(e); Object.assign(e, e.plain); delete e.plain; };
+  const bFree = bOpen.filter((e) => e.plain && !named.before.has(key(e)));
+  const aFree = aOpen.filter((e) => e.plain && !named.after.has(key(e)));
+  // the open entries by text, to take a partner from: one whose value (`canon`, its values as the calls that made
+  // them) differs is no partner, though the names match (a helper's `res` given another response)
+  const index = (es) => { const m = new Map(); for (const e of es) (m.get(key(e)) || m.set(key(e), []).get(key(e))).push(e); return m; };
+  const aIdx = index(aOpen); const bIdx = index(bOpen);
+  // `x`, read with the helper's names, against `y`: where `y` holds a helper's name as another name of its own test
+  // (`const res = r2`), that must be the name the helper was given (`r1` is no partner of `res` holding `r2`)
+  // and a name the test declared or reassigned as a name or a chain must last have been given that very text (one it
+  // reassigned to anything else is no partner); and where both readings by value
+  // (`canon`) part where each writes a literal (`api.get("/x")`, `api.get("/y")`), the two read other values: a
+  // renamed function of the shared layer parts them at a name, never inside a literal
+  const rootOf = (t) => (/^[A-Za-z_$][\w$]*/.exec(t) || [t])[0];
+  // Positive evidence only: the name holds the very value the helper was given (`probe = await put(…); const badUnit =
+  // probe`), or was declared or last assigned as that very text, or both readings by value are the same value
+  // (for checks: an action keeps its helper's names as #147 reads them, `f.browser.newContext` as `browser.newContext`)
+  const sameValue = (x, y) => x.type !== 'check' || Object.entries(x.aliasOf || {}).every(([n, t]) => {
+    const tw = y.twins && y.twins[n];
+    if (tw && tw.includes(rootOf(t))) return true;
+    if (y.rebound && n in y.rebound) return y.rebound[n] === t;
+    return !!(x.canon && y.canon && x.canon.target === y.canon.target && x.canon.expected === y.canon.expected);
+  });
+  const partner = (idx, k, e) => { const q = idx.get(k); const i = q ? q.findIndex((y) => y !== e && sameValue(e, y)) : -1; return i < 0 ? null : q.splice(i, 1)[0]; };
+  const bothPlain = (x, y) => sameValue(x, y) && sameValue(y, x);
+  const drop = (idx, e) => { const q = idx.get(key(e)); const i = q ? q.indexOf(e) : -1; if (i >= 0) q.splice(i, 1); };
+  // before read with the helper's names against an after as recorded, or one a claim names
+  for (const e of bFree) { const k = plainKey(e); if (partner(aIdx, k, e) || named.before.has(k)) { drop(bIdx, e); read(e); } }
+  // after read with the helper's names against a before as recorded, or one a claim names
+  for (const e of aFree.filter((x) => x.plain)) { const k = plainKey(e); if (partner(bIdx, k, e) || named.after.has(k)) { drop(aIdx, e); read(e); } }
+  // both read with the helper's names (one helper, called with other names before and after)
+  const bPlain = new Map();
+  for (const e of bFree.filter((x) => x.plain)) { const k = plainKey(e); (bPlain.get(k) || bPlain.set(k, []).get(k)).push(e); }
+  for (const e of aFree.filter((x) => x.plain)) {
+    const q = bPlain.get(plainKey(e)); const i = q ? q.findIndex((y) => bothPlain(y, e)) : -1;
+    if (i >= 0) { read(q.splice(i, 1)[0]); read(e); }
+  }
+}
+
+/** Do the two checks' readings by value part inside a literal both write there (another path, another id, another body)? */
+function partInLiteral(x, y) {
+  if (!x.canon || !y.canon) return false;
+  for (const f of ['target', 'expected']) {
+    const a = x.canon[f]; const b = y.canon[f];
+    if (a === b) continue;
+    let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    if (inLiteral(a, i) && inLiteral(b, i)) return true;
+  }
+  return false;
+}
+
+/** Is position `i` of a reading inside a string (an odd number of unescaped quotes before it) or a number? */
+function inLiteral(t, i) {
+  let q = 0;
+  for (let k = 0; k < i; k++) if (t[k] === '"' && t[k - 1] !== '\\') q++;
+  if (q % 2 === 1) return true;
+  // a number: digits (and a point) back to a character no name holds
+  let k = i; while (k > 0 && /[\d.]/.test(t[k - 1])) k--;
+  return /\d/.test(t[i] || '') && !/[\w$]/.test(t[k - 1] || '');
+}
+
+/**
+ * A check whose subject or expected value a refactor reaches another way (a helper given `await api.get(PATH)` checks
+ * `probe.status`; the refactor reads the same answer from a helper that returns it, `reads.list.status`) is the same
+ * check when both are the same value checked the same way: each check carries that reading (`canon`, its values
+ * written as the calls that made them), and a check with no partner as recorded is paired by it. Only checks no
+ * claim names, both sides read so, and only where at least one of the two reads differently from its text.
+ */
+function settleValues(bEntries, aEntries, claims, ids) {
+  const isCheck = (e) => e.type === 'check';
+  if (!bEntries.some((e) => isCheck(e) && e.canon) && !aEntries.some((e) => isCheck(e) && e.canon)) return;
+  const bag = (es) => { const m = new Map(); for (const e of es) m.set(e.text, (m.get(e.text) || 0) + 1); return m; };
+  const take = (m, k) => { const n = m.get(k) || 0; if (n) m.set(k, n - 1); return n > 0; };
+  const bChecks = bEntries.filter(isCheck); const aChecks = aEntries.filter(isCheck);
+  const reading = (e) => (e.canon ? e.canon.text : e.text);
+  // the same text of the same value first: a text that several values share (`probe.status` in two helpers) is
+  // paired with the check of its own value, not the first of that text
+  const both = (e) => `${e.text}\0${reading(e)}`;
+  const aExact = bag(aChecks.map((e) => ({ text: both(e) }))); const bExact = bag(bChecks.map((e) => ({ text: both(e) })));
+  const bRest = bChecks.filter((e) => !take(aExact, both(e)));
+  const aRest = aChecks.filter((e) => !take(bExact, both(e)));
+  const mine = (c) => !c.test || ids.includes(c.test);
+  const namedB = new Set((claims.checks || []).filter(mine).map((c) => c.before));
+  const namedA = new Set((claims.checks || []).filter(mine).flatMap((c) => c.after || []));
+  // then the same value under another text; what is left keeps its text for the pairing that follows
+  const bOpen = bRest.filter((e) => !namedB.has(e.text));
+  const aOpen = aRest.filter((e) => !namedA.has(e.text));
+  const byReading = new Map();
+  for (const e of aOpen) (byReading.get(reading(e)) || byReading.set(reading(e), []).get(reading(e))).push(e);
+  // a pair so found is the same check: the one after the edit is read as its partner before it (what the reader sees
+  // stays the text the test was recorded with)
+  for (const e of bOpen) {
+    const q = byReading.get(reading(e));
+    if (!q || !q.length) continue;
+    const a = q.shift();
+    a.recorded = a.text;
+    for (const f of ['text', 'target', 'expected']) a[f] = e[f];
+    delete a.canon;
+  }
+}
+
+const NOT_FOLLOWED = /\(not followed: [^)]*\)$/;
+
+/** Does an action run inside the function a not-followed call stopped in (the innermost helper on its way, or the callee it names)? */
+function recursesThroughAction(e, entries) {
+  const inner = e.via[e.via.length - 1];
+  const m = /^call:([\w$.]+) \(not followed/.exec(e.text);
+  const names = [inner, m && m[1] !== 'function' ? m[1] : null].filter(Boolean);
+  return entries.some((x) => x.type === 'action' && x.via.some((v) => names.includes(v)));
+}
+
 /** Does the weaker check `a` follow from the stronger check `b` (same family and target)? */
 function implied(b, a) {
   if (a.negated !== b.negated) return false;
@@ -123,6 +258,8 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     const key = b.key;
     const bEntries = b.entries.map((e) => ({ ...e, target: mapTarget(e.target, key) }));
     const aEntries = pair.after.flatMap((t, ti) => t.entries.map((e) => ({ ...e, part: ti, seq: ti * 100000 + e.seq })));
+    settleAliases(bEntries, aEntries, claims, [key, b.id, ...pair.after.map((t) => t.key)]);
+    settleValues(bEntries, aEntries, claims, [key, b.id, ...pair.after.map((t) => t.key)]);
     const out = { key, to: pair.after.map((t) => t.key), how: pair.how, matched: [], strengthened: [], added: [], dropped: [], softened: [], changed: [], moved: [], reordered: [], actions: { matched: 0, dropped: [], conditionalDropped: [], added: [], nowConditional: [] } };
     const problem = (kind, text, detail) => problems.push({ kind, test: key, text, detail });
 
@@ -419,6 +556,10 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         problem('unplanned-helper', v, 'the test now goes through a verb, fixture or helper the suite plan does not have: shared pieces are decided once, in the plan');
       }
       for (const e of aEntries) {
+        // a call the reader did not follow (a recursive helper the piece reaches, a client's `maskSecrets`) marks where
+        // the record stops, not a step the piece takes: its guards are that helper's own. Not where the recursion
+        // performs an action (a retry that calls itself): that is the branch the plan must declare
+        if (e.type === 'opaque' && e.recursive && NOT_FOLLOWED.test(e.text) && !recursesThroughAction(e, aEntries)) continue;
         const v = e.via.map(pieceOf).find(Boolean);
         if (v && e.guards.length && !holds.get(v) && !seen.has(`g:${v}`)) { seen.add(`g:${v}`); problem('undeclared-branch', v, `the plan says ${v} holds no branch, retry or poll, and "${entryText(e)}" runs under ${e.guards.join(', ')} inside it`); }
       }

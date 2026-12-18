@@ -1,25 +1,53 @@
 # Evidence videos: the storyboard and `achilles-video`
 
-A reproduction video shows a developer with no context what was done, what happened and what should
+An evidence video shows a reader with no context what was done, what happened and what should
 have happened, at a pace they can follow. One storyboard file describes it, and one command plays it:
 
 ```
-npx --no-install achilles-video <storyboard.json>            # record: <name>.webm, <name>.mp4, <name>.json
+npx --no-install achilles-video <storyboard.json>            # record: <name>.mp4, <name>.webm, <name>.json
 npx --no-install achilles-video <storyboard.json> --check    # validate only
 npx --no-install achilles-video <storyboard.json> --headed   # watch it while it records
+npx --no-install achilles-video --verify <name>.mp4          # H.264, at least 1280x720, decodes (exit 1 otherwise)
+npx --no-install achilles-video --policy                     # "on" (the default) or "off" (opted out)
 ```
 
 The format is [`schemas/evidence-video.schema.json`](../../../schemas/evidence-video.schema.json); an
 example is [`schemas/evidence-video.fixtures/valid-reproduction.json`](../../../schemas/evidence-video.fixtures/valid-reproduction.json).
 
-## When to use it
+## Always on, and the opt-out
 
-- **Every defect that shows in the UI** gets one, by default: the reproducer records its reproduction
-  ([`../../defect-confirmation/SKILL.md`](../../defect-confirmation/SKILL.md)).
-- A "show me" run whose reader wants to watch the flow rather than read screenshots.
+Every evidence verdict carries a captioned MP4. It is part of the evidence, not an extra:
 
-A defect that never reaches the screen (an API, backend or data defect) needs no video; its evidence
-is the request and response.
+- **every confirmed defect** (`bug`), whatever its surface: the reproducer records its reproduction
+  ([`../../defect-confirmation/SKILL.md`](../../defect-confirmation/SKILL.md)). A defect that never
+  reaches the screen (an API, backend or data defect) is shown through the evidence page: the request
+  and the response, the stored record, the log line, with the decisive value highlighted;
+- **every evidence run**, passed, fixed or failed: the bundle's `video.mp4`
+  ([`bundle-and-summary.md`](bundle-and-summary.md)), with `kind: verification` for a pass or a fix;
+- a "show me" run whose reader wants to watch the flow.
+
+The file is an H.264 `.mp4` at Full HD by default, never below 1280x720 (a phone-size reproduction
+excepted), one caption per step, recorded by `npx --no-install achilles-video`. `--verify` is the check before the
+file is cited: codec, size and a clean decode. A `.webm` alone is not the evidence video. On a native
+app (iOS, Android) there is no browser to play a storyboard in: the device screen recording, given
+its caption track by `achilles-caption` (§"Device recordings" below), is the evidence video
+(`recording.captioned.mp4`, checked with `--verify`, `--phone` when it is phone-size).
+
+**The opt-out.** Anyone may switch the videos off for a run, for example on a developer's machine
+where screenshots are enough. There are two ways, and either one is enough:
+
+- `ACHILLES_EVIDENCE_VIDEO=off` in the environment the run starts from (`npx --no-install achilles-video --policy`
+  prints `off`);
+- the line `Evidence video: off (<reason>)` in the task or context the run is handed. The orchestrator
+  copies the line, as written, into every expert brief of the run.
+
+Off means the recorder is not run. Every return that would have cited the MP4 records instead
+`video: skipped` and `video-skipped: "opted out: <reason>"` (the reason from the brief line, or
+`ACHILLES_EVIDENCE_VIDEO=off`), and the bundle's `summary.md` says the same under `## Evidence`. That is
+complete evidence. Without the opt-out, a return with no MP4, a `.webm` only, or an MP4 that fails
+`--verify` is incomplete evidence: the orchestrator does not hand back `DONE` on it (it sends the expert
+back to record it, and returns `BLOCKED` naming the missing tool when the machine cannot record, for
+example without ffmpeg). `video: skipped` without an opt-out is the same gap.
 
 ## What a video is made of
 
@@ -53,7 +81,7 @@ These are what made the first reproduction videos readable. Keep them.
   exactly, so it is held once. Up to about 30 words; no notes about the recording, no stage directions in
   brackets, no long placeholder lists (the evidence page carries the detail).
 - **One action per step.** The player refuses a step with two.
-- **At least HD, at the default pace.** Full HD (1920×1080) by default and never below 1280×720, except a
+- **At least HD, at the default pace, as an MP4.** Full HD (1920×1080) by default and never below 1280×720, except a
   phone-size reproduction; 400 ms per action, each caption held for its reading time, 5 s of evidence, 4 s
   of closing. Text must be readable at full screen. Actions move quickly; captions stay long enough to
   read once, never so long that the reader waits.
@@ -151,6 +179,8 @@ An existing recording of the same name is never replaced without `--force`. Trea
 failed step as a failed reproduction, not as evidence of the defect. Before citing a video:
 
 - confirm `status: "ok"`, the expectations you rely on, and `decoded: true`;
+- run `npx --no-install achilles-video --verify <name>.mp4` (the manifest's `video.mp4` carries the same codec,
+  size and decode result, and its `problems` when it falls short);
 - watch it once end to end.
 
 Attach the `.mp4` to the ticket. It plays inline in trackers and chat.

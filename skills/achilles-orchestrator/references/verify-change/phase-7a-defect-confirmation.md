@@ -95,8 +95,10 @@ Every verdict carries:
   chains, no "as above", no "upload the fixture → Continue". Every button and menu by its visible
   label, every file by its path.
 - **The reproduction evidence**: the captures behind the verdict (the script's runs, traces and
-  screenshots), and for a `bug` that shows in the UI, a recording of the reproduction (one chapter
-  per step). Other verdicts get no recording. A `bug` without evidence is not recorded as confirmed.
+  screenshots), and for every `bug`, whatever its surface, the captioned reproduction MP4 (one
+  caption per step; [`../../../evidence-capture/references/evidence-video.md`](../../../evidence-capture/references/evidence-video.md)),
+  or `video: skipped` with its reason under the opt-out. Other verdicts get no recording. A `bug`
+  without evidence is not recorded as confirmed.
 - **What it created and deleted.**
 
 A verdict without a reproduction count, or `bug` with no live reproduction, is an incomplete

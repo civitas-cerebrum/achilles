@@ -13,7 +13,7 @@ import { closeProgress, recordFinished, refreshProgress, registerProgress } from
 import { closeSessions, registerReporting } from './hooks/reporting'
 import { registerReturnTracking, reviewReturn } from './hooks/returns'
 import { closeSelectorScope, registerSelector } from './hooks/selector'
-import { recordConfirmation, recordReceipt, registerSignoff } from './hooks/signoff'
+import { recordConfirmation, recordReceipt, registerSignoff, videoOptOut } from './hooks/signoff'
 import { ORCHESTRATOR, checkoutRoot, editRun, exists, expertLabel, isDisabled, isExpert, note, readRuns, roleOf, setDisabled, under, whoIs, writeRuns } from './hooks/context'
 
 const CONTRACT_REF = 'skills/achilles-orchestrator/references/controller-contract.md'
@@ -127,7 +127,8 @@ async function delegate($: EngineInterface, task: string, context?: string, from
     if (!(await exists($, `${root}/${file}`)) && !(await exists($, `${cwd}/${file}`))) return `NEEDS_CONTEXT\nRun ${resume} has no .achilles/runs/${resume}/resume.json to resume from.`
   }
   const id = resume ?? `qa-${(await $.clock.now()).toString(36)}`
-  const run: AchillesRun = { id, task: task.trim() === '' ? `resume run ${id}` : task, dir: `.achilles/runs/${id}`, experts: [], startedAt: await $.clock.now() }
+  const optOut = videoOptOut(`${task}\n${context ?? ''}`)
+  const run: AchillesRun = { id, task: task.trim() === '' ? `resume run ${id}` : task, dir: `.achilles/runs/${id}`, experts: [], startedAt: await $.clock.now(), ...(optOut ? { videoOptOut: optOut } : {}) }
   await writeRuns($, runs => [...runs, run])
   const lead = resume ? `Resume run ${id}: read ${run.dir}/resume.json before anything else and continue from where it stopped, in the same state directory.\n` : ''
   const prompt = `[achilles run=${id}]\n${lead}Run ${id}. State directory: ${run.dir}/ (briefs/<slug>.md, reports/<slug>.md, resume.json).\n\nTask: ${run.task}${context ? `\n\nContext:\n${context}` : ''}`

@@ -78,6 +78,8 @@ export type AchillesRun = {
   judge?: { last: 'satisfied' | 'not-satisfied'; consecutive: number }
   /** Playwright run archives the reporting hook wrote during this run. */
   archived?: number
+  /** The evidence-video opt-out the delegate task or context carried (`Evidence video: off (<reason>)`), as "opted out: <reason>". */
+  videoOptOut?: string
   selector?: AchillesSelectorScope
   /** When the run was delegated (epoch ms). */
   startedAt?: number
