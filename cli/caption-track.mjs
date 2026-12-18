@@ -217,6 +217,11 @@ function ffmpegBinary() {
   return spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' }).status === 0 ? 'ffmpeg' : undefined;
 }
 const run = (ffmpeg, args) => spawnSync(ffmpeg, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+/**
+ * Whether this ffmpeg can draw the captions: its `subtitles` filter exists only when it was built with libass. A stock
+ * Homebrew ffmpeg has none; without this check the run failed with an ffmpeg option error and no word of the cause.
+ */
+export const drawsCaptions = (ffmpeg) => /\ssubtitles\s+V->V/.test(run(ffmpeg, ['-hide_banner', '-filters']).stdout ?? '');
 function durationMs(ffmpeg, file) {
   const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(run(ffmpeg, ['-hide_banner', '-i', file]).stderr ?? '');
   return m ? Math.round((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000) : null;
@@ -398,6 +403,7 @@ function lateResults(ffmpeg, file, size, cues) {
 export function captionRecording(recording, captions, { out, force = false, ffmpeg = ffmpegBinary(), font = process.env.ACHILLES_CAPTION_FONT || null } = {}) {
   if (font && !existsSync(font)) throw Object.assign(new Error(`${font}: no such font file`), { exit: 2 });
   if (!ffmpeg) throw Object.assign(new Error('no ffmpeg: install the optional dependency ffmpeg-static, or put ffmpeg on PATH'), { exit: 2 });
+  if (!drawsCaptions(ffmpeg)) throw Object.assign(new Error(`${ffmpeg} cannot draw captions: it has no subtitles filter (built without libass). Install the optional dependency ffmpeg-static (npm install, scripts enabled: it ships with libass), or put an ffmpeg built with libass first on PATH`), { exit: 2 });
   const dir = out ? resolve(out) : dirname(resolve(recording));
   const name = basename(recording, extname(recording));
   const files = { vtt: join(dir, `${name}.vtt`), mp4: join(dir, `${name}.captioned.mp4`), manifest: join(dir, `${name}.captions.json`) };

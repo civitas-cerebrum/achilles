@@ -127,6 +127,8 @@ npx --no-install achilles-caption <captions.json> --check            # validate 
 npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.ttf>   # where libass finds no system font
 ```
 
+- **The ffmpeg:** captions are drawn by libass, so the ffmpeg must have the `subtitles` filter. `ffmpeg-static`
+  (an optional dependency) has it; a stock Homebrew ffmpeg does not, and `achilles-caption` refuses it (exit 2).
 - **The captions file** ([`schemas/caption-track.schema.json`](../../../schemas/caption-track.schema.json)):
   `title`, `steps` (`caption` and `atMs`, the step's start in ms from the start of the recording),
   `closing` (`expected`, `actual`), and `label: "discovery"` for a discovery walk, which is never
