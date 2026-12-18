@@ -70,10 +70,13 @@ test('the device card\'s ASS: the verdict drawn first as a shape and words, ACTU
   assert.match(closing('failed'), new RegExp(`Closing,\\{\\\\fs\\d+\\\\c${ass(RED)}&\\\\p1[^}]*\\}m [\\d ml]+\\{\\\\p0\\} FAILED\\\\N\\\\N.*${ass(GREY)}&\\}EXPECTED.*${ass(RED)}&\\}ACTUAL`));
   // skipped: a grey slashed ring (a drawing with curves) and SKIPPED, ACTUAL grey
   assert.match(closing('skipped'), new RegExp(`\\\\c${ass(GREY)}&\\\\p1[^}]*\\}m [\\d ]+ b [^{]+\\{\\\\p0\\} SKIPPED.*${ass(GREY)}&\\}ACTUAL`));
-  // the verdict line is the largest text on the card: twice the body size
+  // the verdict line is the largest text on the card: 1.36 times the body size, its mark scaled with it
   const fs = [...closing('passed').matchAll(/\\fs(\d+)/g)].map((m) => Number(m[1]));
   assert.equal(fs[0], Math.max(...fs));
-  assert.equal(fs[0], 2 * fs.at(-1));
+  assert.equal(captionTrack.VERDICT_SCALE, 1.36);
+  assert.equal(fs[0], Math.round(1.36 * fs.at(-1)));
+  const markH = Math.max(...[...closing('passed').matchAll(/\\p1[^}]*\}m ([\d ml]+)\{/g)][0][1].split(/[ ml]+/).filter(Boolean).map(Number));
+  assert.equal(markH, Math.round(Math.round(fs[0] * 0.74)), 'the mark about a capital\'s height of the verdict line');
   // no verdict recorded: Expected and Actual only, no line, no mark, nothing green or red
   const none = closing(undefined);
   assert.ok(!/\\p1/.test(none) && !/PASSED|FAILED|SKIPPED/.test(none), none);
@@ -89,6 +92,9 @@ test('the storyboard card\'s HTML: the verdict first, as an svg mark and words; 
   assert.match(pass, /<div class="verdict" data-verdict="passed" style="color:#86EFAC"><svg[^>]*>.*<\/svg><span>PASSED<\/span><\/div>/);
   assert.match(pass, /color:#86EFAC">Actual</);
   assert.ok(!pass.includes(RED), 'no red on a passed card');
+  // 1.36 times the 26 px text, the svg mark scaled with it
+  assert.match(pass, /\.close \.verdict\{[^}]*font-size:35px/);
+  assert.match(pass, /\.close \.verdict svg\{width:32px;height:32px/);
   assert.match(closingHtml('e', 'a', 'reproduced'), /<span>DEFECT REPRODUCED<\/span>.*color:#FCA5A5">Actual</);
   assert.match(closingHtml('e', 'a', 'blocked'), /<span>BLOCKED<\/span>.*color:#D1D5DB">Actual</);
   const none = closingHtml('e', 'a', undefined);

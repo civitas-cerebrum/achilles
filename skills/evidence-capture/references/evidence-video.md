@@ -141,7 +141,7 @@ A native app has no browser to draw captions in: the device records its own scre
 `startRecordingScreen`). The captions are added afterwards, laid out and styled as a storyboard video: a
 **title card** of its own (navy, the title in bold white, the label in grey), the footage with each "Step N:"
 caption in bold white in a slim navy strip **below** it, centred (a "Setting up the test" line before step 1), and a **closing
-card** of its own, bold and centred like the title card: the verdict first, at twice the text's size, in its colour with its
+card** of its own, bold and centred like the title card: the verdict first, at 1.36 times the text's size, in its colour with its
 mark (§"The verdict on the closing card"), then EXPECTED in grey and ACTUAL in the verdict's colour over large white text.
 The closing card is held for its reading time at a plain reading pace, 250 ms a word (the verdict's included) plus 400 ms, at least
 `closingMs` (4 s), at most 12 s: a card has nothing else to watch, unlike a step caption read while its screen is

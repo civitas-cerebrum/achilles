@@ -216,8 +216,8 @@ pre{white-space:pre-wrap;margin:0;font:14px/1.45 ui-monospace,Menlo,monospace} m
 .card h1{font-size:34px;margin:0 0 14px} .card p{font-size:18px;color:#d1d5db;margin:0;white-space:pre-line}
 .close{display:flex;flex-direction:column;justify-content:center;height:100vh;background:#111827;color:#fff;padding:0 110px}
 .close h2{font-size:15px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 8px;color:#9ca3af} .close p{font-size:26px;line-height:1.4;margin:0 0 36px}
-.close .verdict{display:flex;align-items:center;gap:18px;font-size:52px;font-weight:800;letter-spacing:.02em;margin:0 0 40px}
-.close .verdict svg{width:48px;height:48px;flex:none}`;
+.close .verdict{display:flex;align-items:center;gap:12px;font-size:35px;font-weight:800;letter-spacing:.02em;margin:0 0 40px}
+.close .verdict svg{width:32px;height:32px;flex:none}`;
 
 // The verdict's mark as a shape, not a glyph (a font without ✓, ✗ or ⊘ draws a box): a check, a cross, a slashed ring.
 const MARKS = {

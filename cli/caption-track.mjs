@@ -288,8 +288,8 @@ const assTime = (ms) => {
 };
 /** A closing cue's Expected and Actual as its card draws them (`cardText` when it was shortened), without the verdict line. */
 const closingParts = (q) => cleanText(q.cardText ?? q.text).split('\n').slice(q.verdict ? 1 : 0).join('\n').replace(/^Expected: /, '').split(/\nActual: /);
-/** The verdict line's size, against the card's text size: achilles-video's 52 css px over its 26. */
-const VERDICT_SCALE = 2;
+/** The verdict line's size, against the card's text size: achilles-video's 35 css px over its 26 (1.36; twice, then 1.6, was too loud). */
+export const VERDICT_SCALE = 1.36;
 /**
  * The verdict's mark as an ASS vector drawing `h` px tall (a check, a cross, or a circle with a slash), so it is drawn
  * whatever font libass finds: Arial has no ✓, ✗ or ⊘, and a font without them draws a box or nothing.
