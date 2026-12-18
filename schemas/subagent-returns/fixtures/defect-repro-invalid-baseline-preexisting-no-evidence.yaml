@@ -13,18 +13,29 @@ reproduction:
 baseline:
   result: reproduced
   origin: worsened
+  criterion: none
   method: live
   platform: web
   change-build: https://pr-1234.preview.example.test (commit 4f2a9c1)
   main-build: https://main.preview.example.test (commit 9b07e3d, the merge-base)
   main-commit: 9b07e3d
   main-commit-date: 2026-12-10
-  main-verified: git merge-base --is-ancestor 9b07e3d origin/main exited 0
+  main-commit-source:
+    kind: embedded
+    ref: the version endpoint of the main environment, field commit
+  main-verified:
+    command: git merge-base --is-ancestor 9b07e3d origin/main
+    exit: 0
+    against: 2c4e8a1
   drift:
-    commits: 0
+    merge-base: 9b07e3d
+    direction: same
+    ahead: 0
+    behind: 0
     days: 0
-    touches-path: false
-    checked: git rev-list --count 9b07e3d..9b07e3d; the build is the merge-base
+    overlap:
+      hunks: []
+    checked: git rev-list --count both ways; git diff against the merge-base on the root-cause files
   attempts: 4
   observed: 4
   reason: main already drops the date of birth; the PR also moves the address into the birth-month blank

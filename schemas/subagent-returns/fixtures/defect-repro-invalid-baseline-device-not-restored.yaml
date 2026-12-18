@@ -13,23 +13,37 @@ reproduction:
 baseline:
   result: reproduced
   origin: pre-existing
+  criterion: none
   method: live
   platform: ios
   change-build: com.example.app 5.12.0 (412), PR build
   main-build: com.example.app 5.12.0 (409), main-branch debug build
   main-commit: 9b07e3d
   main-commit-date: 2026-12-10
-  main-verified: git merge-base --is-ancestor 9b07e3d origin/main exited 0
+  main-commit-source:
+    kind: embedded
+    ref: the version endpoint of the main environment, field commit
+  main-verified:
+    command: git merge-base --is-ancestor 9b07e3d origin/main
+    exit: 0
+    against: 2c4e8a1
   drift:
-    commits: 0
+    merge-base: 9b07e3d
+    direction: same
+    ahead: 0
+    behind: 0
     days: 0
-    touches-path: false
-    checked: git rev-list --count 9b07e3d..9b07e3d; the build is the merge-base
+    overlap:
+      hunks: []
+    checked: git rev-list --count both ways; git diff against the merge-base on the root-cause files
   attempts: 3
   observed: 3
   restored: false
   identified-by: the same misplaced address in paragraph 3 on main, same screen text
-  install-grant: brief .achilles/runs/qa-x/briefs/repro-d2.md item 8, granted by the user in the delegate context
+  install-grant:
+    brief: .achilles/runs/qa-x/briefs/repro-d2.md
+    line: "Main build: you may install the main debug build in place of the PR build on this device, then reinstall the PR build."
+    granted-by: the user, in the delegate context
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

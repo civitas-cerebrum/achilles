@@ -419,6 +419,56 @@ export async function evidenceGaps($: EngineInterface, cwd: string, block: Recor
   return gaps
 }
 
+const SHA = /^[0-9a-f]{7,40}$/
+/** Two abbreviations of one commit name the same commit. */
+const sameCommit = (a: string, b: string) => SHA.test(a) && SHA.test(b) && (a.startsWith(b) || b.startsWith(a))
+
+/** What the proof that a main build is main lacks: its commit, from a named source (a CI artifact's hash matching the installed file), an is-ancestor check that exited 0 against origin/main, and its drift from the merge-base in either direction, with any overlap judged. */
+export function mainProofGaps(b: Record<string, unknown>, origin: string): string[] {
+  const gaps: string[] = []
+  const num = (v: unknown) => (typeof v === 'number' ? v : Number.NaN)
+  const commit = str(b['main-commit'])
+  if (!SHA.test(commit)) gaps.push(`the main build names no commit it was made from (baseline.main-commit), so nothing shows the tool resolved "main" to main (${BASELINE_REF} §"The main build")`)
+  if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(str(b['main-commit-date']))) gaps.push('the main build gives no date for its commit (baseline.main-commit-date)')
+  const src = (b['main-commit-source'] ?? {}) as Record<string, unknown>
+  const kind = str(src.kind)
+  if (!['embedded', 'ci-metadata', 'deployment-record'].includes(kind) || !str(src.ref).trim()) gaps.push(`the main build does not say where its commit was read (baseline.main-commit-source: kind embedded, ci-metadata or deployment-record, and ref) (${BASELINE_REF} §"The main build")`)
+  else if (kind === 'ci-metadata') {
+    const art = str(src['artifact-sha256']).toLowerCase()
+    const inst = str(src['installed-sha256']).toLowerCase()
+    if (!/^[0-9a-f]{64}$/.test(art) || !/^[0-9a-f]{64}$/.test(inst)) gaps.push('a main commit read from CI metadata with no SHA-256 of the CI artifact and of the installed file (main-commit-source.artifact-sha256, installed-sha256)')
+    else if (art !== inst) gaps.push('the CI artifact the commit was read from is not the file installed (artifact-sha256 differs from installed-sha256), so the commit says nothing about the build under test')
+  }
+  const v = (b['main-verified'] ?? {}) as Record<string, unknown>
+  if (typeof b['main-verified'] !== 'object' || !/--is-ancestor/.test(str(v.command)) || typeof v.exit !== 'number' || !SHA.test(str(v.against)))
+    gaps.push(`the main build has no recorded check that its commit is on the main branch (baseline.main-verified: command with git merge-base --is-ancestor, exit, and the origin/main commit it ran against, after git fetch origin +refs/heads/main:refs/remotes/origin/main) (${BASELINE_REF} §"The main build")`)
+  else if (v.exit === 1) gaps.push('the is-ancestor check exited 1: the main build\'s commit is not on main, so it is not a main build; install nothing and return not-checked with what the tool resolved to')
+  else if (v.exit !== 0) gaps.push(`the is-ancestor check exited ${String(v.exit)}: an error of the check (128 is usually a ref the clone lacks; fetch +refs/heads/main:refs/remotes/origin/main), not a verdict; run it again or return not-checked with the error`)
+  const d = (b.drift ?? {}) as Record<string, unknown>
+  const ahead = num(d.ahead)
+  const behind = num(d.behind)
+  const days = num(d.days)
+  const ov = (d.overlap ?? {}) as Record<string, unknown>
+  const hunks = Array.isArray(ov.hunks) ? ov.hunks : undefined
+  if (typeof b.drift !== 'object' || !SHA.test(str(d['merge-base'])) || !(ahead >= 0) || !(behind >= 0) || !(days >= 0) || !['same', 'ahead', 'behind'].includes(str(d.direction)) || hunks === undefined || !str(d.checked).trim()) {
+    gaps.push(`the main build has no drift from the merge-base recorded (baseline.drift: merge-base, direction, ahead, behind, days, overlap.hunks, checked); a build at an unknown distance is never used (${BASELINE_REF} §"The main build")`)
+    return gaps
+  }
+  const direction = ahead === 0 && behind === 0 ? 'same' : ahead > 0 && behind === 0 ? 'ahead' : behind > 0 && ahead === 0 ? 'behind' : 'diverged'
+  if (direction === 'diverged') gaps.push(`a main build ${ahead} ahead of and ${behind} behind the merge-base is not on main's line: a commit on main is either an ancestor of the merge-base or descends from it`)
+  else if (direction !== str(d.direction)) gaps.push(`drift.direction says ${str(d.direction)}, and ahead ${ahead}, behind ${behind} say ${direction}`)
+  if (direction === 'same' && SHA.test(commit) && !sameCommit(commit, str(d['merge-base']))) gaps.push(`drift counts 0 commits either way, yet the main commit ${commit} is not the merge-base ${str(d['merge-base'])}: recount (git rev-list --count both ways) or explain`)
+  const bad = hunks.filter(h => !h || typeof h !== 'object' || !str((h as Record<string, unknown>).file).trim() || !str((h as Record<string, unknown>).summary).trim())
+  if (bad.length > 0) gaps.push('an overlap hunk with no file or no summary (drift.overlap.hunks: file and a one-line summary each)')
+  if (hunks.length > 0 && (typeof ov.related !== 'boolean' || !str(ov.reason).trim())) gaps.push(`${hunks.length} hunk(s) between the build and the merge-base touch the root-cause files, with no judgement whether they change the defect's code path (drift.overlap.related and reason) (${BASELINE_REF} §"The main build")`)
+  const far = days > MAX_DRIFT_DAYS
+  if (origin !== 'undetermined' && (far || ov.related === true)) {
+    const where = direction === 'ahead' ? `${ahead} commits ahead of` : `${behind} commits behind`
+    gaps.push(`a main build ${days} days and ${where} the merge-base${ov.related === true ? ', with commits that change the defect\'s code path,' : ''} cannot classify it: the origin is undetermined (${BASELINE_REF} §"The main build")`)
+  }
+  return gaps
+}
+
 /** Attempts on main a clean baseline needs: as many as on the change build, or, for a defect seen only some of the time, enough to expect it three times at that rate. */
 export function baselineAttemptsNeeded(attempts: number, observed: number): number {
   if (!(attempts > 0) || !(observed > 0)) return 0
@@ -446,20 +496,16 @@ export async function baselineGaps(block: Record<string, unknown>, exists: (path
   else if (BASELINE_RESULTS.has(result) && !ORIGIN_RESULTS[origin]!.includes(result)) gaps.push(`baseline.origin ${origin} cannot rest on result ${result} (it needs ${ORIGIN_RESULTS[origin]!.join(' or ')})`)
   if ((origin === 'undetermined' || origin === 'not-applicable') && !reason) gaps.push(`baseline.origin ${origin} with no reason (say "baseline not checked: <why>", or which change is not under test)`)
   if (origin === 'goal-not-met' && !str(b.goal).trim()) gaps.push('baseline.origin goal-not-met with no goal (quote the criterion or ticket text that says what the change was to do)')
+  const criterion = str(b.criterion).trim()
+  if (seen && !criterion) gaps.push(`baseline.origin ${origin} names no criterion it maps to (baseline.criterion: the criterion or ticket goal, or none)`)
+  if (origin === 'goal-not-met' && criterion.toLowerCase() === 'none') gaps.push('baseline.origin goal-not-met with criterion none: a goal not met maps to the criterion or ticket goal it misses')
+  if (origin === 'pre-existing' && criterion && criterion.toLowerCase() !== 'none' && !str(b['not-the-goal']).trim())
+    gaps.push(`baseline.origin pre-existing for a defect that maps to ${criterion}: when the change set out to do this, it is goal-not-met; otherwise say why that criterion is not this change's to meet (baseline.not-the-goal) (${BASELINE_REF} §"The record")`)
   if ((origin === 'introduced' || seen) && !mainBuild) gaps.push(`baseline.origin ${origin} names no main build (baseline.main-build: URL and commit, or app id, version and build number)`)
   if (origin !== 'not-applicable' && !['web', 'android', 'ios', 'api'].includes(str(b.platform))) gaps.push(`a baseline that names no platform (baseline.platform: web, android, ios or api), so nobody can tell whether a device was swapped (${BASELINE_REF} §"The record")`)
 
-  // The main build is main: its own commit, that commit's date, the check that it is on the main branch, and its drift.
-  if (live && mainBuild) {
-    if (!/^[0-9a-f]{7,40}$/.test(str(b['main-commit']))) gaps.push(`the main build names no commit it was made from (baseline.main-commit), so nothing shows the tool resolved "main" to main (${BASELINE_REF} §"The main build")`)
-    if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(str(b['main-commit-date']))) gaps.push('the main build gives no date for its commit (baseline.main-commit-date)')
-    if (!str(b['main-verified']).trim()) gaps.push(`the main build has no check that its commit is on the main branch (baseline.main-verified: e.g. git merge-base --is-ancestor <commit> origin/main) (${BASELINE_REF} §"The main build")`)
-    const d = b.drift as Record<string, unknown> | undefined
-    if (!d || typeof d !== 'object' || !(num(d.commits) >= 0) || !(num(d.days) >= 0) || typeof d['touches-path'] !== 'boolean' || !str(d.checked).trim())
-      gaps.push(`the main build has no drift from the merge-base recorded (baseline.drift: commits, days, touches-path, checked); a build of unknown age is never used (${BASELINE_REF} §"The main build")`)
-    else if (origin !== 'undetermined' && (d['touches-path'] === true || num(d.days) > MAX_DRIFT_DAYS))
-      gaps.push(`a main build ${num(d.days)} days and ${num(d.commits)} commits behind the merge-base${d['touches-path'] === true ? ', whose missing commits touch the defect\'s code path,' : ''} cannot classify it: the origin is undetermined (${BASELINE_REF} §"The main build")`)
-  }
+  // The main build is main: its own commit read from a named source, the check that it is on main, and its drift either way.
+  if (live && mainBuild) gaps.push(...mainProofGaps(b, origin))
 
   // Counts: a clean main needs enough attempts to have seen it; a main that shows it needs as many attempts as the change build, at a comparable rate.
   const ra = num(rep.attempts)
@@ -482,8 +528,12 @@ export async function baselineGaps(block: Record<string, unknown>, exists: (path
 
   // A device swap: granted, and undone.
   const onDevice = b.platform === 'android' || b.platform === 'ios'
-  if (onDevice && live && mainBuild && !str(b['install-grant']).trim())
-    gaps.push(`a ${str(b.platform)} baseline that swapped builds names no grant for the install (baseline.install-grant: the brief line that granted it and who it came from) (${BASELINE_REF} §"The main build")`)
+  if (onDevice && live && mainBuild) {
+    const g = (b['install-grant'] ?? {}) as Record<string, unknown>
+    if (typeof b['install-grant'] !== 'object' || !str(g.brief).trim() || str(g.line).trim().length < 10 || !str(g['granted-by']).trim())
+      gaps.push(`a ${str(b.platform)} baseline that swapped builds names no grant for the install (baseline.install-grant: brief, the line that grants it quoted, granted-by) (${BASELINE_REF} §"The main build")`)
+    else if (!(await exists(str(g.brief)))) gaps.push(`the install grant cites the brief ${str(g.brief)}, which does not exist`)
+  }
   if (onDevice && live && (mainBuild || ['reproduced', 'not-reproduced', 'not-reachable'].includes(result)) && b.restored !== true)
     gaps.push(`a ${str(b.platform)} baseline that does not confirm the change build was reinstalled and verified afterwards (baseline.restored: true); reinstall the PR build before handing back (${BASELINE_REF} §"The main build")`)
   for (const f of evidence) if (!(await exists(f))) gaps.push(`the baseline evidence ${f} does not exist`)

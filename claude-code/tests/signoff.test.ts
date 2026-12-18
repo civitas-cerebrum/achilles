@@ -206,7 +206,9 @@ test('receipt rules: a review must name its reviewer, look at the UI, judge cove
 
 const CONFIRM_DIR = `${ROOT}/.achilles/defect-confirmations`
 /** The same reproduction on the main build: a web environment without the change, where the defect does not show. */
-const MAIN_PROOF = { 'main-commit': '9b07e3d', 'main-commit-date': '2026-12-10', 'main-verified': 'git merge-base --is-ancestor 9b07e3d origin/main exited 0', drift: { commits: 0, days: 0, 'touches-path': false, checked: 'the build is the merge-base' } }
+const DRIFT_NONE = { 'merge-base': '9b07e3d', direction: 'same', ahead: 0, behind: 0, days: 0, overlap: { hunks: [] }, checked: 'git rev-list --count both ways' }
+const MAIN_PROOF = { 'main-commit': '9b07e3d', 'main-commit-date': '2026-12-10', 'main-commit-source': { kind: 'embedded', ref: 'the version endpoint, field commit' }, 'main-verified': { command: 'git merge-base --is-ancestor 9b07e3d origin/main', exit: 0, against: '2c4e8a1' }, drift: DRIFT_NONE }
+const GRANT = { brief: '.achilles/runs/x/briefs/grant.md', line: 'Main build: you may install the main debug build on this device, then reinstall the PR build.', 'granted-by': 'the user, in the delegate context' }
 const WEB_BASELINE = { result: 'not-reproduced', origin: 'introduced', method: 'live', platform: 'web', 'change-build': 'https://pr-1.preview.test (4f2a9c1)', 'main-build': 'https://main.preview.test (9b07e3d)', ...MAIN_PROOF, attempts: 4, observed: 0 }
 const BUG = { ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4, 'identified-by': 'paragraph 3 shows the address in the birth-month blank' }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4', baseline: WEB_BASELINE }
 /** The run searches the tracker, as the duplicate check before a defect filing needs. */
@@ -440,7 +442,8 @@ test('a bug or real-in-source verdict is recorded only with its baseline on the 
   const { orchestrator } = await setup($, h)
   const recorded = (id: string) => h.files.has(`${CONFIRM_DIR}/ABC-1/${id}.json`)
   const last = () => notes(session, orchestrator).join('\n')
-  const DEVICE = { ...WEB_BASELINE, platform: 'android', 'change-build': 'com.example.app 5.12.0 (51203)', 'main-build': 'com.example.app 5.12.0 (51190), main-branch debug build', restored: true, 'install-grant': 'brief repro item 8, from the user' }
+  h.write(`${ROOT}/.achilles/runs/x/briefs/grant.md`, 'brief')
+  const DEVICE = { ...WEB_BASELINE, platform: 'android', 'change-build': 'com.example.app 5.12.0 (51203)', 'main-build': 'com.example.app 5.12.0 (51190), main-branch debug build', restored: true, 'install-grant': GRANT }
   let n = 20
   const run = async (fields: Record<string, unknown>) => {
     const id = `ABC-1-D${++n}`
@@ -502,16 +505,16 @@ test('a bug or real-in-source verdict is recorded only with its baseline on the 
   }
   await ok({}, 'introduced')
   const MAIN_SHOT = ['.achilles/runs/x/repro/04.png']
-  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT, 'identified-by': 'the same blank on main' } }, 'pre-existing')
-  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'worsened', observed: 2, evidence: MAIN_SHOT, 'identified-by': 'the same blank on main', reason: 'main drops one field; the PR drops two' } }, 'worsened')
-  await ok({ baseline: { ...DEVICE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT, 'identified-by': 'the same blank on main' } }, 'pre-existing')
+  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT, criterion: 'none', 'identified-by': 'the same blank on main' } }, 'pre-existing')
+  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'worsened', observed: 2, evidence: MAIN_SHOT, criterion: 'none', 'identified-by': 'the same blank on main', reason: 'main drops one field; the PR drops two' } }, 'worsened')
+  await ok({ baseline: { ...DEVICE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT, criterion: 'none', 'identified-by': 'the same blank on main' } }, 'pre-existing')
   await ok({ baseline: DEVICE }, 'introduced')
   await ok({ baseline: { ...DEVICE, platform: 'ios', result: 'not-reachable', attempts: 1 } }, 'introduced')
   await ok({ reproduction: { attempts: 3, observed: 1, 'identified-by': 'paragraph 3, the claimed blank' }, baseline: { ...WEB_BASELINE, attempts: 9 } }, 'introduced')
   await ok({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'android', reason: 'baseline not checked: no main-branch debug build is published' } }, 'undetermined')
   await ok({ baseline: { result: 'not-applicable', origin: 'not-applicable', reason: 'no change under test: exploratory run on staging' } }, 'not-applicable')
-  await ok({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'ios', 'main-build': 'com.example.app 5.12.0 (409)', restored: true, reason: 'baseline not checked: the main build crashed on launch; PR build reinstalled', 'install-grant': 'brief repro item 8, from the user', ...MAIN_PROOF } }, 'undetermined')
-  await ok({ verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 }, baseline: { result: 'reproduced', origin: 'pre-existing', method: 'source', platform: 'web', 'main-build': 'origin/main 9b07e3d', attempts: 1, observed: 1 } }, 'pre-existing')
+  await ok({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'ios', 'main-build': 'com.example.app 5.12.0 (409)', restored: true, reason: 'baseline not checked: the main build crashed on launch; PR build reinstalled', 'install-grant': GRANT, ...MAIN_PROOF } }, 'undetermined')
+  await ok({ verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 }, baseline: { result: 'reproduced', origin: 'pre-existing', method: 'source', platform: 'web', criterion: 'none', 'main-build': 'origin/main 9b07e3d', attempts: 1, observed: 1 } }, 'pre-existing')
   await ok({ verdict: 'not-a-bug', baseline: undefined })
   await ok({ verdict: 'spec-ambiguity', baseline: undefined, evidence: [], video: undefined })
 })
@@ -525,16 +528,16 @@ test('baseline attempts: as many as the change build when it always showed, enou
 })
 
 test('baselineGaps, called directly: goal not met, the main build proven and close to the merge-base, counts on both builds, the failure identified, the device grant', async () => {
-  const exists = async (p: string) => p === '.achilles/runs/x/repro/main-04.png'
-  const SEEN = { ...WEB_BASELINE, result: 'reproduced', observed: 4, 'identified-by': 'the same blank on main', evidence: ['.achilles/runs/x/repro/main-04.png'] }
-  const DEVICE = { ...WEB_BASELINE, platform: 'android', 'main-build': 'com.example.app (51190), main debug build', restored: true, 'install-grant': 'brief item 8, from the user' }
+  const exists = async (p: string) => p === '.achilles/runs/x/repro/main-04.png' || p === GRANT.brief
+  const SEEN = { ...WEB_BASELINE, result: 'reproduced', observed: 4, criterion: 'none', 'identified-by': 'the same blank on main', evidence: ['.achilles/runs/x/repro/main-04.png'] }
+  const DEVICE = { ...WEB_BASELINE, platform: 'android', 'main-build': 'com.example.app (51190), main debug build', restored: true, 'install-grant': GRANT }
   const gaps = (baseline: Record<string, unknown> | undefined, extra: Record<string, unknown> = {}) => baselineGaps({ ...BUG, ...extra, baseline }, exists)
   const one = async (baseline: Record<string, unknown> | undefined, needle: string, extra: Record<string, unknown> = {}) => expect((await gaps(baseline, extra)).join('\n')).toContain(needle)
 
   // The clean cases need nothing more; a cited capture must exist.
   expect(await gaps(WEB_BASELINE)).toEqual([])
   expect(await gaps(DEVICE)).toEqual([])
-  expect(await gaps({ ...SEEN, origin: 'goal-not-met', goal: 'AC1: the legacy link no longer opens checkout' })).toEqual([])
+  expect(await gaps({ ...SEEN, origin: 'goal-not-met', goal: 'AC1: the legacy link no longer opens checkout', criterion: 'AC1' })).toEqual([])
   expect(await gaps({ ...SEEN, origin: 'pre-existing' })).toEqual([])
   expect(await gaps(undefined, { verdict: 'not-a-bug' })).toEqual([])
   await one({ ...SEEN, origin: 'pre-existing', evidence: ['.achilles/runs/x/repro/gone.png'] }, 'gone.png does not exist')
@@ -546,12 +549,40 @@ test('baselineGaps, called directly: goal not met, the main build proven and clo
   await one({ ...WEB_BASELINE, 'main-commit': undefined }, 'names no commit it was made from')
   await one({ ...WEB_BASELINE, 'main-commit': 'main' }, 'names no commit it was made from')
   await one({ ...WEB_BASELINE, 'main-commit-date': undefined }, 'no date for its commit')
-  await one({ ...WEB_BASELINE, 'main-verified': '' }, 'no check that its commit is on the main branch')
+  await one({ ...WEB_BASELINE, 'main-verified': '' }, 'no recorded check that its commit is on the main branch')
   // 3. Drift: recorded, and within limits, else undetermined.
   await one({ ...WEB_BASELINE, drift: undefined }, 'no drift from the merge-base recorded')
-  await one({ ...WEB_BASELINE, drift: { commits: 41, days: 12, 'touches-path': true, checked: 'git diff --stat' } }, "touch the defect's code path")
-  await one({ ...SEEN, origin: 'pre-existing', drift: { commits: 900, days: 912, 'touches-path': false, checked: 'git rev-list' } }, '912 days and 900 commits behind')
-  expect(await gaps({ ...WEB_BASELINE, origin: 'undetermined', reason: 'baseline not checked: build 912 days behind', drift: { commits: 900, days: 912, 'touches-path': false, checked: 'git rev-list' } })).toEqual([])
+  const HUNKS = [{ file: 'app/DetailsViewModel.kt', summary: 'a loyalty FAQ entry' }, { file: 'res/values/strings.xml', summary: 'a plural string' }]
+  const AHEAD = { ...DRIFT_NONE, 'merge-base': '5d1f0aa', direction: 'ahead', ahead: 14, days: 2 }
+  // Overlap is judged by the code path, not the file: unrelated hunks are recorded and keep the origin; related ones make it undetermined.
+  expect(await gaps({ ...SEEN, origin: 'pre-existing', drift: { ...AHEAD, overlap: { hunks: HUNKS, related: false, reason: 'neither hunk touches the status after the tab closes' } } })).toEqual([])
+  await one({ ...SEEN, origin: 'pre-existing', drift: { ...AHEAD, overlap: { hunks: HUNKS } } }, 'with no judgement whether they change')
+  await one({ ...SEEN, origin: 'pre-existing', drift: { ...AHEAD, overlap: { hunks: [{ file: 'x.kt' }], related: false, reason: 'r' } } }, 'no file or no summary')
+  await one({ ...WEB_BASELINE, drift: { ...AHEAD, overlap: { hunks: HUNKS, related: true, reason: 'rewrites the status mapping' } } }, '14 commits ahead of the merge-base, with commits that change')
+  // Either direction: a build ahead of the merge-base is measured and limited too.
+  await one({ ...SEEN, origin: 'pre-existing', drift: { ...AHEAD, days: 45 } }, '45 days and 14 commits ahead of')
+  await one({ ...SEEN, origin: 'pre-existing', drift: { ...DRIFT_NONE, 'merge-base': '5d1f0aa', direction: 'behind', behind: 900, days: 912 } }, '912 days and 900 commits behind')
+  expect(await gaps({ ...WEB_BASELINE, origin: 'undetermined', reason: 'baseline not checked: build 912 days behind', drift: { ...DRIFT_NONE, 'merge-base': '5d1f0aa', direction: 'behind', behind: 900, days: 912 } })).toEqual([])
+  await one({ ...WEB_BASELINE, drift: { ...AHEAD, direction: 'behind' } }, 'drift.direction says behind')
+  await one({ ...WEB_BASELINE, drift: { ...AHEAD, behind: 3 } }, 'not on main\'s line')
+  await one({ ...WEB_BASELINE, drift: { ...DRIFT_NONE, 'merge-base': '5d1f0aa' } }, 'is not the merge-base 5d1f0aa')
+  // 3. Structured values, not mere presence.
+  await one({ ...WEB_BASELINE, 'main-verified': 'exited 0' }, 'no recorded check that its commit is on the main branch')
+  await one({ ...WEB_BASELINE, 'main-verified': { ...MAIN_PROOF['main-verified'], exit: 1 } }, 'is not on main, so it is not a main build')
+  await one({ ...WEB_BASELINE, 'main-verified': { ...MAIN_PROOF['main-verified'], exit: 128 } }, 'an error of the check')
+  await one({ ...DEVICE, 'install-grant': 'x' }, 'names no grant for the install')
+  await one({ ...DEVICE, 'install-grant': { ...GRANT, brief: '.achilles/runs/x/briefs/none.md' } }, 'none.md, which does not exist')
+  // 6. Where the commit was read: CI metadata counts only when its artifact is the installed file.
+  const CI = { kind: 'ci-metadata', ref: 'https://ci.example.test/runs/88123', 'artifact-sha256': 'a'.repeat(64), 'installed-sha256': 'a'.repeat(64) }
+  expect(await gaps({ ...DEVICE, 'main-commit-source': CI })).toEqual([])
+  await one({ ...DEVICE, 'main-commit-source': { ...CI, 'installed-sha256': 'b'.repeat(64) } }, 'is not the file installed')
+  await one({ ...DEVICE, 'main-commit-source': { kind: 'ci-metadata', ref: 'run 1' } }, 'no SHA-256 of the CI artifact')
+  await one({ ...DEVICE, 'main-commit-source': undefined }, 'does not say where its commit was read')
+  // 4. A pre-existing defect that maps to a criterion is the change's goal unless said otherwise.
+  await one({ ...SEEN, origin: 'pre-existing', criterion: 'AC1: the legacy return link no longer opens checkout' }, 'it is goal-not-met')
+  expect(await gaps({ ...SEEN, origin: 'pre-existing', criterion: 'AC3', 'not-the-goal': 'AC3 asks the tab to close; the status after it is not in this ticket' })).toEqual([])
+  await one({ ...SEEN, origin: 'pre-existing', criterion: undefined }, 'names no criterion')
+  await one({ ...SEEN, origin: 'goal-not-met', goal: 'AC1', criterion: 'none' }, 'goal-not-met with criterion none')
   // 4. Seen on main: as many attempts as the change build, at a comparable rate.
   await one({ ...SEEN, origin: 'pre-existing', attempts: 2, observed: 2 }, 'main needs at least as many')
   await one({ ...SEEN, origin: 'pre-existing', attempts: 9, observed: 1 }, 'under half the rate')

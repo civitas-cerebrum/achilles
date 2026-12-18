@@ -11,6 +11,7 @@ reproduction:
 baseline:
   result: reproduced
   origin: pre-existing
+  criterion: none
   method: source
   platform: web
   main-build: origin/main 9b07e3d

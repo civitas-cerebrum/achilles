@@ -25,9 +25,25 @@ A run that tests no change (an exploratory bug hunt on one environment, a suite 
 
 The main build is the product at the main branch (the merge-base of the change, or the main branch's head when the merge-base is not deployable), on the same kind of target as the change build.
 
-**Prove it is main before you use it.** Build tools, CI lookups and deployment names resolve "main" by their own rules (a script that picks the latest build of a branch *named* main can land on a fork's or a closed PR's head branch of that name, years old). Before installing or pointing a browser at it, record the commit the build was made from and that commit's date (from the build's metadata, the CI run, the version endpoint or the build footer), and check the commit is on the main branch of the repository under test (`git merge-base --is-ancestor <commit> origin/main`). Record the check as `main-verified`. A build whose commit you cannot read, or that is not on main, is not a main build: stop, install nothing, and return `not-checked` with what it resolved to.
+**Prove it is main before you use it.** Build tools, CI lookups and deployment names resolve "main" by their own rules (a script that picks the latest build of a branch *named* main can land on a fork's or a closed PR's head branch of that name, years old). Before installing or pointing a browser at it:
 
-**Drift: how far the build is from the merge-base.** The cleanest main build is the merge-base itself. An older main build (a cached CI artifact, yesterday's deployment) may stand in when the merge-base cannot be built, if the gap is recorded as `drift`: the commits between the build's commit and the merge-base (`git rev-list --count <commit>..<merge-base>`), the days between their dates, and whether those commits touch the defect's code path (`git diff --stat <commit> <merge-base> -- <the root-cause files>`). A build more than 30 days behind the merge-base, or whose missing commits touch the code path, cannot classify the defect: the origin is `undetermined` with the drift in the reason. A build with no drift recorded is never used.
+1. **Read the commit the build was made from**, from one of these sources, recorded as `main-commit-source`:
+   - `embedded`: the build's own metadata (a version endpoint or build footer on the web; a build-info field, `BuildConfig` value or `Info.plist` key compiled into an app);
+   - `ci-metadata`: the CI run that produced the build (its run URL and commit). An app often does not carry its commit, so this is the usual source on a device, and it counts only when the SHA-256 of the CI run's artifact equals the SHA-256 of the file you install (`artifact-sha256`, `installed-sha256`);
+   - `deployment-record`: the deployment history of the environment (web only).
+   Never the name the tool was asked for. Record the commit's date as `main-commit-date`.
+2. **Check the commit is on main.** In a cache or bare clone `origin/main` may not exist, so fetch it first: `git fetch origin +refs/heads/main:refs/remotes/origin/main`. Then run `git merge-base --is-ancestor <commit> origin/main` and record `main-verified`: the command, its exit code and the `origin/main` commit it was checked against. Exit 0 is on main; exit 1 is not on main; any other exit (128: a ref or object the clone does not have) is an error of the check, not a verdict: fix the fetch and run it again, or return `not-checked` with the error.
+
+A build whose commit you cannot read, or that is not on main, is not a main build: stop, install nothing, and return `not-checked` with what it resolved to.
+
+**Drift: how far the build is from the merge-base, in either direction.** The cleanest main build is the merge-base itself. Another main build (a cached CI artifact, yesterday's deployment, main's current head) may stand in when the merge-base cannot be built, if the gap is recorded as `drift`:
+
+- `merge-base`: the change's merge-base commit;
+- `behind`: commits on the merge-base that the build lacks (`git rev-list --count <commit>..<merge-base>`); `ahead`: commits on main after the merge-base that the build has and the change build does not (`git rev-list --count <merge-base>..<commit>`); `direction`: `same`, `behind` or `ahead`. Zero both ways means the build is the merge-base: its commit must be the merge-base commit;
+- `days` between the build's commit and the merge-base, whichever is later;
+- `overlap`: the hunks of those commits that touch the defect's root-cause files (`git diff <commit> <merge-base> -- <files>`), each as `file` and a one-line `summary`, and a judgement: `related` (do any of those hunks change the defect's code path: the function, string or layout the root cause names?) with its `reason`. A file touched elsewhere (an unrelated string in the same resources file, another feature in the same class) is overlap, not related overlap.
+
+A build more than 30 days from the merge-base, or whose overlap is related, cannot classify the defect: the origin is `undetermined` with the drift in the reason. Unrelated overlap is recorded and does not change the origin. A build with no drift recorded is never used.
 
 **Web UI.** The environment or deployment without the change, chosen down the ladder of [`verify-change/phase-8-negative-control.md`](verify-change/phase-8-negative-control.md) (a preview of the merge-base, a local build of main, production, the change's feature flag off). Production is used only when the reproduction writes nothing: a reproduction that creates, edits or deletes data is never replayed on production, and with no other main environment the result is `not-checked` with that reason. Same browser, same viewport, same account role (another account of the same role where the environments do not share accounts), same fixture files. Record the main build by URL and the commit or build id it serves (a version endpoint, a build footer, the deployment record).
 
@@ -69,11 +85,13 @@ The reproducer's return carries a `baseline` object ([`schemas/subagent-returns/
 | `method` | `live` (the steps on the main build) or `source` (the main branch's code, for `real-in-source`) |
 | `platform` | `web`, `android`, `ios`, `api` (the target the steps ran on); required unless the origin is `not-applicable` |
 | `change-build`, `main-build` | the identity of each: URL and commit, or app id, version and build number |
-| `main-commit`, `main-commit-date`, `main-verified` | the commit the main build was made from, its date, and the check that it is on the main branch (§"The main build"); required whenever a live baseline names a main build |
-| `drift` | `commits` and `days` behind the merge-base, `touches-path` (whether those commits touch the root-cause files) and `checked` (the command); required with `main-commit` |
+| `main-commit`, `main-commit-date`, `main-commit-source` | the commit the main build was made from, its date, and where it was read (`kind`: `embedded`, `ci-metadata` with `ref` and the two matching SHA-256 values, `deployment-record`); required whenever a live baseline names a main build |
+| `main-verified` | `command`, `exit` (must be 0) and `against` (the `origin/main` commit checked); required with `main-commit` |
+| `drift` | `merge-base`, `direction`, `ahead`, `behind`, `days`, `overlap` (`hunks`, and `related` with its `reason` when there are any) and `checked` (the commands); required with `main-commit` |
 | `identified-by` | how a failure on main was confirmed to be this defect (§"Is it this defect?"); required when the result is `reproduced` live |
 | `goal` | for `goal-not-met`: the criterion or ticket text, quoted, that says what the change was to do |
-| `install-grant` | android and ios: the brief line that granted the build swap and who it came from; required whenever a main build is named for a device |
+| `criterion` | for a defect seen on main: the criterion (or ticket goal) it maps to, or `none`; a `pre-existing` defect that maps to one needs `not-the-goal`: why that criterion does not ask this change to fix it |
+| `install-grant` | android and ios: `brief` (the brief file), `line` (the line that grants the swap, quoted) and `granted-by` (who it came from); required whenever a main build is named for a device |
 | `attempts`, `observed` | the counts on main |
 | `restored` | android and ios: `true` once the change build is reinstalled and its identity verified; required whenever a main build was named for a device, also when the baseline then failed |
 | `reason` | required for `undetermined` and `not-applicable`; what the classification rests on otherwise |
@@ -85,10 +103,10 @@ The reproducer's return carries a `baseline` object ([`schemas/subagent-returns/
 | `worsened` | `reproduced`, and the change build makes it worse: more severe, on more inputs or screens, or more often | with the ticket, naming the part that exists on main and what the change added |
 | `pre-existing` | `reproduced`, and the change does not make it worse (also when the change makes it milder without fixing it; say so), and the change did not set out to fix it | as an existing issue, apart from the ticket's verdict; never counts against the change |
 | `goal-not-met` | `reproduced`, and the defect is that the change did not do what its ticket or a criterion says it does (a removal that did not remove, a fix that did not fix); it shows on main by construction | with the ticket: a failure of the change, in its defect list and its verdict, naming the `goal` it misses; filed against the ticket |
-| `undetermined` | `not-checked`, too few attempts on main, or a main build too far from the merge-base | with the ticket, labelled `baseline not checked: <reason>`; never moved to existing issues without a check |
+| `undetermined` | `not-checked`, too few attempts on main, or a main build more than 30 days from the merge-base or with related overlap | with the ticket, labelled `baseline not checked: <reason>`; never moved to existing issues without a check |
 | `not-applicable` | the run tests no change | as the run reports defects, with the reason |
 
-**Origin never changes an acceptance criterion's verdict.** A criterion the change was meant to satisfy and that fails on both builds is a failed criterion of the ticket: the change did not do what it promised. The defect behind it is `goal-not-met`, never `pre-existing`, and the criterion is `fail`.
+**Origin never changes an acceptance criterion's verdict.** A criterion the change was meant to satisfy and that fails on both builds is a failed criterion of the ticket: the change did not do what it promised. The defect behind it is `goal-not-met`, never `pre-existing`, and the criterion is `fail`. The record says which criterion a defect seen on main maps to (`criterion`); a `pre-existing` one that maps to a criterion is refused unless `not-the-goal` explains why that criterion is not this change's to meet.
 
 ## Where it is reported
 

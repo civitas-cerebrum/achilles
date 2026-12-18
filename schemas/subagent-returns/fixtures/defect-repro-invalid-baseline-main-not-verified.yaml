@@ -20,10 +20,14 @@ baseline:
   main-commit: 9b07e3d
   main-commit-date: 2026-12-10
   drift:
-    commits: 0
+    merge-base: 9b07e3d
+    direction: same
+    ahead: 0
+    behind: 0
     days: 0
-    touches-path: false
-    checked: git rev-list --count 9b07e3d..9b07e3d; the build is the merge-base
+    overlap:
+      hunks: []
+    checked: git rev-list --count both ways; git diff against the merge-base on the root-cause files
   attempts: 4
   observed: 0
   reason: the same four attempts on main fill every blank correctly

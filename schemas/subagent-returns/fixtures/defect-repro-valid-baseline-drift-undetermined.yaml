@@ -19,12 +19,26 @@ baseline:
   main-build: https://main.preview.example.test (commit 9b07e3d, the merge-base)
   main-commit: 9b07e3d
   main-commit-date: 2026-12-10
-  main-verified: git merge-base --is-ancestor 9b07e3d origin/main exited 0
+  main-commit-source:
+    kind: embedded
+    ref: the version endpoint of the main environment, field commit
+  main-verified:
+    command: git merge-base --is-ancestor 9b07e3d origin/main
+    exit: 0
+    against: 2c4e8a1
   drift:
-    commits: 41
+    merge-base: 5d1f0aa
+    direction: behind
+    ahead: 0
+    behind: 41
     days: 12
-    touches-path: true
-    checked: git rev-list --count 9b07e3d..9b07e3d; the build is the merge-base
+    overlap:
+      hunks:
+        - file: src/app/save/save-step.component.html
+          summary: the blank mapping for paragraph 3 rewritten
+      related: true
+      reason: the hunk rewrites the mapping the root cause names
+    checked: git rev-list --count both ways; git diff against the merge-base on the root-cause files
   attempts: 4
   observed: 0
   reason: "baseline not checked: the cached main build is 41 commits behind the merge-base and those commits touch save-step.component.html"

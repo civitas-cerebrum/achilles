@@ -156,40 +156,143 @@
           "description": "That commit's date (ISO 8601)."
         },
         "main-verified": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The check that main-commit is on the main branch of the repository under test, e.g. `git merge-base --is-ancestor <commit> origin/main` and its exit code."
+          "type": "object",
+          "required": [
+            "command",
+            "exit",
+            "against"
+          ],
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1
+            },
+            "exit": {
+              "type": "integer",
+              "const": 0,
+              "description": "0 only: 1 is not on main; any other exit is an error of the check, not a verdict."
+            },
+            "against": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{7,40}$",
+              "description": "The origin/main commit the check ran against, after `git fetch origin +refs/heads/main:refs/remotes/origin/main`."
+            }
+          },
+          "description": "The check that main-commit is on the main branch: `git merge-base --is-ancestor <commit> origin/main`."
         },
         "drift": {
           "type": "object",
           "required": [
-            "commits",
+            "merge-base",
+            "direction",
+            "ahead",
+            "behind",
             "days",
-            "touches-path",
+            "overlap",
             "checked"
           ],
           "properties": {
-            "commits": {
+            "merge-base": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{7,40}$"
+            },
+            "direction": {
+              "type": "string",
+              "enum": [
+                "same",
+                "behind",
+                "ahead"
+              ]
+            },
+            "ahead": {
               "type": "integer",
               "minimum": 0,
-              "description": "Commits between main-commit and the change's merge-base."
+              "description": "Commits on main after the merge-base that the build has: git rev-list --count <merge-base>..<commit>."
+            },
+            "behind": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Commits up to the merge-base that the build lacks: git rev-list --count <commit>..<merge-base>."
             },
             "days": {
               "type": "integer",
-              "minimum": 0,
-              "description": "Days between their dates."
+              "minimum": 0
             },
-            "touches-path": {
-              "type": "boolean",
-              "description": "Whether those commits touch the defect's root-cause files."
+            "overlap": {
+              "type": "object",
+              "required": [
+                "hunks"
+              ],
+              "properties": {
+                "hunks": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "file",
+                      "summary"
+                    ],
+                    "properties": {
+                      "file": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "summary": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  }
+                },
+                "related": {
+                  "type": "boolean",
+                  "description": "Whether any hunk changes the defect's code path."
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "allOf": [
+                {
+                  "type": "object",
+                  "if": {
+                    "type": "object",
+                    "required": [
+                      "hunks"
+                    ],
+                    "properties": {
+                      "hunks": {
+                        "type": "array",
+                        "minItems": 1
+                      }
+                    }
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": [
+                      "related",
+                      "reason"
+                    ],
+                    "properties": {
+                      "related": {
+                        "type": "boolean"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ],
+              "description": "The hunks between the build and the merge-base that touch the root-cause files, and whether they are the defect's code path."
             },
             "checked": {
               "type": "string",
-              "minLength": 1,
-              "description": "The commands that measured it."
+              "minLength": 1
             }
           },
-          "description": "How far the main build is from the merge-base. More than 30 days, or touches-path, leaves the origin undetermined."
+          "description": "How far the main build is from the merge-base, either way. More than 30 days, or related overlap, leaves the origin undetermined."
         },
         "attempts": {
           "type": "integer",
@@ -214,9 +317,27 @@
           "description": "android and ios: true once the change build is reinstalled on the device and its identity verified; required whenever a main build is named for a device."
         },
         "install-grant": {
-          "type": "string",
-          "minLength": 1,
-          "description": "android and ios: the brief line that granted the build swap, and who it came from; required whenever a main build is named for a device."
+          "type": "object",
+          "required": [
+            "brief",
+            "line",
+            "granted-by"
+          ],
+          "properties": {
+            "brief": {
+              "type": "string",
+              "minLength": 1
+            },
+            "line": {
+              "type": "string",
+              "minLength": 10
+            },
+            "granted-by": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "description": "android and ios: the brief file, the line in it that grants the build swap (quoted) and who it came from."
         },
         "reason": {
           "type": "string",
@@ -230,6 +351,80 @@
             "minLength": 1
           },
           "description": "Captures from the main build."
+        },
+        "main-commit-source": {
+          "type": "object",
+          "required": [
+            "kind",
+            "ref"
+          ],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "embedded",
+                "ci-metadata",
+                "deployment-record"
+              ],
+              "description": "embedded: the build's own metadata; ci-metadata: the CI run that built it (needs both SHA-256 values, equal); deployment-record: the environment's deployment history (web)."
+            },
+            "ref": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Where it was read: the metadata field, the CI run URL, the deployment record."
+            },
+            "artifact-sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "installed-sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          "allOf": [
+            {
+              "type": "object",
+              "if": {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "ci-metadata"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "required": [
+                  "artifact-sha256",
+                  "installed-sha256"
+                ],
+                "properties": {
+                  "artifact-sha256": {
+                    "type": "string"
+                  },
+                  "installed-sha256": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ],
+          "description": "Where main-commit was read; never the name the tool was asked for."
+        },
+        "criterion": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For a defect seen on main: the criterion or ticket goal it maps to, or `none`."
+        },
+        "not-the-goal": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For a pre-existing defect that maps to a criterion: why that criterion does not ask this change to fix it."
         }
       },
       "allOf": [
@@ -568,7 +763,8 @@
               "main-commit",
               "main-commit-date",
               "main-verified",
-              "drift"
+              "drift",
+              "main-commit-source"
             ],
             "properties": {
               "main-commit": {
@@ -578,9 +774,12 @@
                 "type": "string"
               },
               "main-verified": {
-                "type": "string"
+                "type": "object"
               },
               "drift": {
+                "type": "object"
+              },
+              "main-commit-source": {
                 "type": "object"
               }
             }
@@ -652,7 +851,7 @@
             ],
             "properties": {
               "install-grant": {
-                "type": "string"
+                "type": "object"
               }
             }
           }
@@ -671,24 +870,32 @@
                   {
                     "type": "object",
                     "required": [
-                      "touches-path"
-                    ],
-                    "properties": {
-                      "touches-path": {
-                        "type": "boolean",
-                        "const": true
-                      }
-                    }
-                  },
-                  {
-                    "type": "object",
-                    "required": [
                       "days"
                     ],
                     "properties": {
                       "days": {
                         "type": "integer",
                         "minimum": 31
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "overlap"
+                    ],
+                    "properties": {
+                      "overlap": {
+                        "type": "object",
+                        "required": [
+                          "related"
+                        ],
+                        "properties": {
+                          "related": {
+                            "type": "boolean",
+                            "const": true
+                          }
+                        }
                       }
                     }
                   }
@@ -705,6 +912,95 @@
               "origin": {
                 "type": "string",
                 "const": "undetermined"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "enum": [
+                  "pre-existing",
+                  "worsened",
+                  "goal-not-met"
+                ]
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "criterion"
+            ],
+            "properties": {
+              "criterion": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "origin",
+              "criterion"
+            ],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "pre-existing"
+              },
+              "criterion": {
+                "type": "string",
+                "not": {
+                  "const": "none"
+                }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "not-the-goal"
+            ],
+            "properties": {
+              "not-the-goal": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "goal-not-met"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "criterion": {
+                "type": "string",
+                "not": {
+                  "const": "none"
+                }
               }
             }
           }
