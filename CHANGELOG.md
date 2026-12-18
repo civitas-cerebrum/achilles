@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- **API flow view: `npx --no-install achilles-flow`** (`cli/flow.mjs`, `cli/lib/flow-model.mjs`, `cli/lib/flow-page.mjs`, `schemas/api-transcript.schema.json`).
+  - **Why:** an API-only check (`steps.api*` and nothing to film) had no evidence video, and a failing one showed only a status code and a body in an error message. The `api*` calls go through wasapi, so they are not in the trace or the HAR either.
+  - **What it reads:** the API transcript (`achilles/api-transcript@1`) element-interactions writes for every test that calls `steps.api*`: each call's request and response, redacted, the `verifyApiStatus` / `verifyApiHeader` / `verifyApiField` checks made on it, its actor, and the values carried from an earlier response into a later request (inferred, labelled so). A file, or a directory searched for `api-transcript*.json` (`test-results/`, `.achilles/runs/`, an evidence bundle; copies of one transcript render once), one output folder per transcript; a missing or invalid transcript is refused with what is wrong.
+  - **What it writes:** `flow.html`, self-contained, with Flow, Sequence and Access matrix views; each call is coloured by its checks, not its status (a 403 the ticket requires is green), the selected card's ring included, and the payload lens shows only the fields a check read, a carried value, and the siblings of a failed value. `flow.mmd`, a Mermaid sequence for a PR or ticket comment. `--png`: a still of the failing call. `--video`: `flow.mp4` (H.264, 1280x720, yuv420p, faststart) and its `flow.json` manifest: a title card, one captioned beat per call (a failing or errored call held at least 1.5 s longer than any other beat), and a closing card with the verdict and expected against actual. Each beat is a still of the page, which opens on the title card, so the first frame is the title card; the MP4 is checked as `achilles-video --verify` checks one and never overwritten without `--force`.
+  - **Secrets:** env secrets (`E2E_SECRET_ENV` and variables named like `PASSWORD`, `SECRET`, `TOKEN`, `API_KEY`) and JWTs are masked again on every output.
+  - **Evidence:** an API-only verdict carries the flow video as its captioned MP4 (`evidence-capture`), and `contract-testing` prefers `verifyApiField` to a raw `expect` on a body, so the check shows on its call.
+  - **Requires:** element-interactions 0.4.1 (`>=0.4.1 <1.0.0`, was `>=0.4.0`), the release that writes the transcript and adds `verifyApiField`; the spec lint ships its 0.4.1 surface (`cli/lib/spec-lint/surfaces/0.4.1.json`), so a project on 0.4.1 is checked against a published release, not its installed types.
+- **The reporter archives `api-transcript` attachments of passing tests too** (`reporter/index.js`): by default only failing attempts are archived, but the transcript is the evidence of an API verdict whatever its outcome, so it lands in `.achilles/runs/<run>/artifacts/` for every attempt that ran (`transcriptOnly: true` in the manifest), and nothing else of a passing test does.
+
 ### Changed
 
 - **Release rules as a Claude Code hook** (`.claude/hooks/release-guard.mjs`, `.claude/settings.json`, CONTRIBUTING §"Release rules").

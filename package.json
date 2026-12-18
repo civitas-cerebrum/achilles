@@ -23,6 +23,7 @@
     "achilles-scenario-lint": "cli/scenario-lint.mjs",
     "achilles-selector-evidence": "cli/selector-evidence.mjs",
     "achilles-video": "cli/evidence-video.mjs",
+    "achilles-flow": "cli/flow.mjs",
     "achilles-caption": "cli/caption-track.mjs",
     "achilles-spec-lint": "cli/spec-lint.mjs",
     "compliance-refactor": "cli/compliance-refactor.mjs",
@@ -55,7 +56,7 @@
   },
   "dependencies": {
     "@babel/parser": "^7.29.3",
-    "@civitas-cerebrum/element-interactions": ">=0.4.0 <1.0.0",
+    "@civitas-cerebrum/element-interactions": ">=0.4.1 <1.0.0",
     "@playwright/cli": "0.1.17",
     "@playwright/test": "^1.62.0",
     "@vue/compiler-sfc": "^3.5.34",
