@@ -698,6 +698,8 @@ test('baselineGaps, web: the change build is the PR under test, and the main bui
   const X2 = { ...B, 'change-build': { ...FEATURE_BUILD, commit: UNRELATED, 'merge-ref': UNRELATED, source: WEB_CI(`abc-1-dialog-stacking-${UNRELATED.slice(0, 8)}`, 'feature environment', UNRELATED), 'merge-ref-verified': { command: `git rev-list --parents -n1 ${UNRELATED}`, exit: 0 } } }
   expect((await baselineGaps({ ...WEB_RECORD, baseline: X2 }, exists, undefined, parentsOf)).join('\n')).toContain(`git here gives ${UNRELATED} the parents ${MAIN_TIP}`)
   expect(await baselineGaps(WEB_RECORD, exists, undefined, parentsOf)).toEqual([])
+  // Re-check L3: the server says no such commit; the merge ref does not exist, and the record is refused.
+  expect((await baselineGaps({ ...WEB_RECORD, baseline: X2 }, exists, undefined, async () => null)).join('\n')).toContain(`merge ref ${UNRELATED} does not exist on the server`)
   // Where the repository does not hold the merge ref, recording goes ahead; mergeRefGaps then holds sign-off and filing.
   expect(await baselineGaps({ ...WEB_RECORD, baseline: X2 }, exists, undefined, async () => undefined)).toEqual([])
   // Re-check H2: with a real merge ref, the commit seen in the build is still the head or that merge ref, not a third commit.
@@ -738,8 +740,12 @@ test('mergeRefGaps: a merge ref git could not check holds sign-off and filing un
   expect(mergeRefGaps(rec({ command: 'git rev-list --parents -n1', exit: 0, parents: [MERGE_BASE, PR_HEAD] }))).toEqual([])
   expect(mergeRefGaps(rec({ command: 'git rev-list --parents -n1', exit: 128 })).join('\n')).toContain(`merge ref ${MERGE_REF} could not be checked here (git exit 128)`)
   expect(mergeRefGaps(rec(undefined)).join('\n')).toContain('could not be checked here')
-  const elsewhere = { command: 'git rev-list --parents -n1', exit: 128, reason: 'unavailable', elsewhere: `the build job's checkout log: Merge ${PR_HEAD.slice(0, 8)} into ${MERGE_BASE.slice(0, 8)}` }
+  const elsewhere = { command: 'git rev-list --parents -n1', exit: 128, reason: 'unavailable', elsewhere: `the build job's checkout log: HEAD is now at ${MERGE_REF.slice(0, 8)} Merge ${PR_HEAD.slice(0, 8)} into ${MERGE_BASE.slice(0, 8)}` }
   expect(mergeRefGaps(rec({ exit: 128 }, elsewhere))).toEqual([])
+  // Re-check L3: CI metadata that names the parents but not the merge ref itself does not vouch for that merge ref.
+  expect(mergeRefGaps(rec({ exit: 128 }, { ...elsewhere, elsewhere: `Merge ${PR_HEAD.slice(0, 8)} into ${MERGE_BASE.slice(0, 8)}` })).join('\n')).toContain('could not be checked here')
+  // A server that says the merge ref does not exist is not overridden by any citation.
+  expect(mergeRefGaps(rec({ exit: 128, missing: 'not our ref' }, elsewhere)).join('\n')).toContain('does not exist on the server')
   expect(mergeRefGaps(rec({ exit: 128 }, { ...elsewhere, elsewhere: 'the CI run' })).join('\n')).toContain('could not be checked here')
   expect(mergeRefGaps({ ...WEB_RECORD, baseline: { ...WEB_RECORD.baseline, 'change-build': { ...FEATURE_BUILD, 'merge-ref': undefined } } })).toEqual([])
 })
@@ -753,7 +759,7 @@ test('a merge ref the clone lacks is fetched and checked; when it stays out of r
   let fetched = false
   h.procs.unshift(argv => {
     if (argv[0] !== 'git') return undefined
-    if (argv.includes('fetch')) return fetched ? '' : { exitCode: 128, stderr: 'not our ref' }
+    if (argv.includes('fetch')) return fetched ? '' : { exitCode: 128, stderr: 'fatal: unable to access the remote: connection timed out' }
     if (argv.includes('rev-list')) return fetched ? `${MERGE_REF} ${MERGE_BASE} ${PR_HEAD}\n` : { exitCode: 128, stderr: 'bad object' }
     return undefined
   })
@@ -768,12 +774,42 @@ test('a merge ref the clone lacks is fetched and checked; when it stays out of r
   const filing = await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 delete control misnamed' }) as never)
   expect(filing.deny).toContain(`merge ref ${MERGE_REF} could not be checked here`)
 
+  // Each fetch records how long it took.
+  expect(record.mergeRefCheck.fetched[0]).toMatch(/ms\)$/)
+
   // The fetch reaches it: checked, recorded with its parents, filing goes through.
   fetched = true
   brief('repro-mr2')
   await reproduce($, h, orchestrator, { ...WEB_RECORD, 'defect-id': 'ABC-1-D1' }, 'repro-mr2')
   expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`) ?? '{}').mergeRefCheck.parents).toEqual([MERGE_BASE, PR_HEAD])
   expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 delete control misnamed' }) as never)).deny).toBeUndefined()
+})
+
+test('a merge ref the server does not have is refused; a shallow clone fetches it with its parents only', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  h.write(`${ROOT}/.achilles/runs/x/repro/main-01.png`, 'png')
+  let server = 'missing'
+  h.procs.unshift(argv => {
+    if (argv[0] !== 'git') return undefined
+    if (argv.includes('--is-shallow-repository')) return 'true\n'
+    if (argv.includes('fetch')) return server === 'missing' ? { exitCode: 128, stderr: `fatal: remote error: upload-pack: not our ref ${MERGE_REF}` } : ''
+    if (argv.includes('rev-list')) return server === 'missing' || !h.ran.some(r => r.argv.includes('fetch')) ? { exitCode: 128, stderr: 'bad object' } : `${MERGE_REF} ${MERGE_BASE} ${PR_HEAD}\n`
+    return undefined
+  })
+  const brief = (slug: string) => h.write(`${ROOT}/.achilles/runs/x/briefs/${slug}.md`, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nChange under test: PR 77, its feature host.\n')
+  brief('repro-nr1')
+  await reproduce($, h, orchestrator, { ...WEB_RECORD, 'defect-id': 'ABC-1-D1', baseline: { ...WEB_RECORD.baseline, 'change-build': { ...FEATURE_BUILD, 'merge-ref-verified': { command: `git rev-list --parents -n1 ${MERGE_REF}`, exit: 128, reason: 'unavailable', elsewhere: `HEAD is now at ${MERGE_REF.slice(0, 8)} Merge ${PR_HEAD.slice(0, 8)} into ${MERGE_BASE.slice(0, 8)}` } } } }, 'repro-nr1')
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(false)
+  expect(notes(session, orchestrator).join('\n')).toContain(`merge ref ${MERGE_REF} does not exist on the server`)
+
+  // L1: on a shallow clone the fetch takes the merge ref and its parents only.
+  server = 'has'
+  brief('repro-nr2')
+  await reproduce($, h, orchestrator, { ...WEB_RECORD, 'defect-id': 'ABC-1-D1' }, 'repro-nr2')
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(true)
+  expect(h.ran.some(r => r.argv.join(' ') === `git fetch --depth=2 origin ${MERGE_REF}`)).toBe(true)
 })
 
 // Cross-platform: a defect of a product with other client platforms is also checked on their main builds.

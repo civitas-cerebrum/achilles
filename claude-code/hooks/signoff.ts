@@ -4,6 +4,7 @@ import {
   checkoutRoot,
   editRun,
   findDirs,
+  firstLine,
   hashText,
   isDisabled,
   listDir,
@@ -611,10 +612,12 @@ export function mergeRefGaps(record: Record<string, unknown>): string[] {
   if (b.method === 'source' || !SHA.test(mergeRef)) return []
   const check = (record.mergeRefCheck ?? {}) as Record<string, unknown>
   if (check.exit === 0) return []
+  if (str(check.missing).trim()) return [`merge ref ${mergeRef} does not exist on the server (${str(check.missing)}); no citation stands in for it`]
   const elsewhere = commitTokens(str(((cb['merge-ref-verified'] ?? {}) as Record<string, unknown>).elsewhere))
   const named = (c: string) => elsewhere.some(t => sameCommit(t, c))
-  if (SHA.test(str(cb.base)) && SHA.test(str(cb.head)) && named(str(cb.base)) && named(str(cb.head))) return []
-  return [`merge ref ${mergeRef} could not be checked here (git exit ${typeof check.exit === 'number' ? check.exit : 'none'}) after fetching it, and nothing else names its parents: fetch it into the project's clone and confirm again, or cite the CI metadata that names base ${str(cb.base)} and head ${str(cb.head)} (change-build.merge-ref-verified.elsewhere) (${BASELINE_REF} §"The main build")`]
+  // The citation vouches for this merge ref only when it names the merge ref itself as well as both parents.
+  if (SHA.test(str(cb.base)) && SHA.test(str(cb.head)) && named(mergeRef) && named(str(cb.base)) && named(str(cb.head))) return []
+  return [`merge ref ${mergeRef} could not be checked here (git exit ${typeof check.exit === 'number' ? check.exit : 'none'}) after fetching it, and nothing else names its parents: fetch it into the project's clone and confirm again, or cite the CI metadata that names the merge ref ${mergeRef} and its parents, base ${str(cb.base)} and head ${str(cb.head)} (change-build.merge-ref-verified.elsewhere) (${BASELINE_REF} §"The main build")`]
 }
 
 const CLIENT_PLATFORMS = new Set(['web', 'android', 'ios'])
@@ -688,7 +691,7 @@ export async function baselineGaps(
   block: Record<string, unknown>,
   exists: (path: string) => Promise<boolean> = async () => true,
   brief?: string,
-  parentsOf?: (sha: string) => Promise<string[] | undefined>,
+  parentsOf?: (sha: string) => Promise<string[] | undefined | null>,
 ): Promise<string[]> {
   const verdict = String(block.verdict)
   if (verdict !== 'bug' && verdict !== 'real-in-source') return []
@@ -730,7 +733,8 @@ export async function baselineGaps(
   const mergeRef = str(cbRec['merge-ref'])
   if (live && mainBuild && parentsOf && SHA.test(mergeRef)) {
     const actual = await parentsOf(mergeRef)
-    if (actual && (actual.length !== 2 || !sameCommit(actual[0]!, str(cbRec.base)) || !sameCommit(actual[1]!, str(cbRec.head))))
+    if (actual === null) gaps.push(`merge ref ${mergeRef} does not exist on the server (it answered that it has no such commit): the change build cannot be a merge of the PR or branch under test (${BASELINE_REF} §"The main build")`)
+    else if (actual && (actual.length !== 2 || !sameCommit(actual[0]!, str(cbRec.base)) || !sameCommit(actual[1]!, str(cbRec.head))))
       gaps.push(`git here gives ${mergeRef} the parents ${actual.join(' ') || '(none)'}, not base ${str(cbRec.base)} and head ${str(cbRec.head)}: the merge ref is not a merge of the PR or branch under test`)
   }
 
@@ -788,22 +792,30 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   // The PR or branch the change build claims to be is the one the brief put under test.
   const brief = w.expert.brief ? await readText($, under(cwd, w.expert.brief)) : undefined
   // The merge ref's parents, from the project's own clone: fetched when missing (the commit itself, then the PR's merge ref), undefined when it stays out of reach.
+  // A shallow clone fetches the merge ref with its parents only (--depth=2); a full one fetches it whole, which on a large repository takes tens of seconds.
+  // A server that answers "not our ref" or "no such commit" has no such commit: null, a refusal, not an unreachable ref.
   const checks = new Map<string, Record<string, unknown>>()
-  const parentsOf = (pr: string) => async (sha: string) => {
+  const parentsOf = (pr: string) => async (sha: string): Promise<string[] | undefined | null> => {
     const command = ['git', 'rev-list', '--parents', '-n1', sha]
     let r = await run($, command, { timeoutMs: 3000 })
     const fetched: string[] = []
+    let missing = ''
     if (!(r.ok && r.exitCode === 0)) {
+      const shallow = await run($, ['git', 'rev-parse', '--is-shallow-repository'], { timeoutMs: 3000 })
+      const depth = shallow.ok && shallow.exitCode === 0 && shallow.stdout.trim() === 'true' ? ['--depth=2'] : []
       for (const ref of [sha, ...(pr ? [`refs/pull/${pr}/merge`] : [])]) {
-        const f = await run($, ['git', 'fetch', 'origin', ref], { timeoutMs: 20000 })
-        fetched.push(`git fetch origin ${ref} (exit ${f.ok ? f.exitCode : 'error'})`)
+        const argv = ['git', 'fetch', ...depth, 'origin', ref]
+        const t0 = await $.clock.now()
+        const f = await run($, argv, { timeoutMs: 120000 })
+        fetched.push(`${argv.join(' ')} (exit ${f.ok ? f.exitCode : 'error'}, ${(await $.clock.now()) - t0} ms)`)
+        if (ref === sha && f.ok && f.exitCode !== 0 && /not our ref|no such commit/i.test(f.stderr)) missing = firstLine(f.stderr.split('\n').find(l => /not our ref|no such commit/i.test(l)) ?? '')
       }
       r = await run($, command, { timeoutMs: 3000 })
     }
     const ok = r.ok && r.exitCode === 0
     const parents = ok ? r.stdout.trim().split(/\s+/).slice(1) : undefined
-    checks.set(sha, { command: command.join(' '), exit: r.ok ? r.exitCode : -1, ...(parents ? { parents } : {}), ...(fetched.length ? { fetched } : {}) })
-    return parents
+    checks.set(sha, { command: command.join(' '), exit: r.ok ? r.exitCode : -1, ...(parents ? { parents } : {}), ...(fetched.length ? { fetched } : {}), ...(!ok && missing ? { missing } : {}) })
+    return parents ?? (missing ? null : undefined)
   }
   let gaps: string[] = []
   for (const block of blocks) {

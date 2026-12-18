@@ -318,7 +318,7 @@
                 "elsewhere": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "Where the parents are named outside this clone: the CI metadata (the checkout log of the build job, \"Merge <head> into <base>\"), naming both commits. Without it, an unchecked merge ref holds sign-off and filing."
+                  "description": "Where the merge ref and its parents are named outside this clone: the CI metadata (the checkout log of the build job, \"HEAD is now at <merge-ref> Merge <head> into <base>\"), naming all three commits; it never stands in for a server that says the merge ref does not exist. Without it, an unchecked merge ref holds sign-off and filing."
                 }
               },
               "description": "The check of the merge ref's parents: the command and its exit.",
