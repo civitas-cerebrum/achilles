@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://civitas-cerebrum.github.io/element-interactions/schemas/subagent-returns/defect-repro.schema.json",
   "title": "Defect reproducer (achilles-reproducer) return: the standard defect evidence",
-  "description": "One independent verdict on one suspected defect (skills/defect-confirmation/SKILL.md; verify-change phase 7a). The harness records it as the defect confirmation that sign-off and defect filing require.",
+  "description": "One independent verdict on one suspected defect (skills/defect-confirmation/SKILL.md; verify-change phase 7a). The harness records it as the defect confirmation that sign-off and defect filing require. For a bug or real-in-source verdict it also carries the baseline on the main build, which classifies the defect as introduced by the change or pre-existing (skills/achilles-orchestrator/references/baseline-reproduction.md).",
   "type": "object",
   "additionalProperties": true,
   "required": [
@@ -84,6 +84,298 @@
           "description": "What differed between attempts when the defect is non-deterministic."
         }
       }
+    },
+    "baseline": {
+      "type": "object",
+      "description": "The same reproduction on the main build (the product without the change) and the origin it gives the defect. Rule: skills/achilles-orchestrator/references/baseline-reproduction.md. Required for bug and real-in-source.",
+      "required": [
+        "result",
+        "origin"
+      ],
+      "properties": {
+        "result": {
+          "enum": [
+            "reproduced",
+            "not-reproduced",
+            "not-reachable",
+            "not-checked",
+            "not-applicable"
+          ],
+          "description": "What happened on main. not-reachable: the steps cannot be taken there because the change adds what they go through."
+        },
+        "origin": {
+          "enum": [
+            "introduced",
+            "worsened",
+            "pre-existing",
+            "undetermined",
+            "not-applicable"
+          ],
+          "description": "introduced and worsened are reported with the ticket; pre-existing as an existing issue apart from its verdict; undetermined as 'baseline not checked: <reason>'; not-applicable when no change is under test."
+        },
+        "method": {
+          "enum": [
+            "live",
+            "source"
+          ],
+          "description": "live: the steps on the main build; source: the main branch's code (real-in-source)."
+        },
+        "platform": {
+          "enum": [
+            "web",
+            "android",
+            "ios",
+            "api"
+          ],
+          "description": "The target the steps ran on."
+        },
+        "change-build": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The build under test: URL and commit, or app id, version and build number."
+        },
+        "main-build": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The main build: URL and commit, or app id, version and build number, or the main ref for a source baseline."
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "restored": {
+          "type": "boolean",
+          "description": "android and ios: the change build reinstalled on the device and its identity verified after the baseline."
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required for undetermined and not-applicable: why the origin could not be, or need not be, decided. Otherwise what the classification rests on."
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Captures from the main build."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "const": "introduced",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "then": {
+            "required": [
+              "main-build"
+            ],
+            "properties": {
+              "result": {
+                "enum": [
+                  "not-reproduced",
+                  "not-reachable"
+                ],
+                "type": "string"
+              },
+              "main-build": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "enum": [
+                  "pre-existing",
+                  "worsened"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "then": {
+            "required": [
+              "main-build",
+              "observed"
+            ],
+            "properties": {
+              "result": {
+                "const": "reproduced",
+                "type": "string"
+              },
+              "observed": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "main-build": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "const": "undetermined",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "then": {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "result": {
+                "enum": [
+                  "not-checked",
+                  "not-reproduced"
+                ],
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "const": "not-applicable",
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "then": {
+            "required": [
+              "reason"
+            ],
+            "properties": {
+              "result": {
+                "const": "not-applicable",
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "result": {
+                "enum": [
+                  "reproduced",
+                  "not-reproduced"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "then": {
+            "required": [
+              "method",
+              "attempts",
+              "observed"
+            ],
+            "properties": {
+              "method": {
+                "type": "string"
+              },
+              "attempts": {
+                "type": "integer"
+              },
+              "observed": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "result",
+              "platform"
+            ],
+            "properties": {
+              "result": {
+                "enum": [
+                  "reproduced",
+                  "not-reproduced",
+                  "not-reachable"
+                ],
+                "type": "string"
+              },
+              "platform": {
+                "enum": [
+                  "android",
+                  "ios"
+                ],
+                "type": "string"
+              },
+              "method": {
+                "not": {
+                  "const": "source"
+                }
+              }
+            },
+            "type": "object"
+          },
+          "then": {
+            "required": [
+              "restored"
+            ],
+            "properties": {
+              "restored": {
+                "const": true,
+                "type": "boolean"
+              }
+            },
+            "type": "object"
+          }
+        }
+      ]
     },
     "root-cause": {
       "type": "array",
@@ -345,6 +637,33 @@
         "properties": {
           "video-skipped": {
             "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "verdict"
+        ],
+        "properties": {
+          "verdict": {
+            "enum": [
+              "bug",
+              "real-in-source"
+            ]
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "required": [
+          "baseline"
+        ],
+        "properties": {
+          "baseline": {
+            "type": "object"
           }
         }
       }

@@ -1,7 +1,7 @@
 import type { Engine as EngineInterface } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { receiptProblems, videoOptOut } from '../hooks/signoff'
+import { baselineAttemptsNeeded, receiptProblems, videoOptOut } from '../hooks/signoff'
 import { ROOT, START, ended, engine, notes, spawnExpert, startRun, type Harness } from './harness'
 
 // Converted from the 0.2.x specs 69 (adversarial-verification receipt) and 70 (evidence bundle and
@@ -205,7 +205,9 @@ test('receipt rules: a review must name its reviewer, look at the UI, judge cove
 // a defect filing and a sign-off that reports defects are refused without one.
 
 const CONFIRM_DIR = `${ROOT}/.achilles/defect-confirmations`
-const BUG = { ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4 }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4' }
+/** The same reproduction on the main build: a web environment without the change, where the defect does not show. */
+const WEB_BASELINE = { result: 'not-reproduced', origin: 'introduced', method: 'live', platform: 'web', 'change-build': 'https://pr-1.preview.test (4f2a9c1)', 'main-build': 'https://main.preview.test (9b07e3d)', attempts: 4, observed: 0 }
+const BUG = { ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4 }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4', baseline: WEB_BASELINE }
 /** The run searches the tracker, as the duplicate check before a defect filing needs. */
 const searched = ($: EngineInterface, agentId: string) => $.tool.call({ tool: 'mcp__atlassian__searchJiraIssuesUsingJql', agentId, jql: 'parent = ABC-1 OR (issuetype in (Bug, Rework) AND text ~ "wrong blank")' } as never)
 const file = (agentId: string, fields: Record<string, unknown>, tool = 'mcp__atlassian__createJiraIssue') => ({ tool, agentId, projectKey: 'ABC', ...fields })
@@ -429,4 +431,79 @@ test('a main-session sign-off on a bundle whose summary records the opt-out says
   const n = notes(session, orchestrator).length
   expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
   expect(notes(session, orchestrator).slice(n).join('\n')).not.toContain('captioned MP4')
+})
+
+test('a bug or real-in-source verdict is recorded only with its baseline on the main build, on the web and on a device', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const recorded = (id: string) => h.files.has(`${CONFIRM_DIR}/ABC-1/${id}.json`)
+  const last = () => notes(session, orchestrator).join('\n')
+  const DEVICE = { ...WEB_BASELINE, platform: 'android', 'change-build': 'com.example.app 5.12.0 (51203)', 'main-build': 'com.example.app 5.12.0 (51190), main-branch debug build', restored: true }
+  let n = 20
+  const run = async (fields: Record<string, unknown>) => {
+    const id = `ABC-1-D${++n}`
+    await reproduce($, h, orchestrator, { ...BUG, 'defect-id': id, ...fields }, `repro-d${n}`)
+    return id
+  }
+
+  // Missing: a bug, and a real-in-source, with no baseline.
+  let id = await run({ baseline: undefined })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('no baseline on the main build')
+  id = await run({ verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 }, baseline: undefined })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('a real-in-source verdict with no baseline')
+
+  // Web: an origin the result cannot give, an undetermined origin without its reason, a pre-existing one with no main build.
+  id = await run({ baseline: { ...WEB_BASELINE, origin: 'pre-existing' } })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('pre-existing cannot rest on result not-reproduced')
+  id = await run({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'web' } })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('undetermined with no reason')
+  id = await run({ baseline: { result: 'reproduced', origin: 'pre-existing', method: 'live', platform: 'web', attempts: 4, observed: 4 } })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('names no main build')
+
+  // Flaky: seen 1 in 3 on the change build, four clean runs on main are too few to call it introduced.
+  id = await run({ reproduction: { attempts: 3, observed: 1 }, baseline: WEB_BASELINE })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('it needs at least 9')
+
+  // Device: the change build must be reinstalled and verified after the swap.
+  id = await run({ baseline: { ...DEVICE, restored: undefined } })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('baseline.restored: true')
+  id = await run({ baseline: { ...DEVICE, platform: 'ios', restored: false } })
+  expect(recorded(id)).toBe(false)
+  expect(last()).toContain('a ios baseline')
+
+  // Adjacent traffic, each recorded with its origin: web introduced, web pre-existing, device introduced,
+  // flaky with enough attempts, not checked with its reason, no change under test, a source baseline,
+  // and verdicts that need no baseline.
+  const ok = async (fields: Record<string, unknown>, origin?: string) => {
+    const got = await run(fields)
+    expect(recorded(got)).toBe(true)
+    if (origin) expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/${got}.json`) ?? '{}').baseline.origin).toBe(origin)
+  }
+  await ok({}, 'introduced')
+  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'pre-existing', observed: 4 } }, 'pre-existing')
+  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'worsened', observed: 2, reason: 'main drops one field; the PR drops two' } }, 'worsened')
+  await ok({ baseline: DEVICE }, 'introduced')
+  await ok({ baseline: { ...DEVICE, platform: 'ios', result: 'not-reachable', attempts: 1 } }, 'introduced')
+  await ok({ reproduction: { attempts: 3, observed: 1 }, baseline: { ...WEB_BASELINE, attempts: 9 } }, 'introduced')
+  await ok({ baseline: { result: 'not-checked', origin: 'undetermined', platform: 'android', reason: 'baseline not checked: no main-branch debug build is published' } }, 'undetermined')
+  await ok({ baseline: { result: 'not-applicable', origin: 'not-applicable', reason: 'no change under test: exploratory run on staging' } }, 'not-applicable')
+  await ok({ verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 }, baseline: { result: 'reproduced', origin: 'pre-existing', method: 'source', 'main-build': 'origin/main 9b07e3d', attempts: 1, observed: 1 } }, 'pre-existing')
+  await ok({ verdict: 'not-a-bug', baseline: undefined })
+  await ok({ verdict: 'spec-ambiguity', baseline: undefined, evidence: [], video: undefined })
+})
+
+test('baseline attempts: as many as the change build when it always showed, enough for three expected sightings when it did not', () => {
+  expect(baselineAttemptsNeeded(4, 4)).toBe(4)
+  expect(baselineAttemptsNeeded(1, 1)).toBe(1)
+  expect(baselineAttemptsNeeded(3, 1)).toBe(9)
+  expect(baselineAttemptsNeeded(3, 2)).toBe(5)
+  expect(baselineAttemptsNeeded(3, 0)).toBe(0)
 })

@@ -169,6 +169,7 @@ Stated once; workflows cite this section.
 | [`references/playwright-cli-protocol.md`](references/playwright-cli-protocol.md) | The browser primitive: sessions, slugs, snapshots, auth state, brief template |
 | [`references/platform-inspection-protocol.md`](references/platform-inspection-protocol.md) | The native-app inspection primitive: the `wdio session` form, one session per expert, one expert per device, snapshots and refs, alerts, brief template |
 | [`../platform-testing/references/platform-steps.md`](../platform-testing/references/platform-steps.md) | The platform API: fixture options, env vars, platform steps, the multi-platform page repository |
+| [`references/baseline-reproduction.md`](references/baseline-reproduction.md) | The baseline rule: every defect found on a change is reproduced on the main build (web environment or main-branch device build) and classified introduced, worsened, pre-existing or undetermined before it is reported |
 | [`references/finding-and-ledger-schema.md`](references/finding-and-ledger-schema.md) | Finding block, severities, return envelope, ledger format, conformance checks |
 | [`references/framework-gap.md`](references/framework-gap.md) | What to do when the Steps API or the framework cannot back a rule |
 | [`references/verify-change/`](references/verify-change/) | The verify-change workflow's phase references |

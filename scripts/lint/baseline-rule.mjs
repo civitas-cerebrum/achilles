@@ -1,0 +1,51 @@
+import { existsSync, readFileSync } from 'node:fs';
+
+// Check 17 — the baseline-reproduction rule keeps both of its sides and its one home.
+// The rule (every defect found on a change is reproduced on the main build) lives in
+// one reference; it must give the web how-to and the device how-to, the return schema
+// must carry the origin for both kinds of target, and the files that dispatch, run,
+// report, file and review a defect must point at the rule rather than drop it.
+export const RULE = 'skills/achilles-orchestrator/references/baseline-reproduction.md';
+const SCHEMA = 'schemas/subagent-returns/defect-repro.schema.json';
+
+// Each side of the rule: a heading-like lead and the steps that make it a how-to.
+const SIDES = {
+  web: [/\*\*Web UI\.\*\*/, /environment or deployment without the change/, /never replayed on production/],
+  platform: [/\*\*Platform \(iOS, Android\)\.\*\*/, /debug build of the main branch/, /Reinstall the change build and verify its identity/],
+};
+// The files that must cite the rule, and for some, the side they must name.
+const CITERS = [
+  ['skills/defect-confirmation/SKILL.md', ['web', 'platform']],
+  ['agents/achilles-reproducer.md', ['web', 'platform']],
+  ['skills/achilles-orchestrator/references/verify-change/phase-7a-defect-confirmation.md', ['web', 'platform']],
+  ['skills/achilles-orchestrator/workflows/verify-change.md', ['web', 'platform']],
+  ['skills/achilles-orchestrator/references/verify-change/reporting.md', []],
+  ['skills/bug-report/SKILL.md', []],
+  ['skills/review/SKILL.md', []],
+  ['skills/platform-testing/SKILL.md', ['platform']],
+];
+const NAMES = { web: /\b(web|environment without the change)\b/i, platform: /\b(device|main-branch debug build)\b/i };
+
+export function run(report) {
+  const detail = [];
+  if (!existsSync(RULE)) {
+    report(`baseline-reproduction rule (${RULE} missing)`, false, [`${RULE} is missing`]);
+    return;
+  }
+  const rule = readFileSync(RULE, 'utf8');
+  for (const [side, patterns] of Object.entries(SIDES))
+    for (const re of patterns) if (!re.test(rule)) detail.push(`${RULE}: the ${side} how-to lost ${re}`);
+  const name = RULE.split('/').pop();
+  for (const [file, sides] of CITERS) {
+    if (!existsSync(file)) { detail.push(`${file} is missing`); continue; }
+    const text = readFileSync(file, 'utf8');
+    if (!text.includes(name)) detail.push(`${file} does not cite ${name}`);
+    for (const side of sides) if (!NAMES[side].test(text)) detail.push(`${file} does not name the ${side} side of the baseline`);
+  }
+  const schema = existsSync(SCHEMA) ? JSON.parse(readFileSync(SCHEMA, 'utf8')) : {};
+  const baseline = schema.properties?.baseline?.properties ?? {};
+  for (const p of ['web', 'android', 'ios']) if (!(baseline.platform?.enum ?? []).includes(p)) detail.push(`${SCHEMA}: baseline.platform does not allow ${p}`);
+  for (const o of ['introduced', 'worsened', 'pre-existing', 'undetermined', 'not-applicable']) if (!(baseline.origin?.enum ?? []).includes(o)) detail.push(`${SCHEMA}: baseline.origin does not allow ${o}`);
+  if (!baseline.restored) detail.push(`${SCHEMA}: baseline has no restored field (the device side's reinstall)`);
+  report(`baseline-reproduction rule: web and platform how-to, schema origin, ${CITERS.length} citing files`, detail.length === 0, detail);
+}

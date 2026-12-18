@@ -56,6 +56,16 @@ const DEFECT_TYPE = /\b(bug|rework|defect)\b/i
 const DEFECT_ID = /\b([A-Za-z][A-Za-z0-9_]*-[0-9]+-D[0-9]+)\b/g
 const REPORTS_DEFECTS = /\bdefects?\b|\bbugs?\b|known.?defect|\brework\b/i
 const VERDICTS = new Set(['bug', 'real-in-source', 'spec-ambiguity', 'not-a-bug'])
+const BASELINE_REF = 'skills/achilles-orchestrator/references/baseline-reproduction.md'
+const BASELINE_RESULTS = new Set(['reproduced', 'not-reproduced', 'not-reachable', 'not-checked', 'not-applicable'])
+/** Which results each origin may rest on (the rule's §"The record"). */
+const ORIGIN_RESULTS: Record<string, string[]> = {
+  introduced: ['not-reproduced', 'not-reachable'],
+  worsened: ['reproduced'],
+  'pre-existing': ['reproduced'],
+  undetermined: ['not-checked', 'not-reproduced'],
+  'not-applicable': ['not-applicable'],
+}
 const DISPATCH_REPRODUCER = 'Dispatch an achilles-reproducer for it (verify-change step 7a, the defect-confirmation skill): its report ends with the defect-repro JSON block, which the adapter records under'
 
 const VIDEO_REF = 'skills/evidence-capture/references/evidence-video.md'
@@ -406,6 +416,43 @@ export async function evidenceGaps($: EngineInterface, cwd: string, block: Recor
   return gaps
 }
 
+/** Attempts on main a clean baseline needs: as many as on the change build, or, for a defect seen only some of the time, enough to expect it three times at that rate. */
+export function baselineAttemptsNeeded(attempts: number, observed: number): number {
+  if (!(attempts > 0) || !(observed > 0)) return 0
+  return observed >= attempts ? attempts : Math.ceil((3 * attempts) / observed)
+}
+
+/** What a bug or real-in-source verdict's baseline on the main build lacks: none, an origin its result cannot give, no reason where one is due, too few clean attempts, a device left on the main build. */
+export async function baselineGaps($: EngineInterface, cwd: string, block: Record<string, unknown>): Promise<string[]> {
+  const verdict = String(block.verdict)
+  if (verdict !== 'bug' && verdict !== 'real-in-source') return []
+  const b = block.baseline as Record<string, unknown> | undefined
+  if (!b || typeof b !== 'object') return [`a ${verdict} verdict with no baseline on the main build (baseline.result, baseline.origin: introduced, worsened, pre-existing, undetermined with its reason, or not-applicable when no change is under test) (${BASELINE_REF})`]
+  const gaps: string[] = []
+  const result = str(b.result)
+  const origin = str(b.origin)
+  const reason = str(b.reason).trim()
+  const num = (v: unknown) => (typeof v === 'number' ? v : Number.NaN)
+  if (!BASELINE_RESULTS.has(result)) gaps.push(`baseline.result "${result}" is not one of ${[...BASELINE_RESULTS].join(', ')}`)
+  if (!Object.hasOwn(ORIGIN_RESULTS, origin)) gaps.push(`baseline.origin "${origin}" is not one of ${Object.keys(ORIGIN_RESULTS).join(', ')}`)
+  else if (BASELINE_RESULTS.has(result) && !ORIGIN_RESULTS[origin]!.includes(result)) gaps.push(`baseline.origin ${origin} cannot rest on result ${result} (it needs ${ORIGIN_RESULTS[origin]!.join(' or ')})`)
+  if ((origin === 'undetermined' || origin === 'not-applicable') && !reason) gaps.push(`baseline.origin ${origin} with no reason (say "baseline not checked: <why>", or which change is not under test)`)
+  if ((origin === 'introduced' || origin === 'worsened' || origin === 'pre-existing') && !str(b['main-build']).trim()) gaps.push(`baseline.origin ${origin} names no main build (baseline.main-build: URL and commit, or app id, version and build number)`)
+  if ((origin === 'worsened' || origin === 'pre-existing') && !(num(b.observed) >= 1)) gaps.push(`baseline.origin ${origin} with no observation on main (baseline.observed < 1)`)
+  if (origin === 'introduced' && result === 'not-reproduced' && b.method !== 'source') {
+    const rep = (block.reproduction ?? {}) as Record<string, unknown>
+    const need = baselineAttemptsNeeded(num(rep.attempts), num(rep.observed))
+    if (!(num(b.attempts) >= need)) gaps.push(`baseline.origin introduced on ${Number.isNaN(num(b.attempts)) ? 'no' : num(b.attempts)} clean attempt(s) on main; seen ${num(rep.observed)}/${num(rep.attempts)} on the change build, it needs at least ${need}, else the origin is undetermined (${BASELINE_REF} §"Attempts on main")`)
+  }
+  const onDevice = b.platform === 'android' || b.platform === 'ios'
+  if (onDevice && b.method !== 'source' && ['reproduced', 'not-reproduced', 'not-reachable'].includes(result) && b.restored !== true)
+    gaps.push(`a ${str(b.platform)} baseline that does not confirm the change build was reinstalled and verified afterwards (baseline.restored: true); reinstall the PR build before handing back (${BASELINE_REF} §"The main build")`)
+  const at = (p: string) => (p.startsWith('/') ? p : `${cwd}/${p}`)
+  for (const f of Array.isArray(b.evidence) ? b.evidence.filter((x): x is string => typeof x === 'string') : [])
+    if (!(await $.fs.stat(at(f)).catch(() => undefined))) gaps.push(`the baseline evidence ${f} does not exist`)
+  return gaps
+}
+
 /** Called at a reproducer's turn end (hooks.ts): records each verdict it reported as the defect's confirmation. */
 export async function recordConfirmation($: EngineInterface, w: Who, e: TurnCompleteInput) {
   if (w.role !== 'reproducer' || !w.expert) return
@@ -424,6 +471,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
     else if (verdict === 'bug' && !(Number((block.reproduction as { observed?: unknown })?.observed) >= 1)) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
     else if (verdict === 'bug' && (gaps = await evidenceGaps($, cwd, block, optedOut)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
+    else if ((gaps = await baselineGaps($, cwd, block)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
     else {
       const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
       const record = { ...block, report: w.expert.report, recordedBy: { agentId: w.expert.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }

@@ -1,6 +1,6 @@
 ---
 name: defect-confirmation
-description: Independent reproduction of one suspected defect, loaded by an `achilles-reproducer` dispatch. Decides from the claim, the acceptance criteria, the live application and the source whether the defect is a bug, real only in the source, a spec ambiguity or intended, and returns that verdict as the standard defect evidence the adapter records. Triggers: verify-change step 7a, "is this really a bug", "reproduce this defect", "confirm before filing", any defect that is about to become a sentinel or a ticket.
+description: Independent reproduction of one suspected defect, loaded by an `achilles-reproducer` dispatch. Decides from the claim, the acceptance criteria, the live application and the source whether the defect is a bug, real only in the source, a spec ambiguity or intended, then repeats the reproduction on the main build to classify the defect as introduced by the change or pre-existing, and returns both as the standard defect evidence the adapter records. Triggers: verify-change step 7a, "is this really a bug", "reproduce this defect", "confirm before filing", any defect that is about to become a sentinel or a ticket.
 ---
 
 # Defect confirmation
@@ -96,6 +96,16 @@ A `bug` without reproduction evidence is not recorded: every defect report needs
 Never call something a `bug` from the source alone, and never upgrade `real-in-source` because
 the code reading is convincing.
 
+## Baseline on the main build
+
+A `bug` or `real-in-source` verdict on a change is not finished until you have run the same reproduction on the main build, the product without the change, and classified the defect's origin: `introduced`, `worsened`, `pre-existing`, `undetermined` or `not-applicable`. The rule, what counts as the main build on the web and on a device, how many attempts main needs and how each origin is reported: [`../achilles-orchestrator/references/baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md). Your brief names the main build (a URL, or a main-branch debug build and the grant to install it); with none named and none you can reach without changing a shared environment, return `result: not-checked`, `origin: undetermined` and the reason.
+
+- **Web UI**: the same steps, account role, data, browser and viewport against the main environment, in a session of its own (`npx playwright-cli -s=<slug>-main …`, or the suspect script with the main environment's base URL). Never replay a reproduction that writes data on production.
+- **Platform**: install the main build in place of the change build on the same device, run the same steps, then reinstall the change build and verify its identity before you hand back, also when the baseline failed halfway (`restored`).
+- **`real-in-source`**: read the same lines on the main branch (`git show <main-ref>:<file>`), `method: source`.
+
+The verdict is about the change build and does not move with the baseline: a defect seen on both builds is still a `bug`, with `origin: pre-existing`. The baseline's captures go under your run directory with the others; the recording of a `bug` stays the change build's reproduction, and a pre-existing defect's main-build screenshot or response is enough evidence of the baseline.
+
 ## The standard defect evidence (your return)
 
 Write your report to the path in your brief. It ends with one fenced `json` block that validates
@@ -109,6 +119,7 @@ The block carries:
 - `ticket` (the ticket key under test) and `defect-id` (`<TICKET>-D<n>`, from the brief);
 - `verdict`;
 - `reproduction` (`attempts`, `observed`, and `varied` when it varied);
+- `baseline` (required for `bug` and `real-in-source`): `result`, `origin`, `method`, `platform`, `change-build`, `main-build`, `attempts`, `observed`, `restored` on a device, `reason`, `evidence`, as [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"The record" defines them;
 - `root-cause`: one entry per layer, `file:line` or why that source was unavailable;
 - `severity`: `level`, one of `critical`, `high`, `medium`, `low`, `info` by the ordered questions of the severity rubric ([`finding-and-ledger-schema.md`](../achilles-orchestrator/references/finding-and-ledger-schema.md) §"Severity rubric (the single authority)"), and the `reason` in a sentence: what is lost, by whom, whether there is a way round. No ranges, no conditions, no other scale;
 - `steps`: one action per step for a reader with no context. Every button and menu by its
