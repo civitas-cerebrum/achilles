@@ -1,7 +1,7 @@
 import type { Engine as EngineInterface } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { baselineAttemptsNeeded, baselineGaps, crossPlatformGaps, receiptProblems, videoOptOut } from '../hooks/signoff'
+import { baselineAttemptsNeeded, baselineGaps, crossPlatformGaps, mergeRefGaps, receiptProblems, videoOptOut } from '../hooks/signoff'
 import { ROOT, START, ended, engine, notes, spawnExpert, startRun, type Harness } from './harness'
 
 // Converted from the 0.2.x specs 69 (adversarial-verification receipt) and 70 (evidence bundle and
@@ -698,8 +698,14 @@ test('baselineGaps, web: the change build is the PR under test, and the main bui
   const X2 = { ...B, 'change-build': { ...FEATURE_BUILD, commit: UNRELATED, 'merge-ref': UNRELATED, source: WEB_CI(`abc-1-dialog-stacking-${UNRELATED.slice(0, 8)}`, 'feature environment', UNRELATED), 'merge-ref-verified': { command: `git rev-list --parents -n1 ${UNRELATED}`, exit: 0 } } }
   expect((await baselineGaps({ ...WEB_RECORD, baseline: X2 }, exists, undefined, parentsOf)).join('\n')).toContain(`git here gives ${UNRELATED} the parents ${MAIN_TIP}`)
   expect(await baselineGaps(WEB_RECORD, exists, undefined, parentsOf)).toEqual([])
-  // Where the repository does not hold the merge ref, the recorded check stands.
+  // Where the repository does not hold the merge ref, recording goes ahead; mergeRefGaps then holds sign-off and filing.
   expect(await baselineGaps({ ...WEB_RECORD, baseline: X2 }, exists, undefined, async () => undefined)).toEqual([])
+  // Re-check H2: with a real merge ref, the commit seen in the build is still the head or that merge ref, not a third commit.
+  const OTHER = 'beda4e9b1d8c2e0b9ae3535e5cb935e1a3a04c5e'
+  await one({ ...B, 'change-build': { ...FEATURE_BUILD, commit: OTHER, source: WEB_CI(`abc-1-dialog-stacking-${OTHER.slice(0, 8)}`, 'feature environment', OTHER) } }, `the change build's commit ${OTHER} is neither the head`)
+  // A merge-ref check that could not run says why; it is then judged at sign-off and filing.
+  await one({ ...B, 'change-build': { ...FEATURE_BUILD, 'merge-ref-verified': { command: `git rev-list --parents -n1 ${MERGE_REF}`, exit: 128 } } }, 'exited 128 with no reason')
+  expect(await gaps({ ...B, 'change-build': { ...FEATURE_BUILD, 'merge-ref-verified': { command: `git rev-list --parents -n1 ${MERGE_REF}`, exit: 128, reason: 'unavailable: the clone lacks the merge ref after git fetch origin' } } })).toEqual([])
   await one({ ...B, 'change-build': { ...FEATURE_BUILD, base: undefined } }, 'a merge-ref build with no base')
   await one({ ...B, 'change-build': { ...FEATURE_BUILD, 'head-check': '' } }, 'how the head of PR 77 was resolved')
   // ...and a mismatch with the PR or branch the brief puts under test.
@@ -727,17 +733,64 @@ test('baselineGaps, web: the change build is the PR under test, and the main bui
   await one({ ...B, 'main-build': { id: 'https://staging.example.test', commit: MAIN_TIP } }, 'a different kind of target')
 })
 
+test('mergeRefGaps: a merge ref git could not check holds sign-off and filing unless CI metadata names its parents', () => {
+  const rec = (check: unknown, verified: Record<string, unknown> = FEATURE_BUILD['merge-ref-verified']) => ({ ...WEB_RECORD, mergeRefCheck: check, baseline: { ...WEB_RECORD.baseline, 'change-build': { ...FEATURE_BUILD, 'merge-ref-verified': verified } } })
+  expect(mergeRefGaps(rec({ command: 'git rev-list --parents -n1', exit: 0, parents: [MERGE_BASE, PR_HEAD] }))).toEqual([])
+  expect(mergeRefGaps(rec({ command: 'git rev-list --parents -n1', exit: 128 })).join('\n')).toContain(`merge ref ${MERGE_REF} could not be checked here (git exit 128)`)
+  expect(mergeRefGaps(rec(undefined)).join('\n')).toContain('could not be checked here')
+  const elsewhere = { command: 'git rev-list --parents -n1', exit: 128, reason: 'unavailable', elsewhere: `the build job's checkout log: Merge ${PR_HEAD.slice(0, 8)} into ${MERGE_BASE.slice(0, 8)}` }
+  expect(mergeRefGaps(rec({ exit: 128 }, elsewhere))).toEqual([])
+  expect(mergeRefGaps(rec({ exit: 128 }, { ...elsewhere, elsewhere: 'the CI run' })).join('\n')).toContain('could not be checked here')
+  expect(mergeRefGaps({ ...WEB_RECORD, baseline: { ...WEB_RECORD.baseline, 'change-build': { ...FEATURE_BUILD, 'merge-ref': undefined } } })).toEqual([])
+})
+
+test('a merge ref the clone lacks is fetched and checked; when it stays out of reach the bug is recorded and its filing refused', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  h.write(`${ROOT}/.achilles/runs/x/repro/main-01.png`, 'png')
+  await searched($, orchestrator)
+  let fetched = false
+  h.procs.unshift(argv => {
+    if (argv[0] !== 'git') return undefined
+    if (argv.includes('fetch')) return fetched ? '' : { exitCode: 128, stderr: 'not our ref' }
+    if (argv.includes('rev-list')) return fetched ? `${MERGE_REF} ${MERGE_BASE} ${PR_HEAD}\n` : { exitCode: 128, stderr: 'bad object' }
+    return undefined
+  })
+  const brief = (slug: string) => h.write(`${ROOT}/.achilles/runs/x/briefs/${slug}.md`, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nChange under test: PR 77, its feature host.\n')
+  brief('repro-mr1')
+  await reproduce($, h, orchestrator, { ...WEB_RECORD, 'defect-id': 'ABC-1-D1' }, 'repro-mr1')
+  const record = JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`) ?? '{}')
+  expect(record.mergeRefCheck.exit).toBe(128)
+  expect(h.ran.some(r => r.argv.join(' ').includes(`fetch origin ${MERGE_REF}`))).toBe(true)
+  expect(h.ran.some(r => r.argv.join(' ').includes('refs/pull/77/merge'))).toBe(true)
+  expect(notes(session, orchestrator).join('\n')).toContain('could not be checked here')
+  const filing = await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 delete control misnamed' }) as never)
+  expect(filing.deny).toContain(`merge ref ${MERGE_REF} could not be checked here`)
+
+  // The fetch reaches it: checked, recorded with its parents, filing goes through.
+  fetched = true
+  brief('repro-mr2')
+  await reproduce($, h, orchestrator, { ...WEB_RECORD, 'defect-id': 'ABC-1-D1' }, 'repro-mr2')
+  expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`) ?? '{}').mergeRefCheck.parents).toEqual([MERGE_BASE, PR_HEAD])
+  expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 delete control misnamed' }) as never)).deny).toBeUndefined()
+})
+
 // Cross-platform: a defect of a product with other client platforms is also checked on their main builds.
 const WEB_CHECK = { platform: 'web', status: 'checked', build: { id: 'https://staging.example.test', commit: '9b07e3d', source: { kind: 'deployment-record', ref: 'staging deployment history, entry 412' }, verified: { command: 'git merge-base --is-ancestor 9b07e3d origin/main', exit: 0, against: '2c4e8a1' } }, attempts: 3, observed: 3, 'signature-match': 'full', evidence: ['.achilles/runs/x/repro/web-04.png'] }
+/** The defect's own baseline on android, for a record whose own platform is android. */
+const ANDROID_BASELINE = { ...WEB_BASELINE, platform: 'android', 'change-build': CHANGE_DEVICE, 'main-build': MAIN_DEVICE, restored: true, 'install-grant': GRANT }
 const MULTI = { platforms: ['android', 'web', 'ios'], own: 'android', source: 'tests/capabilities/*.json and app-context.md', checks: [WEB_CHECK, { platform: 'ios', status: 'not-checked', 'reason-kind': 'build-unavailable', reason: 'no iOS main build is published to CI' }] }
 
 test('crossPlatformGaps, called directly: every other platform of the product is checked, not applicable with how it was checked, or not checked for a listed reason', async () => {
   const exists = async (p: string) => p === '.achilles/runs/x/repro/web-04.png'
-  const gaps = (cp: unknown, extra: Record<string, unknown> = {}) => crossPlatformGaps({ ...BUG, ...extra, 'cross-platform': cp }, exists)
+  const gaps = (cp: unknown, extra: Record<string, unknown> = {}) => crossPlatformGaps({ ...BUG, baseline: ANDROID_BASELINE, ...extra, 'cross-platform': cp }, exists)
   const one = async (cp: unknown, needle: string) => expect((await gaps(cp)).join('\n')).toContain(needle)
 
-  expect(await gaps(SINGLE)).toEqual([])
+  expect(await gaps(SINGLE, { baseline: WEB_BASELINE })).toEqual([])
   expect(await gaps(MULTI)).toEqual([])
+  // The record's own platform is the platform the defect was reproduced on.
+  expect((await gaps(MULTI, { baseline: WEB_BASELINE })).join('\n')).toContain('own platform android is not the baseline\'s platform web')
   expect(await gaps(undefined, { verdict: 'not-a-bug' })).toEqual([])
   expect(await gaps({ ...MULTI, checks: [WEB_CHECK, { platform: 'ios', status: 'not-applicable', reason: 'the iOS app has no saved cards screen', 'checked-how': 'app-context.md lists no saved cards screen for ios; the ios repository has no such page' }] })).toEqual([])
 
@@ -785,7 +838,8 @@ test('a confirmed bug with no cross-platform record is recorded with a note; sig
   expect(filing.deny).toContain('ABC-1-D1: no cross-platform record')
 
   // The same reproducer completes its report: a multi-platform record with each other platform accounted for.
-  await reproduce($, h, orchestrator, { ...BUG, 'cross-platform': MULTI })
+  h.write(`${ROOT}/${GRANT.brief}`, 'brief')
+  await reproduce($, h, orchestrator, { ...BUG, baseline: ANDROID_BASELINE, 'cross-platform': MULTI })
   expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`) ?? '{}')['cross-platform'].checks[0].observed).toBe(3)
   expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
   expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 address in the wrong blank' }) as never)).deny).toBeUndefined()

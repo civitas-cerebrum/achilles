@@ -242,7 +242,7 @@ async function crossPlatformForSignoff($: EngineInterface, top: string, key: str
   for (const id of ids) {
     const c = await confirmationOf($, top, id)
     if ('missing' in c || c.verdict !== 'bug') continue
-    const gaps = await crossPlatformGaps(c.record, exists)
+    const gaps = [...(await crossPlatformGaps(c.record, exists)), ...mergeRefGaps(c.record)]
     if (gaps.length > 0) out.push(`the sentinel [SENTINEL ${id}]: ${gaps.join('; ')}`)
   }
   return out
@@ -284,7 +284,9 @@ export async function judgeFiling($: EngineInterface, text: string, w?: Who): Pr
     else if (c.verdict !== 'bug') problems.push(`${id}: the reproducer's verdict is \`${c.verdict}\`, not \`bug\``)
     else {
       const gaps = await crossPlatformGaps(c.record, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${top}/${p}`).catch(() => undefined)))
-      if (gaps.length > 0) problems.push(`${id}: ${gaps.join('; ')}; the ticket says where else it happens ("Also reproduced on web (staging main, <commit>): 3/3", or "Android only: not reproduced on web (0/3)") (${BASELINE_REF} §"Other platforms: where else it happens")`)
+      const refGaps = mergeRefGaps(c.record)
+      if (refGaps.length > 0) problems.push(`${id}: ${refGaps.join('; ')}`)
+      else if (gaps.length > 0) problems.push(`${id}: ${gaps.join('; ')}; the ticket says where else it happens ("Also reproduced on web (staging main, <commit>): 3/3", or "Android only: not reproduced on web (0/3)") (${BASELINE_REF} §"Other platforms: where else it happens")`)
       else bug = true
     }
   }
@@ -448,6 +450,9 @@ const sameCommit = (a: string, b: string) => SHA.test(a) && SHA.test(b) && (a.st
 const PROOF_KINDS = ['embedded', 'ci-metadata', 'deployment-record', 'local-build']
 const WEB_LIKE = new Set(['web', 'api'])
 
+/** The PR number in a change build's under-test name ("PR 77", "#77"), for fetching its merge ref. */
+const prNumber = (block: Record<string, unknown>) => /(?:PR|pull)\s*#?\s*(\d+)|#(\d+)/i.exec(str(((block.baseline as Record<string, unknown> | undefined)?.['change-build'] as Record<string, unknown> | undefined)?.['under-test']))?.slice(1).find(Boolean) ?? ''
+
 /** Commit-like tokens in a text: 7 to 40 hex characters with a letter and a digit, standing alone. */
 const commitTokens = (text: string) => (text.toLowerCase().match(/(?<![0-9a-z])[0-9a-f]{7,40}(?![0-9a-z])/g) ?? []).filter(t => /[a-f]/.test(t) && /[0-9]/.test(t))
 
@@ -513,9 +518,11 @@ export function buildGaps(b: Record<string, unknown>, live: boolean, brief?: str
       const mv = (change['merge-ref-verified'] ?? {}) as Record<string, unknown>
       if (parents.length !== 2 || !parents.every(x => SHA.test(x))) gaps.push(`a merge-ref build with no merge-ref-parents (change-build.merge-ref-parents: [base, head], as git rev-list --parents -n1 ${mergeRef} prints them after the merge commit) (${BASELINE_REF} §"The main build")`)
       else if (!sameCommit(parents[0]!, str(change.base)) || !sameCommit(parents[1]!, head)) gaps.push(`merge-ref ${mergeRef} has the parents ${parents.join(' ')}, not base ${str(change.base)} and head ${head}: it is not a merge of the PR or branch under test`)
-      if (!/rev-list\s+--parents|%P/.test(str(mv.command)) || mv.exit !== 0) gaps.push(`no recorded check of the merge ref's parents (change-build.merge-ref-verified: command git rev-list --parents -n1 ${mergeRef}, exit 0)`)
+      if (!/rev-list\s+--parents|%P/.test(str(mv.command)) || typeof mv.exit !== 'number') gaps.push(`no recorded check of the merge ref's parents (change-build.merge-ref-verified: command git rev-list --parents -n1 ${mergeRef}, exit 0)`)
+      else if (mv.exit !== 0 && !str(mv.reason).trim()) gaps.push(`the merge ref's parent check exited ${mv.exit} with no reason (change-build.merge-ref-verified.reason: unavailable after git fetch, and elsewhere: the CI metadata that names its parents)`)
     }
-    else if (!sameCommit(commit, head) && !(mergeRef && sameCommit(commit, mergeRef))) gaps.push(`the change build's commit ${commit} is neither the head ${head} of ${ut} nor its merge ref${mergeRef ? ` ${mergeRef}` : ''}: it is not a build of the PR or branch under test`)
+    // Always: the commit seen in the build is the head or the merge ref, never a third commit.
+    if (SHA.test(head) && !sameCommit(commit, head) && !(SHA.test(mergeRef) && sameCommit(commit, mergeRef))) gaps.push(`the change build's commit ${commit} is neither the head ${head} of ${ut} nor its merge ref${mergeRef ? ` ${mergeRef}` : ''}: it is not a build of the PR or branch under test`)
     if (ut && brief !== undefined && !names(brief, ut)) gaps.push(`the brief does not name ${ut}, the PR or branch the change build is recorded as`)
     if (main && SHA.test(str(main.commit))) {
       const same = [commit, head, mergeRef].find(c => SHA.test(c) && sameCommit(c, str(main.commit)))
@@ -596,6 +603,20 @@ export function mainProofGaps(b: Record<string, unknown>, origin: string): strin
   return gaps
 }
 
+/** What a recorded bug's merge ref lacks before sign-off and filing: the adapter's own git check of its parents (mergeRefCheck, exit 0), or, where the clone could not reach it, CI metadata that names both parents (change-build.merge-ref-verified.elsewhere). */
+export function mergeRefGaps(record: Record<string, unknown>): string[] {
+  const b = (record.baseline ?? {}) as Record<string, unknown>
+  const cb = (typeof b['change-build'] === 'object' && b['change-build'] !== null ? b['change-build'] : {}) as Record<string, unknown>
+  const mergeRef = str(cb['merge-ref'])
+  if (b.method === 'source' || !SHA.test(mergeRef)) return []
+  const check = (record.mergeRefCheck ?? {}) as Record<string, unknown>
+  if (check.exit === 0) return []
+  const elsewhere = commitTokens(str(((cb['merge-ref-verified'] ?? {}) as Record<string, unknown>).elsewhere))
+  const named = (c: string) => elsewhere.some(t => sameCommit(t, c))
+  if (SHA.test(str(cb.base)) && SHA.test(str(cb.head)) && named(str(cb.base)) && named(str(cb.head))) return []
+  return [`merge ref ${mergeRef} could not be checked here (git exit ${typeof check.exit === 'number' ? check.exit : 'none'}) after fetching it, and nothing else names its parents: fetch it into the project's clone and confirm again, or cite the CI metadata that names base ${str(cb.base)} and head ${str(cb.head)} (change-build.merge-ref-verified.elsewhere) (${BASELINE_REF} §"The main build")`]
+}
+
 const CLIENT_PLATFORMS = new Set(['web', 'android', 'ios'])
 /** The reasons a platform of the product may go unchecked: what the brief forbids, or what cannot be had. */
 export const CROSS_PLATFORM_SKIP = new Set(['budget', 'safety', 'build-unavailable', 'environment-unavailable', 'device-unavailable'])
@@ -610,6 +631,8 @@ export async function crossPlatformGaps(block: Record<string, unknown>, exists: 
   const own = str(cp.own)
   if (platforms.length === 0 || platforms.some(p => !CLIENT_PLATFORMS.has(p))) gaps.push('cross-platform names no client platforms of the product (platforms: web, android, ios)')
   else if (!platforms.includes(own)) gaps.push(`cross-platform: own platform ${own} is not in platforms (${platforms.join(', ')})`)
+  const basePlatform = str(((block.baseline ?? {}) as Record<string, unknown>).platform)
+  if (CLIENT_PLATFORMS.has(basePlatform) && own && own !== basePlatform) gaps.push(`cross-platform: own platform ${own} is not the baseline's platform ${basePlatform}, where the defect was reproduced`)
   if (!str(cp.source).trim()) gaps.push('cross-platform does not say how the platforms were learned (source: the app context, the capabilities files, the brief)')
   const checks = Array.isArray(cp.checks) ? (cp.checks as Record<string, unknown>[]) : []
   const seen = new Map<string, number>()
@@ -760,13 +783,27 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const top = await checkoutRoot($, cwd)
   const refused: string[] = []
   const incomplete: string[] = []
+  const unverified: string[] = []
   const optedOut = await videoOptedOut($, { agentId: w.expert.agentId, run: w.run, brief: w.expert.brief ? under(cwd, w.expert.brief) : undefined })
   // The PR or branch the change build claims to be is the one the brief put under test.
   const brief = w.expert.brief ? await readText($, under(cwd, w.expert.brief)) : undefined
-  // The merge ref's parents, from the project's own clone when it has the commit; undefined when it cannot say.
-  const parentsOf = async (sha: string) => {
-    const r = await run($, ['git', 'rev-list', '--parents', '-n1', sha], { timeoutMs: 3000 })
-    return r.ok && r.exitCode === 0 ? r.stdout.trim().split(/\s+/).slice(1) : undefined
+  // The merge ref's parents, from the project's own clone: fetched when missing (the commit itself, then the PR's merge ref), undefined when it stays out of reach.
+  const checks = new Map<string, Record<string, unknown>>()
+  const parentsOf = (pr: string) => async (sha: string) => {
+    const command = ['git', 'rev-list', '--parents', '-n1', sha]
+    let r = await run($, command, { timeoutMs: 3000 })
+    const fetched: string[] = []
+    if (!(r.ok && r.exitCode === 0)) {
+      for (const ref of [sha, ...(pr ? [`refs/pull/${pr}/merge`] : [])]) {
+        const f = await run($, ['git', 'fetch', 'origin', ref], { timeoutMs: 20000 })
+        fetched.push(`git fetch origin ${ref} (exit ${f.ok ? f.exitCode : 'error'})`)
+      }
+      r = await run($, command, { timeoutMs: 3000 })
+    }
+    const ok = r.ok && r.exitCode === 0
+    const parents = ok ? r.stdout.trim().split(/\s+/).slice(1) : undefined
+    checks.set(sha, { command: command.join(' '), exit: r.ok ? r.exitCode : -1, ...(parents ? { parents } : {}), ...(fetched.length ? { fetched } : {}) })
+    return parents
   }
   let gaps: string[] = []
   for (const block of blocks) {
@@ -777,19 +814,23 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
     else if (verdict === 'bug' && !(Number((block.reproduction as { observed?: unknown })?.observed) >= 1)) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
     else if (verdict === 'bug' && (gaps = await evidenceGaps($, cwd, block, optedOut)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
-    else if ((gaps = await baselineGaps(block, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).catch(() => undefined)), brief, parentsOf)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
+    else if ((gaps = await baselineGaps(block, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).catch(() => undefined)), brief, parentsOf(prNumber(block)))).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
     else {
       const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
-      const record = { ...block, report: w.expert.report, recordedBy: { agentId: w.expert.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }
+      const mergeRefCheck = checks.get(str(((block.baseline as Record<string, unknown> | undefined)?.['change-build'] as Record<string, unknown> | undefined)?.['merge-ref']))
+      const record = { ...block, ...(mergeRefCheck ? { mergeRefCheck } : {}), report: w.expert.report, recordedBy: { agentId: w.expert.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }
       const text = `${JSON.stringify(record, null, 2)}\n`
       await $.fs.write(path, text)
       await writeReceiptHash($, path, hashText(text))
       // Where else it happens is a separate axis: the confirmation stands, and sign-off and filing wait for the record.
       const cross = await crossPlatformGaps(block, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).catch(() => undefined)))
       if (cross.length > 0) incomplete.push(...cross.map(g => `${id}: ${g}`))
+      const refGaps = mergeRefGaps(record)
+      if (refGaps.length > 0) unverified.push(...refGaps.map(g => `${id}: ${g}`))
     }
   }
   if (incomplete.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect without saying where else it happens:\n- ${incomplete.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the same reproducer returns its cross-platform record (${BASELINE_REF} §"Other platforms: where else it happens").`)
+  if (unverified.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect on a merge-ref build whose parents could not be checked:\n- ${unverified.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the merge ref is checked or its parents are cited from CI metadata.`)
   if (blocks.length === 0) refused.push('its return carries no defect-repro JSON block (defect-id, verdict)')
   if (refused.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} handed back a confirmation the adapter could not record:\n- ${refused.join('\n- ')}\nThe defect stays unconfirmed; message this reproducer with the gap quoted so it completes its report, and dispatch a fresh one only if that answer is still incomplete (${CONFIRM_REF}).`)
 }

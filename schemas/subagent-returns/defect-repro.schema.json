@@ -308,10 +308,50 @@
                 },
                 "exit": {
                   "type": "integer",
-                  "const": 0
+                  "description": "0 when git printed the parents; any other exit (128: the clone lacks the merge ref even after git fetch origin <merge-ref> and refs/pull/<n>/merge) needs reason."
+                },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "With a non-zero exit: why the parents could not be read (unavailable after fetching)."
+                },
+                "elsewhere": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Where the parents are named outside this clone: the CI metadata (the checkout log of the build job, \"Merge <head> into <base>\"), naming both commits. Without it, an unchecked merge ref holds sign-off and filing."
                 }
               },
-              "description": "The check of the merge ref's parents: the command and its exit."
+              "description": "The check of the merge ref's parents: the command and its exit.",
+              "allOf": [
+                {
+                  "type": "object",
+                  "if": {
+                    "type": "object",
+                    "required": [
+                      "exit"
+                    ],
+                    "properties": {
+                      "exit": {
+                        "type": "integer",
+                        "not": {
+                          "const": 0
+                        }
+                      }
+                    }
+                  },
+                  "then": {
+                    "type": "object",
+                    "required": [
+                      "reason"
+                    ],
+                    "properties": {
+                      "reason": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              ]
             }
           },
           "allOf": [
