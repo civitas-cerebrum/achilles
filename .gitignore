@@ -4,7 +4,9 @@ node_modules/
 .env
 .env.local
 .env.*.local
-/.claude
+/.claude/*
+!/.claude/settings.json
+!/.claude/hooks/
 /.playwright-cli
 /.playwright-mcp
 

@@ -41,6 +41,13 @@ Report the three checks in one line each in the issue or PR body.
 - A deny or advice message leads with the action to take, then what was wrong, then a `References:` block of one to three repo-relative `skills/.../<file>.md` paths naming the rule it enforces. Cited paths must exist.
 - Agent definitions under `agents/achilles-<role>.md` are hand-authored: tools and path scopes are the role boundary. Changing a role's scope changes that file, the adapter's data file that mirrors it, and the lint that reads both, in one commit.
 
+## Release rules
+
+Two rules for every release of Achilles. People keep them by hand; Claude Code enforces them through the project hook `.claude/hooks/release-guard.mjs` (registered in `.claude/settings.json`, tests: `node --test .claude/hooks/release-guard.test.mjs`).
+
+1. **No patch number past 9.** After `x.y.9` the next release is `x.(y+1).0`, never `x.y.10`. The hook refuses a tag, `npm version`, `gh release` or a `package.json` / `plugin.json` version that breaks it, and `npm version patch` from an `x.y.9`.
+2. **No release without the maintainer's explicit approval.** Creating or pushing a tag, `npm version`, `npm publish`, `gh release create|edit|upload|delete` and dispatching a publish workflow happen only when the maintainer asked for that release. The hook asks the maintainer every time, whatever the session's permission mode; a session that cannot ask (headless) is refused.
+
 ## Releasing
 
 A release is a version on npm, a tag and a GitHub release, all three, made by one tag push. Nobody runs `npm publish` or writes a GitHub release by hand.
@@ -65,3 +72,4 @@ If the workflow fails after the npm publish, do not re-run it (npm refuses a ver
 - [ ] New deny has ≥2 allow cases; message ends with `References:`
 - [ ] `Reported-by:` present when an issue is closed; no AI attribution trailers; no version bump (a release PR is the exception, see Releasing)
 - [ ] `CHANGELOG.md` entry under Unreleased
+- [ ] A release PR keeps the release rules: no patch past 9, and the maintainer asked for this release
