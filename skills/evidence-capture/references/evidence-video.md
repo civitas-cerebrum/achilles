@@ -180,7 +180,8 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
 - **Checks, in the manifest:** `footageKept` (the footage section as long as the recording, and at every moment the picture above the strip
   matches what the original shows then: PSNR at least 35 dB on average, at most 1% of frames under 30 dB),
   `captionsBurned` (the strip or card carries text during every cue: libass with
-  no font draws nothing and still exits 0, so this is checked, never assumed), `decoded`, `everyStepShown`,
+  no font draws nothing and still exits 0, so this is checked, never assumed), `noSubtitleTrack` (the copy carries
+  no subtitle track, even when the recording it was given had one), `decoded`, `everyStepShown`,
   `everyStepReadable` (every step on screen for its reading time, 400 ms plus 400 ms a word, at least 2 s, as a
   storyboard holds its captions; footage is never slowed after the fact, so the test holds each step while
   recording: `await caption(…)`, platform-steps.md §"Captioned recording"), `verdictShown` (the closing card states
@@ -221,7 +222,12 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   `screenMatches`, `note`. Never from the caption list alone.
 - **`--check` fails** when a frame has no verdict, any answer is false, the caption as read differs from the
   expected one, or the video changed after its frames were taken; and when the video ends on no closing card, its
-  closing card states no run verdict, or the closing card's `captionAsRead` does not carry the verdict's words. A failed watch is a finding: no caption on
+  closing card states no run verdict, or the closing card's `captionAsRead` does not carry the verdict's words; and
+  when the video's captions are not in its picture: it carries a subtitle track, or its achilles-caption manifest
+  does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough). Six
+  PAYEX-3357 "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed
+  bare frames. `achilles-video --verify` refuses an MP4 with a subtitle track, and the sign-off hook refuses a
+  `.captioned.mp4` whose manifest does not show the captions burned in. A failed watch is a finding: no caption on
   screen is fixed by captioning again; a caption that does not match its screen is fixed by recording again
   with the step on screen, or by moving an off-screen check out of the video.
 - **Roles:** `--by author` (or `reproducer`) for the self-check, `--by reviewer` for the independent watch; each

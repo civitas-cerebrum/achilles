@@ -62,6 +62,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import Ajv from 'ajv/dist/2020.js';
 import { actualColour, EXPECTED_COLOUR, verdictLine, VERDICTS } from './lib/verdict.mjs';
+import { subtitleTrackProblem } from './lib/burned.mjs';
 
 const require = createRequire(import.meta.url);
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'caption-track.schema.json');
@@ -238,6 +239,8 @@ function durationMs(ffmpeg, file) {
   const m = /Duration: (\d+):(\d+):([\d.]+)/.exec(run(ffmpeg, ['-hide_banner', '-i', file]).stderr ?? '');
   return m ? Math.round((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000) : null;
 }
+/** How many subtitle streams a file carries (a caption track no plain player draws). */
+export const subtitleStreams = (ffmpeg, file) => ((run(ffmpeg, ['-hide_banner', '-i', file]).stderr ?? '').match(/Stream #[^\n]*Subtitle:/g) ?? []).length;
 // The hash of the video stream's packets: equal hashes mean the footage was carried over unchanged.
 const videoHash = (ffmpeg, file) => (/MD5=([0-9a-f]+)/.exec(run(ffmpeg, ['-v', 'error', '-i', file, '-map', '0:v', '-c', 'copy', '-f', 'md5', '-']).stdout ?? '') || [])[1];
 
@@ -511,6 +514,10 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     manifest.checks.footageKept = kept.frames > 0 && Math.abs((kept.durationMs ?? 0) - layout.totalMs) <= DURATION_SLACK_MS
       && kept.psnr != null && kept.psnr >= FOOTAGE_MIN_PSNR && kept.framesBelow / kept.frames <= FOOTAGE_MAX_BELOW;
     // the captions burned: during every cue its strip or card carries text (libass with no font draws nothing, exit 0)
+    // never a subtitle-only "captioned" file: the output carries no track at all (the recording's own is left out)
+    const tracks = subtitleStreams(ffmpeg, files.mp4);
+    manifest.checks.noSubtitleTrack = tracks === 0;
+    if (tracks) manifest.warnings = [...(manifest.warnings ?? []), subtitleTrackProblem(tracks, files.mp4)];
     const blank = cues.filter((q) => !(q.kind === 'title' || q.kind === 'closing' ? cardInked : bandInked)(ffmpeg, files.mp4, size, band, (q.startMs + q.endMs) / 2000));
     manifest.checks.captionsBurned = blank.length === 0;
     if (blank.length) manifest.blankCues = blank.map((q) => `${q.startMs}-${q.endMs} ms: ${q.text.split('\n')[0]}`);
@@ -530,7 +537,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   // the closing card states the run's verdict: without one the reader has to compare two paragraphs, so it is no evidence
   manifest.checks.verdictShown = Boolean(verdictLine(captions.closing.verdict));
   if (!manifest.checks.verdictShown) manifest.warnings = [...(manifest.warnings ?? []), ...evidenceProblems(captions)];
-  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.everyStepShown && manifest.checks.everyStepReadable && manifest.checks.verdictShown ? 'ok' : 'failed';
+  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.noSubtitleTrack && manifest.checks.everyStepShown && manifest.checks.everyStepReadable && manifest.checks.verdictShown ? 'ok' : 'failed';
   writeFileSync(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
@@ -557,7 +564,7 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
   try {
     const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force'), ...(font ? { font } : {}) });
-    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}, verdict shown: ${m.checks.verdictShown}${m.closing.verdict ? ` (${verdictLine(m.closing.verdict).text})` : ''}${m.resultsSettled === false ? `, results settled: false (${m.lateResults.length} step${m.lateResults.length > 1 ? 's' : ''})` : ''}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
+    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, no subtitle track: ${m.checks.noSubtitleTrack}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}, verdict shown: ${m.checks.verdictShown}${m.closing.verdict ? ` (${verdictLine(m.closing.verdict).text})` : ''}${m.resultsSettled === false ? `, results settled: false (${m.lateResults.length} step${m.lateResults.length > 1 ? 's' : ''})` : ''}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
     for (const b of m.blankCues ?? []) err(`no caption drawn: ${b} (no font found? pass --font <file.ttf>)`);
     for (const w of [...(m.warnings ?? []), ...(m.lateResults ?? []).map((x) => x.warning)]) err(`warning: ${w}`);
     return m.status === 'ok' ? 0 : 1;

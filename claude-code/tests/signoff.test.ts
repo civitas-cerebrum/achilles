@@ -406,7 +406,7 @@ test('a bug’s reproduction video must end on a closing card that states the de
 
   // a recording captioned by achilles-caption (a manual adb capture): its <base>.captions.json states the verdict
   h.write(at('adb.captioned.mp4'), 'mp4')
-  h.write(at('adb.captions.json'), JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'reproduced' } }))
+  h.write(at('adb.captions.json'), JSON.stringify({ checks: { captionsBurned: true }, closing: { expected: 'e', actual: 'a', verdict: 'reproduced' } }))
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D23', video: '.achilles/runs/x/repro/adb.captioned.mp4' }, 'repro-d23')
   expect(recorded('ABC-1-D23')).toBe(true)
 })
@@ -433,7 +433,12 @@ test('a sign-off whose bundle video ends on a closing card with no verdict is re
   h.files.delete(`${EVI}/${dir}/video.mp4`)
   h.write(`${EVI}/${dir}/recording.mp4`, 'mp4')
   h.write(`${EVI}/${dir}/recording.captioned.mp4`, 'mp4')
-  h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'failed' } }))
+  h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ checks: { captionsBurned: true }, closing: { expected: 'e', actual: 'a', verdict: 'failed' } }))
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
+  // a "captioned" copy whose manifest does not show the captions burned in (the old captionTrack check): refused
+  h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ checks: { captionTrack: true }, closing: { expected: 'e', actual: 'a', verdict: 'failed' } }))
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('recording.captioned.mp4: its captions are not shown burned into the picture (recording.captions.json: checks.captionsBurned is not true; it records only the old captionTrack check)')
+  h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ checks: { captionsBurned: true }, closing: { expected: 'e', actual: 'a', verdict: 'failed' } }))
   expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
   // one good video does not carry another without a verdict: each cited video states its own
   h.write(`${EVI}/${dir}/extra.mp4`, 'mp4')
@@ -441,7 +446,7 @@ test('a sign-off whose bundle video ends on a closing card with no verdict is re
   expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('extra.mp4 ends on a closing card with no verdict')
   h.files.delete(`${EVI}/${dir}/extra.mp4`)
   // a verdict that is not one: refused
-  h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ closing: { expected: 'e', actual: 'a', verdict: 'ok' } }))
+  h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ checks: { captionsBurned: true }, closing: { expected: 'e', actual: 'a', verdict: 'ok' } }))
   expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('closing.verdict "ok" in recording.captions.json is not one of')
 })
 

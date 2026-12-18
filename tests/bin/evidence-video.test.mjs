@@ -84,6 +84,8 @@ test('an evidence MP4 is H.264, decodes and is at least HD unless phone-size; a 
   assert.match(videoProblems({ decoded: true, codec: 'h264', width: 1024, height: 576 }).join(), /below 1280x720/)
   assert.deepEqual(videoProblems({ decoded: true, codec: 'h264', width: 390, height: 844 }, { phone: true }), [])
   assert.match(videoProblems({ decoded: false, reason: 'moov atom not found' }).join(), /does not decode \(moov atom not found\)/)
+  // captions only as a subtitle track are not on the picture: --verify refuses the file
+  assert.match(videoProblems({ decoded: true, codec: 'h264', width: 390, height: 844, subtitles: 1 }, { phone: true }).join(), /carries a subtitle track \(1 stream\).*render the captions into the picture with npx --no-install achilles-caption/)
   assert.equal(isPhoneSize({ width: 390, height: 844 }), true)
   assert.equal(isPhoneSize({ width: 1024, height: 768 }), false)
   assert.equal(isPhoneSize({ width: 320, height: 568 }), false)

@@ -50,6 +50,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import Ajv from 'ajv/dist/2020.js';
 import { actualColour, EXPECTED_COLOUR, storyboardVerdict, verdictLine } from './lib/verdict.mjs';
+import { subtitleTrackProblem } from './lib/burned.mjs';
 
 const require = createRequire(import.meta.url);
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'evidence-video.schema.json');
@@ -101,6 +102,8 @@ export function videoProblems(info, { phone = false } = {}) {
   if (!info?.codec) out.push('its codec could not be read');
   if (info?.width && info?.height && !phone && (info.width < HD.width || info.height < HD.height)) out.push(`it is ${info.width}x${info.height}, below ${HD.width}x${HD.height}`);
   if (info?.width && info?.height && phone && !(info.width < info.height && info.width >= 360)) out.push(`it is ${info.width}x${info.height}; a phone-size recording is portrait and at least 360 px wide`);
+  // captions only as a track are on no reader's screen (Test Lab, Jira, browser players draw none)
+  if (info?.subtitles > 0) out.push(subtitleTrackProblem(info.subtitles, 'it').replace(/^it carries its captions as a subtitle track/, 'it carries a subtitle track').replace('render them into the picture', 'render the captions into the picture'));
   return out;
 }
 
@@ -359,7 +362,8 @@ export function decodeCheck(ffmpeg, file) {
   const durationS = m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
   const v = /Stream #[^\n]*Video: ([a-z0-9_]+)[^\n]*?, (\d{2,5})x(\d{2,5})/.exec(info.stderr ?? '');
   const stream = v ? { codec: v[1], width: Number(v[2]), height: Number(v[3]) } : {};
-  return { decoded: r.status === 0 && (r.stderr ?? '').trim() === '', durationS, bytes: statSync(file).size, ...stream, ...(r.status === 0 ? {} : { reason: (r.stderr ?? '').split('\n')[0] }) };
+  const subtitles = ((info.stderr ?? '').match(/Stream #[^\n]*Subtitle:/g) ?? []).length;
+  return { subtitles, decoded: r.status === 0 && (r.stderr ?? '').trim() === '', durationS, bytes: statSync(file).size, ...stream, ...(r.status === 0 ? {} : { reason: (r.stderr ?? '').split('\n')[0] }) };
 }
 
 /** --verify: the checks an evidence MP4 has to pass before it is cited or attached. */

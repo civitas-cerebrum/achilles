@@ -43,6 +43,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { manifestVerdictProblem, verdictLine } from './lib/verdict.mjs';
+import { burnedManifestProblem, subtitleTrackProblem } from './lib/burned.mjs';
 
 const require = createRequire(import.meta.url);
 const USAGE = `achilles-watch <video.mp4> [--by <role>] [--force]
@@ -85,7 +86,7 @@ export function captionPoints(video, durationMs) {
     const at = (q) => ((q.kind ?? 'step') === 'step' ? Math.max(q.startMs, q.endMs - 400) : (q.startMs + q.endMs) / 2);
     // a closing card shortened to what is read within its hold draws `cardText`: that is the caption to read on it
     const points = (m.cues ?? []).map((q) => ({ atMs: Math.round(at(q)), caption: clean(q.cardText ?? q.text), kind: q.kind ?? 'step', ...(q.kind === 'closing' ? { verdict: q.verdict ?? m.closing?.verdict ?? null } : {}) }));
-    return { source: 'achilles-caption', manifest: device, points, band: m.band ?? null, verdictProblem: manifestVerdictProblem(m, basename(device)) };
+    return { source: 'achilles-caption', manifest: device, points, band: m.band ?? null, verdictProblem: manifestVerdictProblem(m, basename(device)), burnProblem: burnedManifestProblem(m, basename(device)) };
   }
   const story = join(dir, `${name}.json`);
   if (existsSync(story)) {
@@ -126,6 +127,7 @@ export function watchVideo(video, { by = 'author', force = false, ffmpeg = ffmpe
   const info = probe(ffmpeg, video);
   if (!info.durationMs || !info.width) throw Object.assign(new Error(`${video} is not a readable video`), { exit: 2 });
   const caps = captionPoints(video, info.durationMs);
+  const subtitles = ((run(ffmpeg, ['-hide_banner', '-i', video]).stderr ?? '').match(/Stream #[^\n]*Subtitle:/g) ?? []).length;
   if (!caps || !caps.points.length) throw Object.assign(new Error(`${video}: no captions manifest beside it (<base>.captions.json from achilles-caption, or <name>.json from achilles-video): a video with no recorded captions cannot be watched for them, and is not cited`), { exit: 2 });
   const dir = dirname(resolve(video));
   const name = basename(video).replace(/\.mp4$/i, '');
@@ -161,6 +163,8 @@ export function watchVideo(video, { by = 'author', force = false, ffmpeg = ffmpe
     size: { width: info.width, height: info.height, durationMs: info.durationMs },
     howToWatch: 'Open every frame (and its band) and fill "seen" from what is on it, never from the caption list: captionVisible, captionAsRead (word for word, the closing card\'s verdict line included), captionMatches, screenMatches, note. Then: achilles-watch --check <this file>.',
     ...(caps.verdictProblem ? { verdictProblem: caps.verdictProblem } : {}),
+    // captions a reader's player does not draw: a subtitle track, or a manifest that does not show them burned in
+    ...((caps && (subtitles || caps.burnProblem)) ? { burnProblems: [subtitleTrackProblem(subtitles, basename(video)), caps.burnProblem].filter(Boolean) } : {}),
     frames,
   };
   writeFileSync(file, `${JSON.stringify(watch, null, 2)}\n`);
@@ -185,6 +189,7 @@ export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f)
   const now = fileHash(watch.video);
   if (!now) out.push(`${watch.video} is gone`);
   else if (now !== watch.videoSha256) out.push(`${watch.video} changed after its frames were taken: watch it again (achilles-watch --force)`);
+  for (const p of watch.burnProblems ?? []) out.push(p);
   // the closing card states the run's verdict, first and largest: a card without one is no evidence (a frame taken
   // before this rule has no `kind`; its caption opens with "Expected:" when the card had no verdict line)
   const closings = watch.frames.filter((f) => f.kind === 'closing' || (!f.kind && /^Expected: /.test(String(f.caption))));
@@ -230,6 +235,7 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
     const w = watchVideo(pos[0], { by: flagValue('--by') ?? 'author', force: argv.includes('--force') });
     out(`${w.frames.length} frames to watch (${w.source})\n  ${dirname(w.frames[0].frame)}\n  ${w.file}\nOpen each frame, fill its "seen", then: npx --no-install achilles-watch --check ${w.file}`);
     if (w.verdictProblem) err(`warning: ${w.verdictProblem}; --check will fail on it`);
+    for (const p of w.burnProblems ?? []) err(`warning: ${p}; --check will fail on it`);
     return 0;
   } catch (e) { err(e.message); return e.exit ?? 2; }
 }

@@ -123,7 +123,7 @@ test('a recording becomes title card, footage with the strip under it, closing c
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.status, 'ok');
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
   assert.equal(m.warnings, undefined);
   assert.ok(m.footage.psnr >= 35, `footage matches the original (${m.footage.psnr} dB)`);
   assert.equal(m.footage.framesBelow, 0);
@@ -348,7 +348,7 @@ test('a variable-rate recording with a long still stretch: captions on time, the
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
   assert.ok(Math.abs(m.footage.durationMs - m.layout.totalMs) <= 250, `as long as the cards and the original (${m.footage.durationMs} of ${m.layout.totalMs} ms)`);
   // step 2's caption is drawn during the still stretch: its cue starts 4.5 s into the footage, mid-still, and shows from there
   const cue = m.cues.find((q) => /Step 2: read the screen/.test(q.text));
@@ -388,7 +388,7 @@ test('endMs: a recording whose file ends at the last screen change is held to th
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
   assert.equal(m.durationMs, 7000);
   assert.equal(m.lastFrameHeldMs, 3000);
   assert.equal(m.layout.footageEndMs - m.layout.footageStartMs, 7000);
@@ -442,4 +442,24 @@ test('a closing with no recorded verdict is captioned with no verdict line and f
   assert.equal(m.closing.verdict, undefined);
   assert.equal(m.cues.at(-1).text, 'Expected: PayPal is listed.\nActual: PayPal is listed.', 'no verdict line on the card');
   assert.ok(existsSync(join(d, 'recording.captioned.mp4')), 'written all the same, as with every failed check');
+});
+
+// PAYEX-3357 re-caption job, 2026-12-18: "captioned" files with the captions only in a mov_text track passed every
+// check. achilles-caption never writes a track, also when the recording it is given already carries one, and says so.
+test('a recording that already carries a subtitle track is captioned into the picture, the track left out; the manifest checks it', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'cap-soft-'));
+  const plain = join(d, 'plain.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=10:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', plain]).status, 0);
+  writeFileSync(join(d, 't.vtt'), 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:10.000\nStep 1: open the app\n');
+  const rec = join(d, 'recording.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-i', plain, '-i', join(d, 't.vtt'), '-map', '0:v', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text', rec]).status, 0);
+  assert.equal(captionTrack.subtitleStreams(ffmpeg, rec), 1, 'the input carries a track');
+  writeFileSync(join(d, 'c.json'), JSON.stringify(base));
+  const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
+  assert.equal(captionTrack.subtitleStreams(ffmpeg, join(d, 'recording.captioned.mp4')), 0);
+  assert.equal(m.checks.noSubtitleTrack, true);
+  assert.equal(m.checks.captionsBurned, true);
+  assert.match(r.stdout, /captions burned: true, no subtitle track: true/);
 });

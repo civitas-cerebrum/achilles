@@ -172,3 +172,29 @@ test('a device video captioned by achilles-caption: frames and bands to watch, a
   assert.equal(spawnSync(process.execPath, [CLI, video, '--by', 'author'], { encoding: 'utf8' }).status, 0);
   assert.ok(existsSync(join(d, 'recording.captioned.watch-author.json')));
 });
+
+// PAYEX-3357 re-caption job, 2026-12-18: six *.captioned.mp4 files carried their captions only as a mov_text track,
+// their manifests said captionTrack: true, and every check passed; Test Lab and Jira showed bare frames.
+test('a "captioned" video whose captions are only a subtitle track, or whose manifest does not show them burned, fails the watch', { skip: NO_FFMPEG, timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'watch-soft-'));
+  const rec = join(d, 'rec.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:size=320x240:rate=10:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
+  writeFileSync(join(d, 'track.vtt'), 'WEBVTT\n\n1\n00:00:00.000 --> 00:00:04.000\nStep 1: open the app\n\n2\n00:00:04.000 --> 00:00:06.000\n✓ PASSED\nExpected: e\nActual: a\n');
+  const soft = join(d, 'rec.captioned.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-i', rec, '-i', join(d, 'track.vtt'), '-map', '0:v', '-map', '1:0', '-c', 'copy', '-c:s', 'mov_text', soft]).status, 0);
+  // the old manifest: a track, said to be there, a verdict on the closing
+  writeFileSync(join(d, 'rec.captions.json'), JSON.stringify({ status: 'ok', checks: { captionTrack: true }, closing: { expected: 'e', actual: 'a', verdict: 'passed' },
+    cues: [{ kind: 'step', startMs: 0, endMs: 4000, text: 'Step 1: open the app' }, { kind: 'closing', startMs: 4000, endMs: 6000, text: '✓ PASSED\nExpected: e\nActual: a', verdict: 'passed' }] }));
+  const r = spawnSync(process.execPath, [CLI, soft, '--by', 'reviewer'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /subtitle track/);
+  const file = join(d, 'rec.captioned.watch-reviewer.json');
+  const w = JSON.parse(readFileSync(file, 'utf8'));
+  // even a watcher who (wrongly) says every caption was on screen cannot pass it
+  w.frames = w.frames.map((f) => ({ ...f, seen: clean(f) }));
+  writeFileSync(file, JSON.stringify(w));
+  const c = spawnSync(process.execPath, [CLI, '--check', file], { encoding: 'utf8' });
+  assert.equal(c.status, 1, c.stdout);
+  assert.match(c.stderr, /carries its captions as a subtitle track \(1 stream\), which Test Lab, Jira and browser players do not draw: render them into the picture with npx --no-install achilles-caption/);
+  assert.match(c.stderr, /does not show the captions burned into the picture \(checks\.captionsBurned is not true; it records only the old captionTrack check\)/);
+});

@@ -138,12 +138,16 @@ export function videoManifestPath(mp4: string): string {
 /** What an evidence MP4's closing card lacks: its manifest, or a verdict in it. Undefined when the card states one. */
 export async function videoVerdictProblem($: EngineInterface, mp4: string, shown = mp4): Promise<string | undefined> {
   const manifestPath = videoManifestPath(mp4)
-  const m = await readJson<{ closing?: { verdict?: unknown } }>($, manifestPath)
+  const m = await readJson<{ closing?: { verdict?: unknown }; checks?: Record<string, unknown> }>($, manifestPath)
   const name = basename(manifestPath)
   if (!m) return `the evidence video ${shown} has no manifest beside it (${name}), so its closing card's verdict cannot be checked: record it with npx --no-install achilles-video, or caption it with npx --no-install achilles-caption, and keep the manifest next to the MP4 (${VERDICT_RULE})`
   const v = m.closing?.verdict
   if (typeof v !== 'string' || v === '') return `the evidence video ${shown} ends on a closing card with no verdict (${name} has no closing.verdict): its reader cannot tell whether the run passed or failed. Caption it again with the run's recorded outcome (closing.verdict: ${VIDEO_VERDICTS.join(', ')}) through npx --no-install achilles-caption, or record the storyboard again with npx --no-install achilles-video (${VERDICT_RULE})`
   if (!VIDEO_VERDICTS.includes(v)) return `the evidence video ${shown}: closing.verdict "${v}" in ${name} is not one of ${VIDEO_VERDICTS.join(', ')} (${VERDICT_RULE})`
+  // an achilles-caption copy must show its captions burned into the picture: a subtitle track alone is drawn by no
+  // reader's player (Test Lab, Jira), and older manifests recorded only that a track was there (captionTrack)
+  if (/\.captioned\.mp4$/i.test(mp4) && m.checks?.captionsBurned !== true)
+    return `${shown}: its captions are not shown burned into the picture (${name}: checks.captionsBurned is not true${m.checks && 'captionTrack' in m.checks ? '; it records only the old captionTrack check' : ''}): a subtitle track alone is drawn by no reader's player (Test Lab, Jira); render them into the picture with npx --no-install achilles-caption (${VIDEO_REF} §"Device recordings")`
   return undefined
 }
 

@@ -18,6 +18,10 @@
 
 ### Added
 
+- **Captions must be in the picture: a subtitle track alone fails every video check** (`cli/lib/burned.mjs`, `cli/caption-track.mjs`, `cli/watch-video.mjs`, `cli/evidence-video.mjs`, `claude-code/hooks/signoff.ts`).
+  - **Why:** six PAYEX-3357 videos named `*.captioned.mp4` carried their captions only as a mov_text track; their manifests said `captionTrack: true` and every check passed, while Test Lab and Jira's player showed bare frames (re-caption job, 2026-12-18).
+  - **What refuses it now:** `achilles-caption` checks its copy carries no subtitle track (`checks.noSubtitleTrack`, also when the recording it is given has one; part of `status`); `achilles-watch --check` fails a video with a subtitle track or an achilles-caption manifest without `checks.captionsBurned: true`, whatever the watcher wrote; `achilles-video --verify` refuses an MP4 with a subtitle track; the sign-off hook refuses a `.captioned.mp4` whose manifest does not show the captions burned in. Each message says to render them into the picture with `achilles-caption`.
+
 - **Every evidence video's closing card states the run's verdict first: ✓ PASSED, ✗ FAILED, ⊘ SKIPPED, ⊘ BLOCKED, ✗ DEFECT REPRODUCED or ✓ NOT REPRODUCED** (`cli/lib/verdict.mjs`, `cli/caption-track.mjs`, `cli/evidence-video.mjs`, `cli/watch-video.mjs`, `claude-code/hooks/signoff.ts`).
   - **Why:** the closing card showed only a small green EXPECTED and a small red ACTUAL, so nothing said whether the test passed: the reader compared two paragraphs (on a passing mobile video they matched, under a red ACTUAL).
   - **The card:** the verdict on its own line at the top, 1.36 times the text's size, green, red or grey, its mark drawn as a shape (Arial has no ✓ ✗ ⊘; a font without them draws a box); then EXPECTED in grey and ACTUAL in the verdict's colour (never red on a pass, grey with no verdict). The hold counts the verdict's words. The `.vtt` and the cue text open with the verdict line.
