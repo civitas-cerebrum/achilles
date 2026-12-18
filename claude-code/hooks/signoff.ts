@@ -62,10 +62,13 @@ const BASELINE_RESULTS = new Set(['reproduced', 'not-reproduced', 'not-reachable
 const ORIGIN_RESULTS: Record<string, string[]> = {
   introduced: ['not-reproduced', 'not-reachable'],
   worsened: ['reproduced'],
+  'goal-not-met': ['reproduced'],
   'pre-existing': ['reproduced'],
-  undetermined: ['not-checked', 'not-reproduced'],
+  undetermined: ['not-checked', 'not-reproduced', 'reproduced'],
   'not-applicable': ['not-applicable'],
 }
+/** Days a main build may lag the merge-base before it cannot classify a defect. */
+export const MAX_DRIFT_DAYS = 30
 const DISPATCH_REPRODUCER = 'Dispatch an achilles-reproducer for it (verify-change step 7a, the defect-confirmation skill): its report ends with the defect-repro JSON block, which the adapter records under'
 
 const VIDEO_REF = 'skills/evidence-capture/references/evidence-video.md'
@@ -422,37 +425,68 @@ export function baselineAttemptsNeeded(attempts: number, observed: number): numb
   return observed >= attempts ? attempts : Math.ceil((3 * attempts) / observed)
 }
 
-/** What a bug or real-in-source verdict's baseline on the main build lacks: none, an origin its result cannot give, no reason where one is due, too few clean attempts, a device left on the main build. */
-export async function baselineGaps($: EngineInterface, cwd: string, block: Record<string, unknown>): Promise<string[]> {
+/** What a bug or real-in-source verdict's baseline on the main build lacks: none, an origin its result cannot give, no reason where one is due, too few attempts on main, a main build not proven to be main or too far from the merge-base, a failure not identified as this defect, a device swap with no grant or left on the main build. */
+export async function baselineGaps(block: Record<string, unknown>, exists: (path: string) => Promise<boolean> = async () => true): Promise<string[]> {
   const verdict = String(block.verdict)
   if (verdict !== 'bug' && verdict !== 'real-in-source') return []
-  const b = block.baseline as Record<string, unknown> | undefined
-  if (!b || typeof b !== 'object') return [`a ${verdict} verdict with no baseline on the main build (baseline.result, baseline.origin: introduced, worsened, pre-existing, undetermined with its reason, or not-applicable when no change is under test) (${BASELINE_REF})`]
   const gaps: string[] = []
+  const rep = (block.reproduction ?? {}) as Record<string, unknown>
+  if (verdict === 'bug' && !str(rep['identified-by']).trim()) gaps.push(`a bug whose reproduction does not say how each failure was confirmed to be this defect and not another (reproduction.identified-by: the assertion and message, the screen text, the response) (${BASELINE_REF} §"Is it this defect?")`)
+  const b = block.baseline as Record<string, unknown> | undefined
+  if (!b || typeof b !== 'object') return [...gaps, `a ${verdict} verdict with no baseline on the main build (baseline.result, baseline.origin: introduced, worsened, goal-not-met, pre-existing, undetermined with its reason, or not-applicable when no change is under test) (${BASELINE_REF})`]
   const result = str(b.result)
   const origin = str(b.origin)
   const reason = str(b.reason).trim()
+  const live = b.method !== 'source'
+  const mainBuild = str(b['main-build']).trim()
   const num = (v: unknown) => (typeof v === 'number' ? v : Number.NaN)
+  const seen = ['worsened', 'goal-not-met', 'pre-existing'].includes(origin)
   if (!BASELINE_RESULTS.has(result)) gaps.push(`baseline.result "${result}" is not one of ${[...BASELINE_RESULTS].join(', ')}`)
   if (!Object.hasOwn(ORIGIN_RESULTS, origin)) gaps.push(`baseline.origin "${origin}" is not one of ${Object.keys(ORIGIN_RESULTS).join(', ')}`)
   else if (BASELINE_RESULTS.has(result) && !ORIGIN_RESULTS[origin]!.includes(result)) gaps.push(`baseline.origin ${origin} cannot rest on result ${result} (it needs ${ORIGIN_RESULTS[origin]!.join(' or ')})`)
   if ((origin === 'undetermined' || origin === 'not-applicable') && !reason) gaps.push(`baseline.origin ${origin} with no reason (say "baseline not checked: <why>", or which change is not under test)`)
-  if ((origin === 'introduced' || origin === 'worsened' || origin === 'pre-existing') && !str(b['main-build']).trim()) gaps.push(`baseline.origin ${origin} names no main build (baseline.main-build: URL and commit, or app id, version and build number)`)
-  if ((origin === 'worsened' || origin === 'pre-existing') && !(num(b.observed) >= 1)) gaps.push(`baseline.origin ${origin} with no observation on main (baseline.observed < 1)`)
-  if (origin === 'introduced' && result === 'not-reproduced' && b.method !== 'source') {
-    const rep = (block.reproduction ?? {}) as Record<string, unknown>
-    const need = baselineAttemptsNeeded(num(rep.attempts), num(rep.observed))
-    if (!(num(b.attempts) >= need)) gaps.push(`baseline.origin introduced on ${Number.isNaN(num(b.attempts)) ? 'no' : num(b.attempts)} clean attempt(s) on main; seen ${num(rep.observed)}/${num(rep.attempts)} on the change build, it needs at least ${need}, else the origin is undetermined (${BASELINE_REF} §"Attempts on main")`)
-  }
+  if (origin === 'goal-not-met' && !str(b.goal).trim()) gaps.push('baseline.origin goal-not-met with no goal (quote the criterion or ticket text that says what the change was to do)')
+  if ((origin === 'introduced' || seen) && !mainBuild) gaps.push(`baseline.origin ${origin} names no main build (baseline.main-build: URL and commit, or app id, version and build number)`)
   if (origin !== 'not-applicable' && !['web', 'android', 'ios', 'api'].includes(str(b.platform))) gaps.push(`a baseline that names no platform (baseline.platform: web, android, ios or api), so nobody can tell whether a device was swapped (${BASELINE_REF} §"The record")`)
+
+  // The main build is main: its own commit, that commit's date, the check that it is on the main branch, and its drift.
+  if (live && mainBuild) {
+    if (!/^[0-9a-f]{7,40}$/.test(str(b['main-commit']))) gaps.push(`the main build names no commit it was made from (baseline.main-commit), so nothing shows the tool resolved "main" to main (${BASELINE_REF} §"The main build")`)
+    if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(str(b['main-commit-date']))) gaps.push('the main build gives no date for its commit (baseline.main-commit-date)')
+    if (!str(b['main-verified']).trim()) gaps.push(`the main build has no check that its commit is on the main branch (baseline.main-verified: e.g. git merge-base --is-ancestor <commit> origin/main) (${BASELINE_REF} §"The main build")`)
+    const d = b.drift as Record<string, unknown> | undefined
+    if (!d || typeof d !== 'object' || !(num(d.commits) >= 0) || !(num(d.days) >= 0) || typeof d['touches-path'] !== 'boolean' || !str(d.checked).trim())
+      gaps.push(`the main build has no drift from the merge-base recorded (baseline.drift: commits, days, touches-path, checked); a build of unknown age is never used (${BASELINE_REF} §"The main build")`)
+    else if (origin !== 'undetermined' && (d['touches-path'] === true || num(d.days) > MAX_DRIFT_DAYS))
+      gaps.push(`a main build ${num(d.days)} days and ${num(d.commits)} commits behind the merge-base${d['touches-path'] === true ? ', whose missing commits touch the defect\'s code path,' : ''} cannot classify it: the origin is undetermined (${BASELINE_REF} §"The main build")`)
+  }
+
+  // Counts: a clean main needs enough attempts to have seen it; a main that shows it needs as many attempts as the change build, at a comparable rate.
+  const ra = num(rep.attempts)
+  const ro = num(rep.observed)
+  const ba = num(b.attempts)
+  const bo = num(b.observed)
+  if (seen && !(bo >= 1)) gaps.push(`baseline.origin ${origin} with no observation on main (baseline.observed < 1)`)
+  if (origin === 'introduced' && result === 'not-reproduced' && live) {
+    const need = baselineAttemptsNeeded(ra, ro)
+    if (!(ba >= need)) gaps.push(`baseline.origin introduced on ${Number.isNaN(ba) ? 'no' : ba} clean attempt(s) on main; seen ${ro}/${ra} on the change build, it needs at least ${need}, else the origin is undetermined (${BASELINE_REF} §"Attempts on main")`)
+  }
+  if (seen && live && verdict === 'bug') {
+    if (!(ba >= ra)) gaps.push(`baseline.origin ${origin} on ${Number.isNaN(ba) ? 'no' : ba} attempt(s) on main against ${ra} on the change build; main needs at least as many for the rates to compare (${BASELINE_REF} §"Attempts on main")`)
+    else if (origin === 'pre-existing' && ra > 0 && ba > 0 && bo / ba < ro / ra / 2) gaps.push(`baseline.origin pre-existing at ${bo}/${ba} on main against ${ro}/${ra} on the change build: under half the rate, so the change made it more frequent (worsened), or the counts cannot tell (undetermined) (${BASELINE_REF} §"Attempts on main")`)
+  }
+  if (live && result === 'reproduced' && !str(b['identified-by']).trim()) gaps.push(`a reproduction on main that does not say how the failure was confirmed to be this defect (baseline.identified-by) (${BASELINE_REF} §"Is it this defect?")`)
+
   const evidence = Array.isArray(b.evidence) ? b.evidence.filter((x): x is string => typeof x === 'string') : []
-  if ((origin === 'pre-existing' || origin === 'worsened') && b.method !== 'source' && evidence.length === 0) gaps.push(`baseline.origin ${origin} with no capture from the main build (baseline.evidence)`)
+  if ((origin === 'pre-existing' || origin === 'worsened' || origin === 'goal-not-met') && live && evidence.length === 0) gaps.push(`baseline.origin ${origin} with no capture from the main build (baseline.evidence)`)
+
+  // A device swap: granted, and undone.
   const onDevice = b.platform === 'android' || b.platform === 'ios'
-  if (onDevice && b.method !== 'source' && (str(b['main-build']).trim() || ['reproduced', 'not-reproduced', 'not-reachable'].includes(result)) && b.restored !== true)
+  if (onDevice && live && mainBuild && !str(b['install-grant']).trim())
+    gaps.push(`a ${str(b.platform)} baseline that swapped builds names no grant for the install (baseline.install-grant: the brief line that granted it and who it came from) (${BASELINE_REF} §"The main build")`)
+  if (onDevice && live && (mainBuild || ['reproduced', 'not-reproduced', 'not-reachable'].includes(result)) && b.restored !== true)
     gaps.push(`a ${str(b.platform)} baseline that does not confirm the change build was reinstalled and verified afterwards (baseline.restored: true); reinstall the PR build before handing back (${BASELINE_REF} §"The main build")`)
-  const at = (p: string) => (p.startsWith('/') ? p : `${cwd}/${p}`)
-  for (const f of evidence)
-    if (!(await $.fs.stat(at(f)).catch(() => undefined))) gaps.push(`the baseline evidence ${f} does not exist`)
+  for (const f of evidence) if (!(await exists(f))) gaps.push(`the baseline evidence ${f} does not exist`)
   return gaps
 }
 
@@ -474,7 +508,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
     else if (verdict === 'bug' && !(Number((block.reproduction as { observed?: unknown })?.observed) >= 1)) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
     else if (verdict === 'bug' && (gaps = await evidenceGaps($, cwd, block, optedOut)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
-    else if ((gaps = await baselineGaps($, cwd, block)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
+    else if ((gaps = await baselineGaps(block, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).catch(() => undefined)))).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
     else {
       const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
       const record = { ...block, report: w.expert.report, recordedBy: { agentId: w.expert.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }

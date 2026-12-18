@@ -8,6 +8,7 @@ verdict: bug
 reproduction:
   attempts: 2
   observed: 0
+  identified-by: the saved paragraph 3 shows the address in the birth-month blank, the claimed signature
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

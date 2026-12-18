@@ -9,6 +9,7 @@ surface: ui
 reproduction:
   attempts: 4
   observed: 4
+  identified-by: the saved paragraph 3 shows the address in the birth-month blank, the claimed signature
 baseline:
   result: not-checked
   origin: undetermined

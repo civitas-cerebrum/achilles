@@ -9,6 +9,7 @@ surface: ui
 reproduction:
   attempts: 4
   observed: 4
+  identified-by: the saved paragraph 3 shows the address in the birth-month blank, the claimed signature
 baseline:
   result: reproduced
   origin: pre-existing
@@ -16,9 +17,19 @@ baseline:
   platform: ios
   change-build: com.example.app 5.12.0 (412), PR build
   main-build: com.example.app 5.12.0 (409), main-branch debug build
+  main-commit: 9b07e3d
+  main-commit-date: 2026-12-10
+  main-verified: git merge-base --is-ancestor 9b07e3d origin/main exited 0
+  drift:
+    commits: 0
+    days: 0
+    touches-path: false
+    checked: git rev-list --count 9b07e3d..9b07e3d; the build is the merge-base
   attempts: 3
   observed: 3
   restored: false
+  identified-by: the same misplaced address in paragraph 3 on main, same screen text
+  install-grant: brief .achilles/runs/qa-x/briefs/repro-d2.md item 8, granted by the user in the delegate context
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

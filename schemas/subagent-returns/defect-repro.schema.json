@@ -82,6 +82,11 @@
         "varied": {
           "type": "string",
           "description": "What differed between attempts when the defect is non-deterministic."
+        },
+        "identified-by": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How each failure was confirmed to be this defect (the assertion and message, the screen text, the response), not just some failure; required for bug."
         }
       }
     },
@@ -107,11 +112,12 @@
           "enum": [
             "introduced",
             "worsened",
+            "goal-not-met",
             "pre-existing",
             "undetermined",
             "not-applicable"
           ],
-          "description": "introduced and worsened are reported with the ticket; pre-existing as an existing issue apart from its verdict; undetermined as 'baseline not checked: <reason>'; not-applicable when no change is under test."
+          "description": "introduced, worsened and goal-not-met are reported with the ticket; pre-existing as an existing issue apart from its verdict; undetermined as 'baseline not checked: <reason>'; not-applicable when no change is under test."
         },
         "method": {
           "enum": [
@@ -139,6 +145,52 @@
           "minLength": 1,
           "description": "The main build: URL and commit, or app id, version and build number, or the main ref for a source baseline."
         },
+        "main-commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$",
+          "description": "The commit the main build was made from, read from the build itself (metadata, CI run, version endpoint), not from what the tool was asked for."
+        },
+        "main-commit-date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}",
+          "description": "That commit's date (ISO 8601)."
+        },
+        "main-verified": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The check that main-commit is on the main branch of the repository under test, e.g. `git merge-base --is-ancestor <commit> origin/main` and its exit code."
+        },
+        "drift": {
+          "type": "object",
+          "required": [
+            "commits",
+            "days",
+            "touches-path",
+            "checked"
+          ],
+          "properties": {
+            "commits": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Commits between main-commit and the change's merge-base."
+            },
+            "days": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Days between their dates."
+            },
+            "touches-path": {
+              "type": "boolean",
+              "description": "Whether those commits touch the defect's root-cause files."
+            },
+            "checked": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The commands that measured it."
+            }
+          },
+          "description": "How far the main build is from the merge-base. More than 30 days, or touches-path, leaves the origin undetermined."
+        },
         "attempts": {
           "type": "integer",
           "minimum": 0
@@ -147,9 +199,24 @@
           "type": "integer",
           "minimum": 0
         },
+        "identified-by": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How a failure on main was confirmed to be this defect (the assertion and message, the screen text, the response), not just some failure."
+        },
+        "goal": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For goal-not-met: the criterion or ticket text, quoted, that says what the change was to do."
+        },
         "restored": {
           "type": "boolean",
           "description": "android and ios: true once the change build is reinstalled on the device and its identity verified; required whenever a main build is named for a device."
+        },
+        "install-grant": {
+          "type": "string",
+          "minLength": 1,
+          "description": "android and ios: the brief line that granted the build swap, and who it came from; required whenever a main build is named for a device."
         },
         "reason": {
           "type": "string",
@@ -256,7 +323,8 @@
               "result": {
                 "enum": [
                   "not-checked",
-                  "not-reproduced"
+                  "not-reproduced",
+                  "reproduced"
                 ],
                 "type": "string"
               },
@@ -413,7 +481,8 @@
                 "type": "string",
                 "enum": [
                   "pre-existing",
-                  "worsened"
+                  "worsened",
+                  "goal-not-met"
                 ]
               },
               "method": {
@@ -431,6 +500,211 @@
               "evidence": {
                 "type": "array",
                 "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "goal-not-met"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "goal",
+              "main-build",
+              "observed"
+            ],
+            "properties": {
+              "result": {
+                "type": "string",
+                "const": "reproduced"
+              },
+              "goal": {
+                "type": "string"
+              },
+              "main-build": {
+                "type": "string"
+              },
+              "observed": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "main-build"
+            ],
+            "properties": {
+              "main-build": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string",
+                "not": {
+                  "const": "source"
+                }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "main-commit",
+              "main-commit-date",
+              "main-verified",
+              "drift"
+            ],
+            "properties": {
+              "main-commit": {
+                "type": "string"
+              },
+              "main-commit-date": {
+                "type": "string"
+              },
+              "main-verified": {
+                "type": "string"
+              },
+              "drift": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "result": {
+                "type": "string",
+                "const": "reproduced"
+              },
+              "method": {
+                "type": "string",
+                "not": {
+                  "const": "source"
+                }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "identified-by"
+            ],
+            "properties": {
+              "identified-by": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "platform",
+              "main-build"
+            ],
+            "properties": {
+              "platform": {
+                "type": "string",
+                "enum": [
+                  "android",
+                  "ios"
+                ]
+              },
+              "main-build": {
+                "type": "string"
+              },
+              "method": {
+                "type": "string",
+                "not": {
+                  "const": "source"
+                }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "install-grant"
+            ],
+            "properties": {
+              "install-grant": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "drift"
+            ],
+            "properties": {
+              "drift": {
+                "type": "object",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "touches-path"
+                    ],
+                    "properties": {
+                      "touches-path": {
+                        "type": "boolean",
+                        "const": true
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "days"
+                    ],
+                    "properties": {
+                      "days": {
+                        "type": "integer",
+                        "minimum": 31
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "undetermined"
               }
             }
           }
@@ -581,8 +855,14 @@
               "observed": {
                 "type": "integer",
                 "minimum": 1
+              },
+              "identified-by": {
+                "type": "string"
               }
-            }
+            },
+            "required": [
+              "identified-by"
+            ]
           },
           "expected": {
             "type": "string"

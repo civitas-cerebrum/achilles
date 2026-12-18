@@ -20,7 +20,7 @@ A QA verdict rests on the tests that produced it. Sweeping them is part of produ
 tests; nothing there attacks the verdict. The verdict is the artifact a person acts on, and it is
 the last place an unearned claim can hide.
 
-The `probe-verdict` brief (review skill, Mode 4) carries the draft report, the specs, the negative-control output and the mutation report; the instruction to quote each claim, name the evidence that would support it and state what exists; the hunt list (a criterion called verified where only a proxy was asserted; a suite called regression cover with no negative control; sample sizes not disclosed; "always / never / cannot" on one run; a test cited as covering something it does not assert; a defect reported as introduced or as pre-existing with no baseline on the main build behind it; a pre-existing defect counted against the change, an `undetermined` one reported as pre-existing, or `not-applicable` given to a defect found on a change); the return schema `schemas/subagent-returns/probe.schema.json`; and the rule that silence is a failed dispatch: findings, or every claim checked, listed.
+The `probe-verdict` brief (review skill, Mode 4) carries the draft report, the specs, the negative-control output and the mutation report; the instruction to quote each claim, name the evidence that would support it and state what exists; the hunt list (a criterion called verified where only a proxy was asserted; a suite called regression cover with no negative control; sample sizes not disclosed; "always / never / cannot" on one run; a test cited as covering something it does not assert; a defect reported as introduced or as pre-existing with no baseline on the main build behind it; a pre-existing defect counted against the change, an `undetermined` one reported as pre-existing, a defect against the change's own goal reported as pre-existing instead of `goal-not-met`, or `not-applicable` given to a defect found on a change); the return schema `schemas/subagent-returns/probe.schema.json`; and the rule that silence is a failed dispatch: findings, or every claim checked, listed.
 
 This exists because it was skipped and it cost something real: a shipped verdict declared two
 acceptance criteria verified when the suite asserted a *mechanism* for one (`inert`, not
@@ -40,7 +40,7 @@ The defect list is the `bug` verdicts of [`defect-audit.md`](phase-7a-defect-con
 
 Each defect is placed by its origin, the baseline on the main build ([`../baseline-reproduction.md`](../baseline-reproduction.md)):
 
-- **`introduced` and `worsened`**: the ticket's defects. They are part of its verdict; a `worsened` one names the part that already exists on main.
+- **`introduced`, `worsened` and `goal-not-met`**: the ticket's defects. They are part of its verdict; a `worsened` one names the part that already exists on main, a `goal-not-met` one the criterion or ticket goal it misses.
 - **`pre-existing`**: listed apart as existing issues, each worded "also on main (<main build>): not introduced by this change", and they do not change the ticket's verdict. A criterion the change was meant to satisfy that fails on both builds is still a failed criterion.
 - **`undetermined`**: with the ticket's defects, labelled `baseline not checked: <reason>`, and the verdict says their origin is open.
 
@@ -131,6 +131,7 @@ for nothing to be posted until they are done holds the tracker comment of §9c t
 | breaks an acceptance criterion of a ticket under test | a sub-task of that ticket (the tracker's rework type where it has one), naming the AC it breaks |
 | breaks an AC of several tickets under test | one sub-task, under the ticket whose AC it breaks most directly; the others are named in its description |
 | outside every ticket under test (shared code, another feature) | a standalone bug, not a sub-task of a ticket it does not belong to |
+| `goal-not-met` (also on main, because the change did not do what it set out to) | as the AC rows above: it is the change's failure, filed against the ticket |
 | `pre-existing` (also on the main build); this row wins over the rows above, also when the defect breaks a criterion of the ticket (the criterion still fails in the ticket's report) | a standalone bug, or a comment on the ticket the search found, stating it reproduces on main and naming the main build; never a rework sub-task of the ticket under test, whose automation could move that ticket for a defect it did not cause |
 | `undetermined` (baseline not checked) | as its AC row above, with `baseline not checked: <reason>` in the description |
 

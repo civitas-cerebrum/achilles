@@ -9,12 +9,21 @@ surface: ui
 reproduction:
   attempts: 4
   observed: 4
+  identified-by: the saved paragraph 3 shows the address in the birth-month blank, the claimed signature
 baseline:
   result: not-reproduced
   origin: pre-existing
   method: live
   platform: web
   main-build: https://main.preview.example.test (commit 9b07e3d)
+  main-commit: 9b07e3d
+  main-commit-date: 2026-12-10
+  main-verified: git merge-base --is-ancestor 9b07e3d origin/main exited 0
+  drift:
+    commits: 0
+    days: 0
+    touches-path: false
+    checked: git rev-list --count 9b07e3d..9b07e3d; the build is the merge-base
   attempts: 4
   observed: 0
 root-cause:
