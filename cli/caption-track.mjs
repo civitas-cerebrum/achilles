@@ -264,6 +264,38 @@ export function bandFor(cues, { width, height: frameH = width * 2 }) {
   return { fontSize, margin, height, lines };
 }
 
+/**
+ * The family name a TrueType or OpenType font file declares (its `name` table, name ID 1), which is what libass
+ * matches a style's font name against; the file's base name when the table cannot be read. A file named other than
+ * its family (zz.ttf holding Courier New) was asked for by its base name, matched nothing and was drawn in the
+ * system's Arial, with no check failing.
+ */
+export function fontFamily(file) {
+  const fallback = basename(file, extname(file));
+  try {
+    const b = readFileSync(file);
+    const tables = b.readUInt16BE(4);
+    for (let i = 0; i < tables; i += 1) {
+      const rec = 12 + i * 16;
+      if (b.toString('latin1', rec, rec + 4) !== 'name') continue;
+      const at = b.readUInt32BE(rec + 8);
+      const count = b.readUInt16BE(at + 2); const strings = at + b.readUInt16BE(at + 4);
+      let mac;
+      for (let j = 0; j < count; j += 1) {
+        const r = at + 6 + j * 12;
+        const [platform, , , nameId, length, offset] = [0, 2, 4, 6, 8, 10].map((o) => b.readUInt16BE(r + o));
+        if (nameId !== 1) continue;
+        const raw = b.subarray(strings + offset, strings + offset + length);
+        // Windows and Unicode names are UTF-16BE; a Mac Roman name is read as Latin-1
+        if (platform === 3 || platform === 0) return raw.swap16().toString('utf16le').trim() || fallback;
+        if (platform === 1) mac ??= raw.toString('latin1').trim();
+      }
+      return mac || fallback;
+    }
+  } catch { /* not a font file we can read: the base name */ }
+  return fallback;
+}
+
 /** One css px of a phone-size page on a recording of `size`: the screen's short side is about 412 css px. */
 export const cssPx = ({ width, height }) => Math.min(width, height) / 412;
 
@@ -425,7 +457,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   const band = bandFor(cues, size);
   const tmp = mkdtempSync(join(tmpdir(), 'achilles-caption-'));
   const ass = join(tmp, 'captions.ass');
-  writeFileSync(ass, toAss(cues, size, band, font ? basename(font, extname(font)) : 'Arial'));
+  writeFileSync(ass, toAss(cues, size, band, font ? fontFamily(font) : 'Arial'));
   const P = size.height + band.height; const navy = `0x${NAVY}`;
   const card = (ms, tag) => `color=c=${navy}:s=${size.width}x${P}:r=${OUT_FPS}:d=${ms / 1000},format=yuv420p,setsar=1[${tag}]`;
   const graph = `${card(layout.titleMs, 'title')};[0:v]fps=${OUT_FPS}:round=up,${holdMs ? `tpad=stop_mode=clone:stop_duration=${holdMs / 1000},` : ''}pad=${size.width}:${P}:0:0:color=${navy},format=yuv420p,setsar=1[footage];${card(layout.closingMs, 'closing')};`
@@ -443,7 +475,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
   const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, ...(holdMs ? { lastFrameHeldMs: holdMs } : {}), title: cleanText(captions.title), label: captions.label ?? 'run', closing: { expected: cleanText(captions.closing.expected), actual: cleanText(captions.closing.actual) }, cues,
     layout: { titleMs: layout.titleMs, footageStartMs: layout.footageStartMs, footageEndMs: layout.footageEndMs, closingMs: layout.closingMs, totalMs: layout.totalMs },
-    band: { top: size.height, height: band.height, fontSize: band.fontSize, font: font ? resolve(font) : 'Arial (system)' }, vtt: files.vtt, mp4: null, checks: {} };
+    band: { top: size.height, height: band.height, fontSize: band.fontSize, font: font ? resolve(font) : 'Arial (system)', ...(font ? { fontFamily: fontFamily(font) } : {}) }, vtt: files.vtt, mp4: null, checks: {} };
   if (dropped.length) {
     manifest.warnings = dropped.map((x) => (x.atMs >= x.endMs
       ? `${x.text.replace(/\n/g, ' / ')} starts at ${x.atMs} ms, at or after the end of the recording (${x.endMs} ms): it is not shown`
