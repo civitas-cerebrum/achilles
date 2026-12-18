@@ -76,7 +76,7 @@ export function captionPoints(video, durationMs) {
   const device = join(dir, `${name.replace(/\.captioned$/i, '')}.captions.json`);
   if (/\.captioned$/i.test(name) && existsSync(device)) {
     const m = JSON.parse(readFileSync(device, 'utf8'));
-    const points = (m.cues ?? []).map((q) => ({ atMs: Math.round((q.startMs + q.endMs) / 2), caption: clean(q.text) }));
+    const points = (m.cues ?? []).map((q) => ({ atMs: Math.round((q.startMs + q.endMs) / 2), caption: clean(q.text), kind: q.kind ?? 'step' }));
     return { source: 'achilles-caption', manifest: device, points, band: m.band ?? null };
   }
   const story = join(dir, `${name}.json`);
@@ -138,7 +138,8 @@ export function watchVideo(video, { by = 'author', force = false, ffmpeg = ffmpe
     const r = run(ffmpeg, ['-v', 'error', '-y', '-ss', t, '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', `format=rgb24${scale}`, png]);
     if (r.status !== 0 || !existsSync(png)) throw Object.assign(new Error(`${video}: no frame at ${t} s: ${(r.stderr ?? '').split('\n')[0]}`), { exit: 2 });
     const frame = { n: i + 1, atMs: p.atMs, frameAtMs: Math.round(shown * 1000), caption: p.caption, frame: png };
-    if (caps.band && caps.band.top + caps.band.height <= info.height) {
+    // the strip under the footage at full resolution, for a step's caption (a title or closing card is the whole frame)
+    if (caps.band && caps.band.top + caps.band.height <= info.height && !['title', 'closing'].includes(p.kind)) {
       const band = join(frameDir, `${n}-band.png`);
       run(ffmpeg, ['-v', 'error', '-y', '-ss', t, '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', `crop=${info.width}:${caps.band.height}:0:${caps.band.top}`, band]);
       if (existsSync(band)) frame.band = band;

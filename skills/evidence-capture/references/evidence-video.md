@@ -104,9 +104,11 @@ These are what made the first reproduction videos readable. Keep them.
 ## Device recordings: captions in a band, `achilles-caption`
 
 A native app has no browser to draw captions in: the device records its own screen (Appium
-`startRecordingScreen`). The captions are added afterwards, drawn in a band **below** the footage, so the
-footage is never covered and every player shows them, with the same parts as a storyboard video: the title,
-one "Step N:" caption per ticket step, and Expected and Actual at the end.
+`startRecordingScreen`). The captions are added afterwards, laid out and styled as a storyboard video: a
+**title card** of its own (navy, the title in bold white, the label in grey), the footage with each "Step N:"
+caption in a slim navy strip **below** it (a grey "Setting up the test" line before step 1), and a **closing
+card** of its own (EXPECTED in green, ACTUAL in red, over large white text). The cards come before and after the
+footage, so it is never covered, cut or slowed, and every player shows the captions.
 
 A caption track inside the mp4 (`mov_text`) is not enough and is no longer written: browser players, trackers'
 inline players and Test Lab ignore it, so its videos reached their readers with no caption on screen while
@@ -126,14 +128,14 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
   step's caption as it starts it (recipe:
   [`../../platform-testing/references/platform-steps.md`](../../platform-testing/references/platform-steps.md)
   §"Captioned recording").
-- **What it writes:** `<name>.captioned.mp4`, the file to attach: the footage on top, the captions in a band
-  under it (one font size for the video, the band as tall as the longest cue), the audio copied, at a constant
-  30 fps; and a `.vtt` sidecar. A phone sends no frames while its screen is still, so captions drawn on its own
+- **What it writes:** `<name>.captioned.mp4`, the file to attach: the title card, the footage with the strip under
+  it (one font size for the video, the strip as tall as the longest step caption), the closing card, the audio
+  starting with the footage, at a constant 30 fps; and a `.vtt` sidecar. A phone sends no frames while its screen is still, so captions drawn on its own
   frames would change only when the screen does (a step's caption seconds late, or never shown); at a constant
   rate each caption changes on time, and at every moment the picture is the one the original shows then.
-- **Checks, in the manifest:** `footageKept` (the same duration, and at every moment the picture above the band
+- **Checks, in the manifest:** `footageKept` (the footage section as long as the recording, and at every moment the picture above the strip
   matches what the original shows then: PSNR at least 35 dB on average, at most 1% of frames under 30 dB),
-  `captionsBurned` (the band carries text during every cue: libass with
+  `captionsBurned` (the strip or card carries text during every cue: libass with
   no font draws nothing and still exits 0, so this is checked, never assumed), `decoded`, `everyStepShown`.
   `status` is `ok` only when all hold. Then watch it (below) before citing it.
 - The caption rules above apply as written: the ticket's steps and words, numbered from 1, up to about

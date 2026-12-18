@@ -104,10 +104,11 @@ test('a device video captioned by achilles-caption: frames and bands to watch, a
   const file = join(d, 'recording.captioned.watch-reviewer.json');
   const w = JSON.parse(readFileSync(file, 'utf8'));
   assert.equal(w.source, 'achilles-caption');
-  assert.equal(w.frames.length, 3, 'step 1 (with the title), step 2, the closing');
-  assert.ok(w.frames.every((f) => existsSync(f.frame) && existsSync(f.band) && f.seen === null));
-  // each band carries the caption's text: bright pixels on black
-  for (const f of w.frames) {
+  assert.deepEqual(w.frames.map((f) => f.caption.split('\n')[0]), [captions.title, 'Step 1: open the app', 'Step 2: open the basket', `Expected: ${captions.closing.expected}`], 'the title card, each step, the closing card');
+  assert.ok(w.frames.every((f) => existsSync(f.frame) && f.seen === null));
+  // a step's frame comes with its strip at full resolution, carrying the caption's text; a card is the whole frame
+  assert.deepEqual(w.frames.map((f) => Boolean(f.band)), [false, true, true, false]);
+  for (const f of w.frames.filter((x) => x.band)) {
     const px = spawnSync(ffmpeg, ['-v', 'error', '-i', f.band, '-vf', 'format=gray', '-f', 'rawvideo', '-'], { maxBuffer: 1 << 24 }).stdout;
     assert.ok(px.filter((b) => b > 128).length > px.length * 0.002, `frame ${f.n}'s band has text`);
   }

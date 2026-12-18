@@ -29,22 +29,25 @@ test('captions validate; falling times and a secret in a caption are refused', (
   assert.match(checkCaptions({ title: 't', steps: [{ caption: 'a', atMs: 0 }] }).join('\n'), /closing/);
 });
 
-test('cues: the title first, steps numbered and a repeat merged, Expected / Actual over the end', () => {
-  // step 1 at 0: the title heads its cue, nothing is delayed
-  const cues = buildCues(base, 20000);
-  assert.deepEqual(cues.map((c) => [c.startMs, c.endMs]), [[0, 4000], [4000, 7000], [7000, 16000], [16000, 20000]]);
-  assert.equal(cues[0].text, 'ABC-1: PayPal is offered\nRecording of the run\nStep 1: open the app');
-  assert.equal(cues[1].text, 'Step 2: open the basket');
-  assert.equal(cues[3].text, 'Expected: PayPal is offered.\nActual: PayPal is listed.');
-  // step 1 at 3 s: the title has the screen alone first
-  const late = buildCues({ ...base, steps: base.steps.map((s) => ({ ...s, atMs: s.atMs + 3000 })) }, 20000);
-  assert.deepEqual(late.slice(0, 2).map((c) => [c.startMs, c.endMs, c.text.split('\n')[0]]), [[0, 3000, 'ABC-1: PayPal is offered'], [3000, 7000, 'Step 1: open the app']]);
+test('cues: a title card, the steps numbered and a repeat merged under the footage, a closing card after it', () => {
+  // the cards are added around the footage: a 20 s recording becomes 2.5 s of title, 20 s of footage, 4 s of closing
+  const r = layoutCues(base, 20000);
+  assert.deepEqual(r.cues.map((c) => [c.kind, c.startMs, c.endMs]), [['title', 0, 2500], ['step', 2500, 6500], ['step', 6500, 9500], ['step', 9500, 22500], ['closing', 22500, 26500]]);
+  assert.deepEqual([r.titleMs, r.footageStartMs, r.footageEndMs, r.closingMs, r.totalMs], [2500, 2500, 22500, 4000, 26500]);
+  assert.equal(r.cues[0].text, 'ABC-1: PayPal is offered\nRecording of the run');
+  assert.equal(r.cues[1].text, 'Step 1: open the app');
+  assert.equal(r.cues[2].text, 'Step 2: open the basket', 'the repeat at 5 s continues its cue');
+  assert.equal(r.cues.at(-1).text, 'Expected: PayPal is offered.\nActual: PayPal is listed.');
   assert.match(buildCues({ ...base, label: 'discovery' }, 20000)[0].text, /Discovery walk \(not the run\)/);
-  // a short recording: the last step keeps 1.5 s before the closing, within the recording
-  const short = buildCues(base, 8000);
-  assert.equal(short.at(-1).startMs, 7500, 'the closing starts no later than 0.5 s before the end');
-  assert.match(toVtt(cues), /^WEBVTT\n\n1\n00:00:00\.000 --> 00:00:04\.000\nABC-1/);
-  assert.ok(short.every((c) => c.endMs <= 8000 && c.endMs > c.startMs));
+  // step 1 at 3 s: the footage before it is labelled as setup, in grey, not left under the title
+  const late = layoutCues({ ...base, steps: base.steps.map((s) => ({ ...s, atMs: s.atMs + 3000 })) }, 20000);
+  assert.deepEqual(late.cues.slice(0, 3).map((c) => [c.kind, c.startMs, c.endMs]), [['title', 0, 2500], ['setup', 2500, 5500], ['step', 5500, 9500]]);
+  assert.equal(late.cues[1].text, captionTrack.SETUP_TEXT);
+  // a long title and a long closing are held longer, for their reading time
+  const wordy = layoutCues({ ...base, title: 'word '.repeat(20), closing: { expected: 'word '.repeat(20), actual: 'word '.repeat(20) } }, 20000);
+  assert.equal(wordy.titleMs, 400 + 20 * 300);
+  assert.equal(wordy.closingMs, 400 + 40 * 400);
+  assert.match(toVtt(r.cues), /^WEBVTT\n\n1\n00:00:00\.000 --> 00:00:02\.500\nABC-1/);
 });
 
 test('--check validates without ffmpeg; --help exits 0; a symlinked bin (npx) still runs', () => {
@@ -60,7 +63,7 @@ test('--check validates without ffmpeg; --help exits 0; a symlinked bin (npx) st
   assert.match(h.stdout, /band drawn below its footage/);
 });
 
-test('a recording gets its captions drawn in a band below the footage, a .vtt, and every frame kept', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
+test('a recording becomes title card, footage with the strip under it, closing card; a .vtt; the footage kept', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
   const d = mkdtempSync(join(tmpdir(), 'cap-rec-'));
   const rec = join(d, 'recording.mp4');
   // with a data stream beside the video and audio (a timecode track), as Android's screenrecord writes a metadata
@@ -78,8 +81,16 @@ test('a recording gets its captions drawn in a band below the footage, a .vtt, a
   assert.equal(m.warnings, undefined);
   assert.ok(m.footage.psnr >= 35, `footage matches the original (${m.footage.psnr} dB)`);
   assert.equal(m.footage.framesBelow, 0);
-  assert.ok(Math.abs(m.footage.durationMs - m.durationMs) <= 250, 'as long as the original');
+  // the video is the title card, then the footage, then the closing card
+  assert.deepEqual(m.layout, { titleMs: 2500, footageStartMs: 2500, footageEndMs: 12500, closingMs: 4000, totalMs: 16500 });
+  assert.ok(Math.abs(m.footage.durationMs - m.layout.totalMs) <= 250, `as long as the cards and the footage (${m.footage.durationMs} ms)`);
   assert.match(readFileSync(join(d, 'recording.vtt'), 'utf8'), /Step 2: open the basket/);
+  // the cards are navy (achilles-video's #111827) with text on them; the footage section shows the footage
+  const px = (t, crop) => spawnSync(ffmpeg, ['-v', 'error', '-ss', String(t), '-i', join(d, 'recording.captioned.mp4'), '-frames:v', '1', '-vf', `crop=${crop},format=rgb24`, '-f', 'rawvideo', '-'], { maxBuffer: 1 << 24 }).stdout;
+  const corner = px(1.2, '8:8:0:0');
+  assert.ok(Math.abs(corner[0] - 0x11) <= 6 && Math.abs(corner[1] - 0x18) <= 6 && Math.abs(corner[2] - 0x27) <= 6, `the title card is navy (${[...corner.subarray(0, 3)]})`);
+  assert.ok(captionTrack.cardInked(ffmpeg, join(d, 'recording.captioned.mp4'), { width: 320, height: 240 }, m.band, 1.2), 'the title is on its card');
+  assert.ok(captionTrack.cardInked(ffmpeg, join(d, 'recording.captioned.mp4'), { width: 320, height: 240 }, m.band, 14.5), 'Expected and Actual are on the closing card');
   // the band is under the footage: the captioned video is taller by the band, as wide, and has no caption track
   const info = spawnSync(ffmpeg, ['-hide_banner', '-i', join(d, 'recording.captioned.mp4')], { encoding: 'utf8' }).stderr;
   assert.match(info, new RegExp(`Video: h264[^\\n]*, 320x${240 + m.band.height}`));
@@ -103,23 +114,23 @@ test('a step that starts after the recording ends is not dropped silently: the m
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.status, 'failed');
   assert.equal(m.checks.everyStepShown, false);
-  assert.deepEqual(m.warnings, ['Step 2: open the basket starts at 20000 ms, at or after the closing caption (9500 ms): it is not shown']);
+  assert.deepEqual(m.warnings, ['Step 2: open the basket starts at 20000 ms, at or after the end of the recording (10000 ms): it is not shown']);
   // the footage checks themselves passed: only the step is missing
   assert.equal(m.checks.footageKept, true);
 });
 
-test('a step at 20 s in a 10 s recording, or inside the closing window, is reported, never dropped silently', () => {
+test('a step at 20 s in a 10 s recording, or in its last half second, is reported, never dropped silently', () => {
   const twoSteps = { ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'open the basket', atMs: 20000 }] };
   const late = layoutCues(twoSteps, 10000);
-  assert.deepEqual(late.dropped, [{ text: 'Step 2: open the basket', atMs: 20000, closingStartMs: 9500 }]);
+  assert.deepEqual(late.dropped, [{ text: 'Step 2: open the basket', atMs: 20000, endMs: 10000 }]);
   assert.ok(!late.cues.some((c) => /open the basket/.test(c.text)));
-  // the last step 0.2 s before the end: the closing starts 0.5 s before the end, so the step has no time of its own
-  const closing = layoutCues({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay', atMs: 9800 }] }, 10000);
-  assert.deepEqual(closing.dropped.map((x) => x.text), ['Step 2: tap Pay']);
+  // the last step 0.2 s before the end has no readable time of its own
+  const end = layoutCues({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay', atMs: 9800 }] }, 10000);
+  assert.deepEqual(end.dropped.map((x) => x.text), ['Step 2: tap Pay']);
   // two different steps noted at the same moment share one cue, both shown
   const same = layoutCues({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay', atMs: 3000 }, { caption: 'confirm', atMs: 3000 }] }, 20000);
   assert.deepEqual(same.dropped, []);
-  assert.deepEqual(same.cues.find((c) => c.startMs === 3000), { startMs: 3000, endMs: 16000, text: 'Step 2: tap Pay\nStep 3: confirm' });
+  assert.deepEqual(same.cues.find((c) => c.startMs === 2500 + 3000), { kind: 'step', startMs: 5500, endMs: 22500, text: 'Step 2: tap Pay\nStep 3: confirm' });
   // every step in time: nothing dropped, and buildCues gives the same cues
   assert.deepEqual(layoutCues(base, 20000).dropped, []);
   assert.deepEqual(layoutCues(base, 20000).cues, buildCues(base, 20000));
@@ -163,24 +174,37 @@ test('toVtt escapes <, > and & so caption text reaches the player as written', (
 });
 
 test('caption text is drawn as written: ASS syntax in a caption ({ } \\) becomes look-alikes, the .vtt keeps it', () => {
-  const cues = [{ startMs: 0, endMs: 3000, text: 'Step 1: tap <Pay> & confirm' }, { startMs: 3000, endMs: 6000, text: 'Step 2: send {"id": 1} to C:\\New\\name\nsecond line' }];
+  const cues = [{ kind: 'step', startMs: 0, endMs: 3000, text: 'Step 1: tap <Pay> & confirm' }, { kind: 'step', startMs: 3000, endMs: 6000, text: 'Step 2: send {"id": 1} to C:\\New\\name\nsecond line' }];
   const band = captionTrack.bandFor(cues, { width: 1080, height: 2400 });
   const ass = captionTrack.toAss(cues, { width: 1080, height: 2400 }, band);
   assert.match(ass, /PlayResX: 1080\nPlayResY: \d+/);
-  assert.match(ass, /Dialogue: 0,0:00:00\.00,0:00:03\.00,Cap,Step 1: tap <Pay> & confirm/);
+  assert.match(ass, /Dialogue: 0,0:00:00\.00,0:00:03\.00,Step,Step 1: tap <Pay> & confirm/);
   // '{' would open an override block and '\\' an escape: never in the drawn text; a line break is \N
   assert.match(ass, /Step 2: send ｛"id": 1｝ to C:⧵New⧵name\\Nsecond line/);
-  // the style puts the text under the footage: top-centred, its margin below the 2400 px frame
-  assert.match(ass, new RegExp(`Style: Cap,Arial,${band.fontSize},.*,8,${band.margin},${band.margin},${2400 + band.margin},`));
+  // the step style puts the text in the strip: top-centred, its margin below the 2400 px frame
+  assert.match(ass, new RegExp(`Style: Step,Arial,${band.fontSize},.*,8,${band.margin},${band.margin},${2400 + band.margin},`));
   assert.equal(band.height % 2, 0, 'an even band, for yuv420p');
 });
 
-test('the band is as tall as the longest cue wraps at the video width', () => {
-  const short = captionTrack.bandFor([{ text: 'Step 1: open the app' }], { width: 1080 });
-  const long = captionTrack.bandFor([{ text: 'Step 1: open the app' }, { text: `Expected: ${'a long expected result '.repeat(8)}\nActual: ${'what happened '.repeat(6)}` }], { width: 1080 });
+test('the title and closing cards are drawn in achilles-video\'s style: title bold white over grey, EXPECTED green, ACTUAL red', () => {
+  const size = { width: 1080, height: 2400 };
+  const { cues } = layoutCues(base, 20000);
+  const ass = captionTrack.toAss(cues, size, captionTrack.bandFor(cues, size));
+  const line = (kind) => ass.split('\n').find((l) => l.startsWith('Dialogue:') && l.includes(`,${kind},`));
+  assert.match(line('Title'), /\{\\b1[^}]*\}ABC-1: PayPal is offered\\N\\N\{\\b0[^}]*\\c&H00DBD5D1&\}Recording of the run/);
+  assert.match(line('Closing'), /\\c&H00ACEF86&\}EXPECTED.*PayPal is offered\.\\N\\N.*\\c&H00A5A5FC&\}ACTUAL.*PayPal is listed\./);
+  assert.match(ass, /Style: Title,Arial,\d+,[^,]+,[^,]+,[^,]+,1,0,5,/, 'the title centred on the card');
+  assert.match(ass, /Style: Setup,Arial,\d+,&H00AFA39C,/, 'the setup line grey');
+});
+
+test('the strip is as tall as the longest step wraps at the video width; the cards never size it', () => {
+  const short = captionTrack.bandFor([{ kind: 'step', text: 'Step 1: open the app' }], { width: 1080 });
+  const long = captionTrack.bandFor([{ kind: 'step', text: 'Step 1: open the app' }, { kind: 'step', text: `Step 2: ${'a long step caption '.repeat(8)}` }], { width: 1080 });
+  const cards = captionTrack.bandFor([{ kind: 'step', text: 'Step 1: open the app' }, { kind: 'title', text: 'a long title '.repeat(20) }, { kind: 'closing', text: `Expected: ${'a long expected result '.repeat(8)}` }], { width: 1080 });
   assert.equal(short.lines, 1);
-  assert.ok(long.lines >= 5, `the long cue wraps (${long.lines} lines)`);
+  assert.ok(long.lines >= 3, `the long step wraps (${long.lines} lines)`);
   assert.ok(long.height > short.height);
+  assert.equal(cards.height, short.height);
 });
 
 test('a band with no text in it is caught: captionsBurned reads the pixels, not the exit code', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
@@ -214,32 +238,30 @@ test('decoder warnings the original recording already has do not fail the decode
 
 // The closing caption starts at the latest 0.5 s before the end: a last step just before it got a cue of a few ms,
 // shown in no readable way, and counted as shown.
-test('a step the closing caption cuts to less than half a second is reported, not counted as shown', () => {
-  for (const at of [9400, 9499]) {
+test('a step the end of the recording cuts to less than half a second is reported, not counted as shown', () => {
+  for (const at of [9600, 9999]) {
     const r = layoutCues({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay', atMs: at }] }, 10000);
     assert.deepEqual(r.dropped.map((x) => [x.text, x.atMs]), [['Step 2: tap Pay', at]], `step at ${at} ms`);
   }
-  // quick steps in the middle of a run are fine: the next step, not the closing, ends them
+  // the closing card no longer takes the end of the footage: a step 0.6 s before the end is shown
+  assert.deepEqual(layoutCues({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay', atMs: 9400 }] }, 10000).dropped, []);
+  // quick steps in the middle of a run are fine: the next step ends them
   const quick = layoutCues({ ...base, steps: [{ caption: 'tap A', atMs: 0 }, { caption: 'tap B', atMs: 3000 }, { caption: 'tap C', atMs: 3200 }] }, 20000);
   assert.deepEqual(quick.dropped, []);
 });
 
 test('numbering: only "Step <n>" counts as already numbered; a repeat is judged on the cleaned caption', () => {
   const cues = buildCues({ ...base, steps: [{ caption: 'step back to the home screen', atMs: 0 }, { caption: 'Step 2: open settings', atMs: 4000 }, { caption: '\u001b[1mStep 2: open settings\u001b[22m', atMs: 5000 }] }, 20000);
-  assert.match(cues[0].text, /\nStep 1: step back to the home screen$/);
-  assert.equal(cues[1].text, 'Step 2: open settings');
-  assert.equal(cues.length, 3, 'the repeat, differing only in colour codes, continues its cue');
+  assert.equal(cues[1].text, 'Step 1: step back to the home screen');
+  assert.equal(cues[2].text, 'Step 2: open settings');
+  assert.equal(cues.length, 4, 'title, two steps, closing: the repeat, differing only in colour codes, continues its cue');
 });
 
-test('step 1 starting after the end of a short recording is reported even when the title shares its cue', () => {
+test('step 1 starting after the end of a short recording is reported', () => {
   const r = layoutCues({ ...base, steps: [{ caption: 'open', atMs: 2400 }] }, 2000);
   assert.deepEqual(r.dropped.map((x) => x.text), ['Step 1: open']);
 });
 
-// A phone sends no frames while its screen is still: a live Pixel 7 recording (2026-12-18) had a step whose 1.3 s
-// held two frames, then nothing for 2.4 s. Captions drawn on those frames changed only with the screen (a step's
-// caption late, or never shown), the encoder snapped frame times to a guessed rate (588 of 1043 frames moved), and
-// the mp4 ended 3 s early, cutting the closing caption. The captioned copy is written at a constant rate instead.
 test('a variable-rate recording with a long still stretch: captions on time, the video as long, the footage kept', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 180000 }, () => {
   const d = mkdtempSync(join(tmpdir(), 'cap-vfr-still-'));
   const rec = join(d, 'recording.mp4');
@@ -258,10 +280,10 @@ test('a variable-rate recording with a long still stretch: captions on time, the
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true });
-  assert.ok(Math.abs(m.footage.durationMs - m.durationMs) <= 250, `as long as the original (${m.footage.durationMs} of ${m.durationMs} ms)`);
-  // step 2's caption is drawn during the still stretch: its cue starts at 4.5 s, mid-still, and shows from there
+  assert.ok(Math.abs(m.footage.durationMs - m.layout.totalMs) <= 250, `as long as the cards and the original (${m.footage.durationMs} of ${m.layout.totalMs} ms)`);
+  // step 2's caption is drawn during the still stretch: its cue starts 4.5 s into the footage, mid-still, and shows from there
   const cue = m.cues.find((q) => /Step 2: read the screen/.test(q.text));
-  assert.equal(cue.startMs, 4500);
-  assert.ok(captionTrack.bandInked(ffmpeg, join(d, 'recording.captioned.mp4'), { width: 320, height: 240 }, m.band, 4.7), 'step 2 is on screen 0.2 s after it starts, with no new phone frame');
+  assert.equal(cue.startMs, m.layout.footageStartMs + 4500);
+  assert.ok(captionTrack.bandInked(ffmpeg, join(d, 'recording.captioned.mp4'), { width: 320, height: 240 }, m.band, (cue.startMs + 200) / 1000), 'step 2 is on screen 0.2 s after it starts, with no new phone frame');
 });
 
