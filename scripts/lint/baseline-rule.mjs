@@ -61,6 +61,11 @@ export function run(report) {
     detail.push(`${SCHEMA}: baseline.change-build is not a build record (commit, source, under-test, head, head-check, target required; merge-ref allowed)`);
   if (mb.type !== 'object' || !(mb.required ?? []).includes('commit') || !mb.properties?.target) detail.push(`${SCHEMA}: baseline.main-build is not a build record (commit required, target allowed)`);
   for (const k of ['build-job', 'deploy-job', 'served-version']) if (!baseline['main-commit-source']?.properties?.[k]) detail.push(`${SCHEMA}: main-commit-source has no ${k} (ci-metadata on the web)`);
+  if (!cb.properties?.['merge-ref-parents'] || !cb.properties?.['merge-ref-verified']) detail.push(`${SCHEMA}: change-build has no merge-ref-parents or merge-ref-verified (the merge ref's parents, checked)`);
+  const xbuild = schema.properties?.['cross-platform']?.properties?.checks?.items?.properties?.build ?? {};
+  if (!['commit', 'source', 'verified'].every((k) => (xbuild.required ?? []).includes(k))) detail.push(`${SCHEMA}: a cross-platform check's build lacks the main build's proof (commit, source, verified)`);
+  if (JSON.stringify(schema.allOf ?? []).includes('"required":["cross-platform"]')) detail.push(`${SCHEMA}: the schema refuses a bug with no cross-platform record, while the rule records it with a note and refuses at sign-off and filing`);
+  if (!/`device-unavailable`: [^\n]*no grant/.test(rule)) detail.push(`${RULE}: reason-kind device-unavailable does not say it covers no grant to use a device`);
   if (!baseline['outside-git'] || !baseline['target-mismatch']) detail.push(`${SCHEMA}: baseline has no outside-git or target-mismatch field`);
   for (const re of [/\*\*Which build each one is\.\*\*/, /\*\*Drift outside git\.\*\*/]) if (!re.test(rule)) detail.push(`${RULE}: lost ${re}`);
   const ladder = 'skills/achilles-orchestrator/references/verify-change/phase-8-negative-control.md';

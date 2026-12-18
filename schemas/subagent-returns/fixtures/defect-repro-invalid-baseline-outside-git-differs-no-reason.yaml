@@ -29,6 +29,10 @@ baseline:
     head-check: gh pr view 77 --json headRefOid
     merge-ref: e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0
     base: 7a8b9c0d
+    merge-ref-parents: [7a8b9c0d, 3c4d5e6f]
+    merge-ref-verified:
+      command: git rev-list --parents -n1 e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0
+      exit: 0
     target: full server-rendered deploy
   main-build:
     id: https://staging.example.test
@@ -39,7 +43,7 @@ baseline:
   main-commit-source:
     kind: ci-metadata
     ref: the CI run of the push to main at d4e5f6a7
-    build-job: the build job printed version 0.1.500
+    build-job: the build job checked out d4e5f6a7 and printed version 0.1.500
     deploy-job: the staging deploy job shipped image tag 0.1.500
     served-version: the page served 0.1.500 at the start and end of every attempt
   main-verified:

@@ -448,20 +448,28 @@ const sameCommit = (a: string, b: string) => SHA.test(a) && SHA.test(b) && (a.st
 const PROOF_KINDS = ['embedded', 'ci-metadata', 'deployment-record', 'local-build']
 const WEB_LIKE = new Set(['web', 'api'])
 
-/** What a build's commit source lacks. CI metadata is proven on a device by the digest of the binary installed, and on the web by the build job's version, the job that deployed it and the version the page served; a local build by its command on a clean checkout. */
-export function sourceGaps(src: Record<string, unknown>, platform: string, which: 'main' | 'change'): string[] {
-  const field = which === 'main' ? 'baseline.main-commit-source' : 'baseline.change-build.source'
+/** Commit-like tokens in a text: 7 to 40 hex characters with a letter and a digit, standing alone. */
+const commitTokens = (text: string) => (text.toLowerCase().match(/(?<![0-9a-z])[0-9a-f]{7,40}(?![0-9a-z])/g) ?? []).filter(t => /[a-f]/.test(t) && /[0-9]/.test(t))
+
+/** What a build's commit source lacks. CI metadata is proven on a device by the digest of the binary installed, and on the web by the build job, the job that deployed it and the version the page served, which ties the build to its commit; a local build by its command on a clean checkout. */
+export function sourceGaps(src: Record<string, unknown>, platform: string, label: string, field: string, commit: string): string[] {
   const kind = str(src.kind)
-  if (!PROOF_KINDS.includes(kind) || !str(src.ref).trim()) return [`the ${which} build does not say where its commit was read (${field}: kind embedded, ci-metadata, deployment-record or local-build, and ref) (${BASELINE_REF} §"The main build")`]
-  if (kind === 'local-build' && (!str(src.command).trim() || src.clean !== true)) return [`a local build of ${which === 'main' ? 'main' : 'the change'} that does not record its build command and a clean checkout of ${which === 'main' ? 'main-commit' : 'its commit'} (${field}.command, clean: true: git status --porcelain empty, git rev-parse HEAD equal to the commit)`]
+  if (!PROOF_KINDS.includes(kind) || !str(src.ref).trim()) return [`the ${label} build does not say where its commit was read (${field}: kind embedded, ci-metadata, deployment-record or local-build, and ref) (${BASELINE_REF} §"The main build")`]
+  if (kind === 'local-build' && (!str(src.command).trim() || src.clean !== true)) return [`a local build of the ${label} build that does not record its build command and a clean checkout of ${label === 'main' ? 'main-commit' : 'its commit'} (${field}.command, clean: true: git status --porcelain empty, git rev-parse HEAD equal to the commit)`]
   if (kind !== 'ci-metadata') return []
   if (WEB_LIKE.has(platform)) {
-    if (!str(src['build-job']).trim() || !str(src['deploy-job']).trim() || !str(src['served-version']).trim()) return [`a ${which} commit read from CI metadata on the web with no build-job, deploy-job and served-version (${field}: the CI job that built that commit and printed its version, the job that deployed that version to the host, and the version the page served during the attempts) (${BASELINE_REF} §"The main build")`]
+    if (!str(src['build-job']).trim() || !str(src['deploy-job']).trim() || !str(src['served-version']).trim()) return [`a ${label} commit read from CI metadata on the web with no build-job, deploy-job and served-version (${field}: the CI job that built that commit and printed its version, the job that deployed that version to the host, and the version the page served during the attempts) (${BASELINE_REF} §"The main build")`]
+    if (!SHA.test(commit)) return []
+    // The version served is the build's own word: a commit in it is the commit; a version number is tied to the commit by the build job that printed it.
+    const served = commitTokens(str(src['served-version']))
+    if (served.length > 0) {
+      if (!served.some(t => sameCommit(t, commit))) return [`the version served names ${served[0]}, not the ${label} build's commit ${commit}: the host serves another build (${field}.served-version)`]
+    } else if (!commitTokens(str(src['build-job'])).some(t => sameCommit(t, commit))) return [`the version served names no commit, and the build job does not name ${commit}, so nothing ties the ${label} build served to that commit (${field}.build-job: the commit it checked out)`]
     return []
   }
   const art = str(src['artifact-sha256']).toLowerCase()
   const inst = str(src['installed-sha256']).toLowerCase()
-  if (!/^[0-9a-f]{64}$/.test(art) || !/^[0-9a-f]{64}$/.test(inst)) return [`a ${which} commit read from CI metadata with no SHA-256 of the CI artifact and of the installed file (${field}.artifact-sha256, installed-sha256)`]
+  if (!/^[0-9a-f]{64}$/.test(art) || !/^[0-9a-f]{64}$/.test(inst)) return [`a ${label} commit read from CI metadata with no SHA-256 of the CI artifact and of the installed file (${field}.artifact-sha256, installed-sha256)`]
   if (src['artifact-zip-sha256'] !== undefined && !/^[0-9a-f]{64}$/.test(str(src['artifact-zip-sha256']).toLowerCase())) return [`${field}.artifact-zip-sha256 is not a SHA-256 (the downloaded CI archive; artifact-sha256 is the app binary inside it)`]
   if (art !== inst) return ['the CI artifact the commit was read from is not the file installed (artifact-sha256 differs from installed-sha256), so the commit says nothing about the build under test']
   return []
@@ -496,9 +504,17 @@ export function buildGaps(b: Record<string, unknown>, live: boolean, brief?: str
     const ut = str(change['under-test']).trim()
     const head = str(change.head)
     const mergeRef = change['merge-ref'] === undefined ? '' : str(change['merge-ref'])
-    gaps.push(...sourceGaps((change.source ?? {}) as Record<string, unknown>, platform, 'change'))
+    gaps.push(...sourceGaps((change.source ?? {}) as Record<string, unknown>, platform, 'change', 'baseline.change-build.source', commit))
     if (!ut || !SHA.test(head) || !str(change['head-check']).trim()) gaps.push(`the change build does not say how the head of ${ut || 'the PR or branch under test'} was resolved (change-build.under-test as the brief names it, head, head-check: git ls-remote origin <branch>, or gh pr view <n> --json headRefOid)`)
     else if (change['merge-ref'] !== undefined && (!SHA.test(mergeRef) || !SHA.test(str(change.base)))) gaps.push(`a merge-ref build with no base (change-build.merge-ref and base: the commit CI built, the PR head merged onto the main commit base)`)
+    else if (mergeRef) {
+      // A merge ref is a merge of the PR head onto its base: its two parents say so.
+      const parents = Array.isArray(change['merge-ref-parents']) ? (change['merge-ref-parents'] as unknown[]).map(str) : []
+      const mv = (change['merge-ref-verified'] ?? {}) as Record<string, unknown>
+      if (parents.length !== 2 || !parents.every(x => SHA.test(x))) gaps.push(`a merge-ref build with no merge-ref-parents (change-build.merge-ref-parents: [base, head], as git rev-list --parents -n1 ${mergeRef} prints them after the merge commit) (${BASELINE_REF} §"The main build")`)
+      else if (!sameCommit(parents[0]!, str(change.base)) || !sameCommit(parents[1]!, head)) gaps.push(`merge-ref ${mergeRef} has the parents ${parents.join(' ')}, not base ${str(change.base)} and head ${head}: it is not a merge of the PR or branch under test`)
+      if (!/rev-list\s+--parents|%P/.test(str(mv.command)) || mv.exit !== 0) gaps.push(`no recorded check of the merge ref's parents (change-build.merge-ref-verified: command git rev-list --parents -n1 ${mergeRef}, exit 0)`)
+    }
     else if (!sameCommit(commit, head) && !(mergeRef && sameCommit(commit, mergeRef))) gaps.push(`the change build's commit ${commit} is neither the head ${head} of ${ut} nor its merge ref${mergeRef ? ` ${mergeRef}` : ''}: it is not a build of the PR or branch under test`)
     if (ut && brief !== undefined && !names(brief, ut)) gaps.push(`the brief does not name ${ut}, the PR or branch the change build is recorded as`)
     if (main && SHA.test(str(main.commit))) {
@@ -530,7 +546,7 @@ export function mainProofGaps(b: Record<string, unknown>, origin: string): strin
   const commit = str(b['main-commit'])
   if (!SHA.test(commit)) gaps.push(`the main build names no commit it was made from (baseline.main-commit), so nothing shows the tool resolved "main" to main (${BASELINE_REF} §"The main build")`)
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(str(b['main-commit-date']))) gaps.push('the main build gives no date for its commit (baseline.main-commit-date)')
-  gaps.push(...sourceGaps((b['main-commit-source'] ?? {}) as Record<string, unknown>, str(b.platform), 'main'))
+  gaps.push(...sourceGaps((b['main-commit-source'] ?? {}) as Record<string, unknown>, str(b.platform), 'main', 'baseline.main-commit-source', commit))
   const v = (b['main-verified'] ?? {}) as Record<string, unknown>
   if (typeof b['main-verified'] !== 'object' || !/--is-ancestor/.test(str(v.command)) || typeof v.exit !== 'number' || !SHA.test(str(v.against)))
     gaps.push(`the main build has no recorded check that its commit is on the main branch (baseline.main-verified: command with git merge-base --is-ancestor, exit, and the origin/main commit it ran against, after git fetch origin +refs/heads/main:refs/remotes/origin/main) (${BASELINE_REF} §"The main build")`)
@@ -608,7 +624,15 @@ export async function crossPlatformGaps(block: Record<string, unknown>, exists: 
     if (status === 'checked') {
       const build = (c.build ?? {}) as Record<string, unknown>
       const src = (build.source ?? {}) as Record<string, unknown>
-      if (!str(build.id).trim() || !['embedded', 'ci-metadata', 'deployment-record', 'local-build'].includes(str(src.kind)) || !str(src.ref).trim()) gaps.push(`${p}: the build does not say where its commit or version was read (build: id, source: kind, ref, as main-commit-source)`)
+      if (!str(build.id).trim() || !PROOF_KINDS.includes(str(src.kind)) || !str(src.ref).trim()) gaps.push(`${p}: the build does not say where its commit or version was read (build: id, source: kind, ref, as main-commit-source)`)
+      else {
+        // That platform's main build carries the main build's proof: its commit, read from a named source, and on main.
+        const bc = str(build.commit)
+        if (!SHA.test(bc)) gaps.push(`${p}: the build names no commit (build.commit, read from the build as main-commit is)`)
+        else gaps.push(...sourceGaps(src, p, `${p} main`, `cross-platform ${p} build.source`, bc).map(g => `${p}: ${g}`))
+        const v = (build.verified ?? {}) as Record<string, unknown>
+        if (!/--is-ancestor/.test(str(v.command)) || v.exit !== 0 || !SHA.test(str(v.against))) gaps.push(`${p}: no recorded check that the build's commit is on main (build.verified: command with git merge-base --is-ancestor, exit 0, against)`)
+      }
       const a = typeof c.attempts === 'number' ? c.attempts : 0
       const o = typeof c.observed === 'number' ? c.observed : Number.NaN
       if (!(a >= 1)) gaps.push(`${p}: no attempts`)
@@ -637,7 +661,12 @@ export function baselineAttemptsNeeded(attempts: number, observed: number): numb
 }
 
 /** What a bug or real-in-source verdict's baseline on the main build lacks: none, an origin its result cannot give, no reason where one is due, too few attempts on main, a main build not proven to be main or too far from the merge-base, a failure not identified as this defect, a device swap with no grant or left on the main build. */
-export async function baselineGaps(block: Record<string, unknown>, exists: (path: string) => Promise<boolean> = async () => true, brief?: string): Promise<string[]> {
+export async function baselineGaps(
+  block: Record<string, unknown>,
+  exists: (path: string) => Promise<boolean> = async () => true,
+  brief?: string,
+  parentsOf?: (sha: string) => Promise<string[] | undefined>,
+): Promise<string[]> {
   const verdict = String(block.verdict)
   if (verdict !== 'bug' && verdict !== 'real-in-source') return []
   const gaps: string[] = []
@@ -673,6 +702,14 @@ export async function baselineGaps(block: Record<string, unknown>, exists: (path
   if (live && mainBuild) gaps.push(...mainProofGaps(b, origin))
   // Which builds they are: the change build is the PR under test, the main build is main-commit and not the change build.
   if (mainBuild) gaps.push(...buildGaps(b, live, brief))
+  // Where the repository holds the merge ref, git says what it merged; the record does not get the last word.
+  const cbRec = (typeof b['change-build'] === 'object' && b['change-build'] !== null ? b['change-build'] : {}) as Record<string, unknown>
+  const mergeRef = str(cbRec['merge-ref'])
+  if (live && mainBuild && parentsOf && SHA.test(mergeRef)) {
+    const actual = await parentsOf(mergeRef)
+    if (actual && (actual.length !== 2 || !sameCommit(actual[0]!, str(cbRec.base)) || !sameCommit(actual[1]!, str(cbRec.head))))
+      gaps.push(`git here gives ${mergeRef} the parents ${actual.join(' ') || '(none)'}, not base ${str(cbRec.base)} and head ${str(cbRec.head)}: the merge ref is not a merge of the PR or branch under test`)
+  }
 
   // Counts: a clean main needs enough attempts to have seen it; a main that shows it needs as many attempts as the change build, at a comparable rate.
   const ra = num(rep.attempts)
@@ -726,6 +763,11 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const optedOut = await videoOptedOut($, { agentId: w.expert.agentId, run: w.run, brief: w.expert.brief ? under(cwd, w.expert.brief) : undefined })
   // The PR or branch the change build claims to be is the one the brief put under test.
   const brief = w.expert.brief ? await readText($, under(cwd, w.expert.brief)) : undefined
+  // The merge ref's parents, from the project's own clone when it has the commit; undefined when it cannot say.
+  const parentsOf = async (sha: string) => {
+    const r = await run($, ['git', 'rev-list', '--parents', '-n1', sha], { timeoutMs: 3000 })
+    return r.ok && r.exitCode === 0 ? r.stdout.trim().split(/\s+/).slice(1) : undefined
+  }
   let gaps: string[] = []
   for (const block of blocks) {
     const id = String(block['defect-id'])
@@ -735,7 +777,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
     else if (verdict === 'bug' && !(Number((block.reproduction as { observed?: unknown })?.observed) >= 1)) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
     else if (verdict === 'bug' && (gaps = await evidenceGaps($, cwd, block, optedOut)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
-    else if ((gaps = await baselineGaps(block, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).catch(() => undefined)), brief)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
+    else if ((gaps = await baselineGaps(block, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).catch(() => undefined)), brief, parentsOf)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
     else {
       const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
       const record = { ...block, report: w.expert.report, recordedBy: { agentId: w.expert.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }

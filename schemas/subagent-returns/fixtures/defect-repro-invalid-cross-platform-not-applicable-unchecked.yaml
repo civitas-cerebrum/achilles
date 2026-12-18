@@ -82,10 +82,15 @@ cross-platform:
     - platform: web
       status: checked
       build:
-        id: staging, main 9b07e3d
+        id: https://staging.example.test
+        commit: 9b07e3d
         source:
           kind: deployment-record
           ref: staging deployment history, the entry for 9b07e3d
+        verified:
+          command: git merge-base --is-ancestor 9b07e3d origin/main
+          exit: 0
+          against: 2c4e8a1
       attempts: 3
       observed: 3
       signature-match: full

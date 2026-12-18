@@ -216,7 +216,7 @@
                 "served-version": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "ci-metadata on the web: the version the page served, at the start and end of the attempts, equal to the build job's."
+                  "description": "ci-metadata on the web: the version the page served, at the start and end of the attempts. A commit in it must be the build's commit; a version number with no commit is tied to the commit by build-job, which names the commit it checked out."
                 }
               },
               "allOf": [
@@ -283,6 +283,35 @@
               "type": "string",
               "minLength": 1,
               "description": "The kind of build: the deploy variant (a full or partial server-rendered deploy, a federated or monolith one) or the build type (debug, release)."
+            },
+            "merge-ref-parents": {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{7,40}$"
+              },
+              "description": "With merge-ref: its two parents as git rev-list --parents -n1 <merge-ref> prints them after it, base first, then head."
+            },
+            "merge-ref-verified": {
+              "type": "object",
+              "required": [
+                "command",
+                "exit"
+              ],
+              "properties": {
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "git rev-list --parents -n1 <merge-ref>"
+                },
+                "exit": {
+                  "type": "integer",
+                  "const": 0
+                }
+              },
+              "description": "The check of the merge ref's parents: the command and its exit."
             }
           },
           "allOf": [
@@ -302,11 +331,19 @@
               "then": {
                 "type": "object",
                 "required": [
-                  "base"
+                  "base",
+                  "merge-ref-parents",
+                  "merge-ref-verified"
                 ],
                 "properties": {
                   "base": {
                     "type": "string"
+                  },
+                  "merge-ref-parents": {
+                    "type": "array"
+                  },
+                  "merge-ref-verified": {
+                    "type": "object"
                   }
                 }
               }
@@ -606,7 +643,7 @@
             "served-version": {
               "type": "string",
               "minLength": 1,
-              "description": "ci-metadata on the web: the version the page served, at the start and end of the attempts, equal to the build job's."
+              "description": "ci-metadata on the web: the version the page served, at the start and end of the attempts. A commit in it must be the build's commit; a version number with no commit is tied to the commit by build-job, which names the commit it checked out."
             }
           },
           "allOf": [
@@ -806,7 +843,7 @@
               "what": {
                 "type": "string",
                 "minLength": 1,
-                "description": "Runtime content the defect may depend on that git does not hold: a dictionary or translation service, CMS content, feature flags, remote config."
+                "description": "The specific key or entry the defect's code path reads from runtime content git does not hold (a dictionary key, a CMS entry, a flag), not the whole service."
               },
               "checked": {
                 "type": "string",
@@ -819,7 +856,8 @@
                   "yes",
                   "no",
                   "unknown"
-                ]
+                ],
+                "description": "Whether that key or entry was the same on both builds: yes, no, or unknown (could not be compared)."
               },
               "reason": {
                 "type": "string",
@@ -1935,13 +1973,15 @@
                 "type": "object",
                 "required": [
                   "id",
-                  "source"
+                  "commit",
+                  "source",
+                  "verified"
                 ],
                 "properties": {
                   "id": {
                     "type": "string",
                     "minLength": 1,
-                    "description": "The commit or version of that platform's main build."
+                    "description": "That platform's main build: its URL or host, or app id, version and build number."
                   },
                   "source": {
                     "type": "object",
@@ -1962,8 +2002,61 @@
                       "ref": {
                         "type": "string",
                         "minLength": 1
+                      },
+                      "build-job": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "ci-metadata on the web: the CI job that built the commit."
+                      },
+                      "deploy-job": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "ci-metadata on the web: the job that deployed it."
+                      },
+                      "served-version": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "ci-metadata on the web: the version the page served."
+                      },
+                      "artifact-sha256": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "ci-metadata on a device: SHA-256 of the app binary in the artifact."
+                      },
+                      "installed-sha256": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "ci-metadata on a device: SHA-256 of the file installed."
                       }
                     }
+                  },
+                  "commit": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{7,40}$",
+                    "description": "The commit read from that build, as main-commit is."
+                  },
+                  "verified": {
+                    "type": "object",
+                    "required": [
+                      "command",
+                      "exit",
+                      "against"
+                    ],
+                    "properties": {
+                      "command": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "exit": {
+                        "type": "integer",
+                        "const": 0
+                      },
+                      "against": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{7,40}$"
+                      }
+                    },
+                    "description": "git merge-base --is-ancestor <commit> origin/main, as main-verified."
                   }
                 }
               },
@@ -2007,7 +2100,8 @@
                   "build-unavailable",
                   "environment-unavailable",
                   "device-unavailable"
-                ]
+                ],
+                "description": "budget: the brief's spend or time caps forbid it (an order budget of 0); safety: the check would cause real effects (a real order or payment, production data); build-unavailable: no main build of that platform exists or can be had; environment-unavailable: no environment serves it; device-unavailable: no device, simulator or session for it, including no grant to use one or to install on it."
               }
             },
             "allOf": [
@@ -2119,7 +2213,7 @@
           "description": "One entry per platform other than own."
         }
       },
-      "description": "Where else the defect happens: the same claim checked on each other client platform's main build. A separate axis from the baseline origin. Rule: skills/achilles-orchestrator/references/baseline-reproduction.md §\"Other platforms: where else it happens\"."
+      "description": "Where else the defect happens: the same claim checked on each other client platform's main build. A separate axis from the baseline origin. Rule: skills/achilles-orchestrator/references/baseline-reproduction.md §\"Other platforms: where else it happens\". Not required by this schema: a bug without it is recorded with a note, and its sign-off and filing are refused until the record is complete."
     },
     "root-cause": {
       "type": "array",
@@ -2194,7 +2288,7 @@
     "video": {
       "type": "string",
       "pattern": "(\\.mp4$|^skipped$)",
-      "description": "The captioned reproduction MP4 (H.264, at least 1280x720, one caption per reproduction step), recorded with `npx achilles-video`; required for every bug, whatever its surface (a defect off the screen shows its request and response on the evidence page). The literal `skipped` only under the evidence-video opt-out, with `video-skipped` saying so."
+      "description": "The captioned reproduction MP4 (H.264, decodes, one caption per reproduction step); required for every bug, whatever its surface (a defect off the screen shows its request and response on the evidence page). Its size depends on the recording: a browser recording from `npx achilles-video` is Full HD by default and never below 1280x720, except a phone-size viewport (portrait, 360 to 600 px wide, such as the 375x812 mobile variant), which stays portrait; a device screen recording captioned by `npx achilles-caption` keeps the device's own size (check it with `achilles-video --verify --phone` when phone-size). The literal `skipped` only under the evidence-video opt-out, with `video-skipped` saying so."
     },
     "video-skipped": {
       "type": "string",
@@ -2413,32 +2507,6 @@
         ],
         "properties": {
           "baseline": {
-            "type": "object"
-          }
-        }
-      }
-    },
-    {
-      "type": "object",
-      "if": {
-        "type": "object",
-        "required": [
-          "verdict"
-        ],
-        "properties": {
-          "verdict": {
-            "type": "string",
-            "const": "bug"
-          }
-        }
-      },
-      "then": {
-        "type": "object",
-        "required": [
-          "cross-platform"
-        ],
-        "properties": {
-          "cross-platform": {
             "type": "object"
           }
         }

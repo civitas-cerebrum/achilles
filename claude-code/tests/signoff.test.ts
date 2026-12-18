@@ -653,15 +653,15 @@ const MERGE_BASE = '7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b'
 const MERGE_REF = 'e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0'
 const PR_HEAD = '3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d'
 const FEATURE_HOST = 'https://abc-1-dialog-stacking.feature.example.test'
-const WEB_CI = (version: string, deploy: string) => ({ kind: 'ci-metadata', ref: `CI run for ${version}`, 'build-job': `build job: version ${version}`, 'deploy-job': `deploy job: ${deploy}, image tag ${version}`, 'served-version': `the page served ${version} at the start and end of every attempt` })
-const FEATURE_BUILD = { id: FEATURE_HOST, commit: MERGE_REF.slice(0, 8), source: WEB_CI(`abc-1-dialog-stacking-${MERGE_REF.slice(0, 8)}`, 'feature environment'), 'under-test': 'PR 77', head: PR_HEAD, 'head-check': 'gh pr view 77 --json headRefOid', 'merge-ref': MERGE_REF, base: MERGE_BASE, target: 'full server-rendered deploy' }
+const WEB_CI = (version: string, deploy: string, commit: string) => ({ kind: 'ci-metadata', ref: `CI run for ${version}`, 'build-job': `build job: checked out ${commit.slice(0, 8)}, version ${version}`, 'deploy-job': `deploy job: ${deploy}, image tag ${version}`, 'served-version': `the page served ${version} at the start and end of every attempt` })
+const FEATURE_BUILD = { id: FEATURE_HOST, commit: MERGE_REF.slice(0, 8), source: WEB_CI(`abc-1-dialog-stacking-${MERGE_REF.slice(0, 8)}`, 'feature environment', MERGE_REF), 'under-test': 'PR 77', head: PR_HEAD, 'head-check': 'gh pr view 77 --json headRefOid', 'merge-ref': MERGE_REF, base: MERGE_BASE, 'merge-ref-parents': [MERGE_BASE, PR_HEAD], 'merge-ref-verified': { command: `git rev-list --parents -n1 ${MERGE_REF}`, exit: 0 }, target: 'full server-rendered deploy' }
 const STAGING_BUILD = { id: 'https://staging.example.test', commit: MAIN_TIP, target: 'full server-rendered deploy' }
 const WEB_RECORD = {
   ...BUG,
   reproduction: { attempts: 9, observed: 8, 'identified-by': 'the delete control of the second saved method is named after the first, the claimed signature' },
   baseline: {
     result: 'reproduced', origin: 'pre-existing', method: 'live', platform: 'web', 'change-build': FEATURE_BUILD, 'main-build': STAGING_BUILD,
-    'main-commit': MAIN_TIP, 'main-commit-date': '2026-12-18T13:50:03Z', 'main-commit-source': WEB_CI('0.1.500', 'staging'),
+    'main-commit': MAIN_TIP, 'main-commit-date': '2026-12-18T13:50:03Z', 'main-commit-source': WEB_CI('0.1.500', 'staging', MAIN_TIP),
     'main-verified': { command: `git fetch origin +refs/heads/main:refs/remotes/origin/main && git merge-base --is-ancestor ${MAIN_TIP} origin/main`, exit: 0, against: MAIN_TIP },
     drift: { 'merge-base': MERGE_BASE, direction: 'ahead', ahead: 47, behind: 0, days: 8, overlap: { hunks: [] }, checked: 'git rev-list --count both ways; git diff on the root-cause files: no hunks' },
     'outside-git': [{ what: 'the translation dictionary, served by a translations service at runtime', checked: 'fetched the key on both hosts and compared the text', same: 'yes' }],
@@ -683,7 +683,23 @@ test('baselineGaps, web: the change build is the PR under test, and the main bui
   await one({ ...B, 'change-build': `${FEATURE_HOST} (PR 77 head 9e8d7c6b5a; page version abc-1-dialog-stacking-${MERGE_REF.slice(0, 8)})` }, 'baseline.change-build: id, commit')
   // Hole 1, structured: the commit seen in the build is neither the PR head nor its merge ref.
   await one({ ...B, 'change-build': { ...FEATURE_BUILD, head: '9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d', 'merge-ref': undefined, base: undefined } }, 'is neither the head 9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d of PR 77 nor its merge ref')
-  expect(await gaps({ ...B, 'change-build': { ...FEATURE_BUILD, commit: PR_HEAD.slice(0, 10), 'merge-ref': undefined, base: undefined } })).toEqual([])
+  const HEAD_BUILD = { ...FEATURE_BUILD, commit: PR_HEAD.slice(0, 10), source: WEB_CI(`abc-1-dialog-stacking-${PR_HEAD.slice(0, 8)}`, 'feature environment', PR_HEAD), 'merge-ref': undefined, base: undefined, 'merge-ref-parents': undefined, 'merge-ref-verified': undefined }
+  expect(await gaps({ ...B, 'change-build': HEAD_BUILD })).toEqual([])
+  // Re-check X1: the record says the head was built, the version served names the merge ref.
+  await one({ ...B, 'change-build': { ...HEAD_BUILD, source: FEATURE_BUILD.source } }, `the version served names ${MERGE_REF.slice(0, 8)}, not the change build's commit`)
+  // A served version with no commit in it (a version number) is tied to the commit through the build job.
+  await one({ ...B, 'main-commit-source': { ...WEB_CI('0.1.500', 'staging', MAIN_TIP), 'build-job': 'build job: version 0.1.500' } }, 'the build job does not name')
+  // Re-check X2: a merge ref is a merge of the PR head onto its base, checked with git.
+  await one({ ...B, 'change-build': { ...FEATURE_BUILD, 'merge-ref-parents': undefined } }, 'no merge-ref-parents')
+  await one({ ...B, 'change-build': { ...FEATURE_BUILD, 'merge-ref-parents': [MERGE_BASE, MAIN_TIP] } }, `not base ${MERGE_BASE} and head ${PR_HEAD}`)
+  await one({ ...B, 'change-build': { ...FEATURE_BUILD, 'merge-ref-verified': { command: 'looked at it', exit: 0 } } }, 'no recorded check of the merge ref')
+  const UNRELATED = 'aa11bb22cc33dd44ee55ff66aa77bb88cc99dd00'
+  const parentsOf = async (sha: string) => (sha === MERGE_REF ? [MERGE_BASE, PR_HEAD] : sha === UNRELATED ? [MAIN_TIP] : undefined)
+  const X2 = { ...B, 'change-build': { ...FEATURE_BUILD, commit: UNRELATED, 'merge-ref': UNRELATED, source: WEB_CI(`abc-1-dialog-stacking-${UNRELATED.slice(0, 8)}`, 'feature environment', UNRELATED), 'merge-ref-verified': { command: `git rev-list --parents -n1 ${UNRELATED}`, exit: 0 } } }
+  expect((await baselineGaps({ ...WEB_RECORD, baseline: X2 }, exists, undefined, parentsOf)).join('\n')).toContain(`git here gives ${UNRELATED} the parents ${MAIN_TIP}`)
+  expect(await baselineGaps(WEB_RECORD, exists, undefined, parentsOf)).toEqual([])
+  // Where the repository does not hold the merge ref, the recorded check stands.
+  expect(await baselineGaps({ ...WEB_RECORD, baseline: X2 }, exists, undefined, async () => undefined)).toEqual([])
   await one({ ...B, 'change-build': { ...FEATURE_BUILD, base: undefined } }, 'a merge-ref build with no base')
   await one({ ...B, 'change-build': { ...FEATURE_BUILD, 'head-check': '' } }, 'how the head of PR 77 was resolved')
   // ...and a mismatch with the PR or branch the brief puts under test.
@@ -699,7 +715,7 @@ test('baselineGaps, web: the change build is the PR under test, and the main bui
   expect(await gaps({ ...B, platform: 'android', 'change-build': { ...FEATURE_BUILD, id: 'com.example.app', source: { kind: 'embedded', ref: 'the about screen' } }, 'main-build': { ...STAGING_BUILD, id: 'com.example.app' }, 'main-commit-source': { kind: 'embedded', ref: 'the about screen' }, restored: true, 'install-grant': GRANT })).toEqual([])
 
   // (c) CI metadata on the web: the build job's version, the deploy job and the version served, not binary digests.
-  await one({ ...B, 'main-commit-source': { ...WEB_CI('0.1.500', 'staging'), 'deploy-job': undefined } }, 'build-job, deploy-job and served-version')
+  await one({ ...B, 'main-commit-source': { ...WEB_CI('0.1.500', 'staging', MAIN_TIP), 'deploy-job': undefined } }, 'build-job, deploy-job and served-version')
   await one({ ...B, 'change-build': { ...FEATURE_BUILD, source: { kind: 'ci-metadata', ref: 'run 1' } } }, 'build-job, deploy-job and served-version')
   // (e) Runtime content held outside git: each dependency says how it was checked.
   await one({ ...B, 'outside-git': [{ what: 'feature flags' }] }, 'outside-git')
@@ -712,7 +728,7 @@ test('baselineGaps, web: the change build is the PR under test, and the main bui
 })
 
 // Cross-platform: a defect of a product with other client platforms is also checked on their main builds.
-const WEB_CHECK = { platform: 'web', status: 'checked', build: { id: 'staging, main 9b07e3d', source: { kind: 'deployment-record', ref: 'staging deployment history, entry 412' } }, attempts: 3, observed: 3, 'signature-match': 'full', evidence: ['.achilles/runs/x/repro/web-04.png'] }
+const WEB_CHECK = { platform: 'web', status: 'checked', build: { id: 'https://staging.example.test', commit: '9b07e3d', source: { kind: 'deployment-record', ref: 'staging deployment history, entry 412' }, verified: { command: 'git merge-base --is-ancestor 9b07e3d origin/main', exit: 0, against: '2c4e8a1' } }, attempts: 3, observed: 3, 'signature-match': 'full', evidence: ['.achilles/runs/x/repro/web-04.png'] }
 const MULTI = { platforms: ['android', 'web', 'ios'], own: 'android', source: 'tests/capabilities/*.json and app-context.md', checks: [WEB_CHECK, { platform: 'ios', status: 'not-checked', 'reason-kind': 'build-unavailable', reason: 'no iOS main build is published to CI' }] }
 
 test('crossPlatformGaps, called directly: every other platform of the product is checked, not applicable with how it was checked, or not checked for a listed reason', async () => {
@@ -733,6 +749,11 @@ test('crossPlatformGaps, called directly: every other platform of the product is
   await one({ ...MULTI, checks: [WEB_CHECK] }, 'ios has no cross-platform entry')
   // A check: the build and its proof, counts, the signature on the claim, evidence that exists.
   await one({ ...MULTI, checks: [{ ...WEB_CHECK, build: { id: 'staging' } }, MULTI.checks[1]] }, 'web: the build does not say where its commit or version was read')
+  // The other platform's main build carries the main build's proof: its commit, where it was read, and that it is on main.
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, build: { ...WEB_CHECK.build, commit: undefined } }, MULTI.checks[1]] }, 'web: the build names no commit')
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, build: { ...WEB_CHECK.build, verified: undefined } }, MULTI.checks[1]] }, 'web: no recorded check that the build')
+  await one({ ...MULTI, checks: [{ ...WEB_CHECK, build: { ...WEB_CHECK.build, source: { kind: 'ci-metadata', ref: 'run 9' } } }, MULTI.checks[1]] }, 'build-job, deploy-job and served-version')
+  expect(await gaps({ ...MULTI, checks: [{ ...WEB_CHECK, build: { ...WEB_CHECK.build, source: { kind: 'ci-metadata', ref: 'run 9', 'build-job': 'build job: checked out 9b07e3d, version 0.1.500', 'deploy-job': 'staging deploy, tag 0.1.500', 'served-version': 'the page served 0.1.500' } } }, MULTI.checks[1]] })).toEqual([])
   await one({ ...MULTI, checks: [{ ...WEB_CHECK, attempts: 0 }, MULTI.checks[1]] }, 'web: no attempts')
   await one({ ...MULTI, checks: [{ ...WEB_CHECK, observed: 4 }, MULTI.checks[1]] }, 'web: observed 4 of 3 attempts')
   await one({ ...MULTI, checks: [{ ...WEB_CHECK, 'signature-match': undefined }, MULTI.checks[1]] }, 'web: no signature-match')

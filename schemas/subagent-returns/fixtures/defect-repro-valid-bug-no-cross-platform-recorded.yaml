@@ -1,3 +1,4 @@
+# A bug with no cross-platform record is valid here: the adapter records it with a note and refuses its sign-off and filing.
 handover:
   role: reproducer
   status: verdict-reached
