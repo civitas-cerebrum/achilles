@@ -107,7 +107,14 @@ A native app has no browser to draw captions in: the device records its own scre
 `startRecordingScreen`). The captions are added afterwards, laid out and styled as a storyboard video: a
 **title card** of its own (navy, the title in bold white, the label in grey), the footage with each "Step N:"
 caption in bold white in a slim navy strip **below** it, centred (a "Setting up the test" line before step 1), and a **closing
-card** of its own (EXPECTED in green, ACTUAL in red, over large white text). The cards come before and after the
+card** of its own, bold and centred like the title card (EXPECTED in green, ACTUAL in red, over large white text).
+The closing card is held for its reading time at a plain reading pace, 250 ms a word plus 400 ms, at least
+`closingMs` (4 s), at most 12 s: a card has nothing else to watch, unlike a step caption read while its screen is
+watched (400 ms a word). At 400 ms a word a 50-word Expected and Actual held the card 20.8 s, a third of the
+video (live, 2026-12-18). Expected and Actual longer than 46 words together (what 12 s reads) are shortened on the
+card, each keeping up to half and a shorter one leaving the rest to the other, ending in "…"; the full texts stay
+in the `.vtt`, the manifest's `closing` and the cue's `text` (the card's text is its `cardText`). This differs
+from the storyboard video's closing (item 5 above) on purpose. The cards come before and after the
 footage, so it is never covered, cut or slowed, and every player shows the captions.
 
 A caption track inside the mp4 (`mov_text`) is not enough and is no longer written: browser players, trackers'
@@ -141,6 +148,15 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
   storyboard holds its captions; footage is never slowed after the fact, so the test holds each step while
   recording: `await caption(…)`, platform-steps.md §"Captioned recording").
   `status` is `ok` only when all hold. Then watch it (below) before citing it.
+- **Each step's result on screen:** a step's caption must stay on through what the step did, or the viewer (and
+  `achilles-watch`, which looks 400 ms before the next caption) sees the screen before it: on three of four live
+  Pixel 7 videos a step's result appeared 0.32-0.41 s before the next caption. The recipe's `caption()` holds the
+  step before's result for `RESULT_MS` (1.5 s: achilles-video's 1.2 s settle plus an Android screen transition)
+  before it shows the next caption, and the stop does the same after the last step. `achilles-caption` compares,
+  for each step, the frame 1 s before its caption ends with its last frame; when more than 2% of the picture
+  changed (a screen change: 22% on the live videos; a still screen 0%), the step is listed in `lateResults` (printed as a
+  warning) and `resultsSettled` is false. It is a warning, not a failed check: a screen that animates on its
+  own changes too, and the watcher's verdict on the frame decides.
 - The caption rules above apply as written: the ticket's steps and words, numbered from 1, up to about
   30 words, never a `${env:…}` value.
 

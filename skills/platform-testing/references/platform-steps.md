@@ -294,6 +294,11 @@ type Recorder = { startRecordingScreen(o: { timeLimit: number }): Promise<unknow
 
 // a caption's reading time, as achilles-video and achilles-caption count it: 400 ms + 400 ms a word, at least 2 s
 const readingMs = (text: string) => Math.max(2000, 400 + text.split(/\s+/).filter(Boolean).length * 400);
+// a step's result held on screen before the next caption (or the stop) replaces it: achilles-video's settle (1.2 s)
+// plus an Android screen transition (about 0.3 s), which an Appium call can return before; achilles-watch looks at a
+// step 400 ms before the next caption, so the result is on screen for over a second by then
+const RESULT_MS = 1500;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
   caption: [async ({ driver }, use, testInfo) => {
@@ -302,12 +307,14 @@ export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
     const t0 = Date.now();
     const steps: { caption: string; atMs: number }[] = [];
     await use(async (text) => {
+      // the step before's result, under its own caption, before this caption replaces it
+      if (steps.length) await sleep(RESULT_MS);
       steps.push({ caption: text, atMs: Date.now() - t0 });
       // the caption alone on the screen it describes for its reading time, before the step acts
-      await new Promise((r) => setTimeout(r, readingMs(text)));
+      await sleep(readingMs(text));
     });
-    // 4 s of the final screen for Expected / Actual, so the closing never covers the last step
-    if (steps.length) await new Promise((r) => setTimeout(r, 4000));
+    // the last step's result, under its caption, before the recording stops
+    if (steps.length) await sleep(RESULT_MS);
     const dir = mkdtempSync(join(tmpdir(), 'rec-'));
     const mp4 = join(dir, 'recording.mp4');
     // a still screen sends no frames, so the file can end before the stop; achilles-caption holds the last frame to endMs
@@ -339,9 +346,13 @@ export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
 ```
 
 In the spec, `await caption('Step 2: open the basket and tap Checkout')` comes right before that step's
-actions, in the ticket's words (awaited: it returns once the caption has had its reading time). A step whose
-caption is on screen for less than its reading time fails `achilles-caption`'s `everyStepReadable` check. The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
-4 s past the last step so the closing caption has the final screen to itself. Android's `screenrecord` adds
+actions, in the ticket's words (awaited: it returns once the caption has had its reading time). Each step's
+caption stays on through its result: the next `caption()`, and the stop after the last step, first hold the screen
+the step led to for `RESULT_MS` (1.5 s), so a viewer and `achilles-watch` (which looks 400 ms before the next
+caption) see the result, not the screen before it. A step whose
+caption is on screen for less than its reading time fails `achilles-caption`'s `everyStepReadable` check; a step
+whose screen still changed in the last second of its caption is a `lateResults` warning (the result came too late
+to be seen). The recording starts after `onSessionStarted`, so an unlock is never filmed. Android's `screenrecord` adds
 empty metadata streams and a variable frame rate; `achilles-caption` writes the footage at a constant 30 fps (each
 caption on time over a still screen), adds a title card and a closing card around it, draws the step captions
 in a strip below the footage (never over it), copies the audio, and its decode check accepts

@@ -34,7 +34,9 @@
 //
 // CUES. The title card first, held for its reading time (at least 2.5 s); then the footage: before step 1 a grey
 // "Setting up the test" line, each step until the next one, the last step until the footage ends; then the closing
-// card, held for its reading time (at least `closingMs`, default 4 s). The cards are added before and after the
+// card, held for its reading time (250 ms a word of what it shows, at least `closingMs`, default 4 s, at most 12 s;
+// Expected and Actual longer than 46 words together are shortened on the card, kept whole in the .vtt and the
+// manifest). The cards are added before and after the
 // footage, never over it, and the footage is neither cut nor slowed. Captions are numbered "Step N:" unless they already
 // start with "Step"; a caption repeated from the step before continues its cue. A ${env:NAME} placeholder in
 // the title, a caption or the closing is refused: a caption is read by people the run's secrets are not for.
@@ -43,6 +45,10 @@
 // A STEP WITH NO TIME ON SCREEN. A step that starts at or after the end of the recording, or less than half a
 // second before it, has no readable cue. It is never dropped silently: the manifest lists it in
 // `warnings`, `checks.everyStepShown` is false, and the run fails (exit 1), since the evidence would not show it.
+//
+// A STEP WHOSE RESULT CAME LATE. A step whose screen still changed in the last second of its cue (its result arrived
+// just before the next caption) is listed in `lateResults` and printed as a warning, `resultsSettled` is false; the run does
+// not fail on it (a screen that animates on its own changes too): achilles-watch's frame decides.
 //
 // Exit 0 written and every check passed; 1 written but a check failed; 2 bad input or no ffmpeg.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -90,10 +96,35 @@ export function buildCues(c, durationMs) {
 }
 
 const words = (t) => String(t).split(/\s+/).filter(Boolean).length;
-// Card reading times, as achilles-video holds its cards: the title at least 2.5 s, the closing at least 4 s, longer
-// for more words (400 ms plus 300 / 400 ms a word).
+// The title card's reading time: at least 2.5 s, 400 ms plus 300 ms a word.
 export const titleHoldMs = (text) => Math.max(2500, 400 + words(text) * 300);
-export const closingHoldMs = (text, min = 4000) => Math.max(min, 400 + words(text) * 400);
+/**
+ * The closing card's reading time. A card has nothing else to watch, so it is read at a plain reading pace: 250 ms a
+ * word (about 240 words a minute, the average silent reading rate for non-fiction), plus 400 ms, at least `min`
+ * (`closingMs`, default 4 s), at most CLOSING_MAX_MS. A step caption keeps 400 ms a word, read while the screen above
+ * it is watched. At 400 ms a word a closing of 50 words was held 20.8 s, a third of a one-minute video (live, Pixel 7,
+ * 2026-12-18). An explicit `closingMs` above the cap is honoured: the author asked for it.
+ * This is the device video's rule; achilles-video paces its own closing card (pace.wordMs).
+ */
+export const CLOSING_WORD_MS = 250;
+export const CLOSING_MAX_MS = 12000;
+export const closingHoldMs = (text, min = 4000) => Math.max(min, Math.min(CLOSING_MAX_MS, 400 + words(text) * CLOSING_WORD_MS));
+/** The words a closing card shows, Expected and Actual together: as many as are read within CLOSING_MAX_MS (46). */
+export const CLOSING_MAX_WORDS = Math.floor((CLOSING_MAX_MS - 400) / CLOSING_WORD_MS);
+/**
+ * Expected and Actual as the card draws them: when together they have more than CLOSING_MAX_WORDS words, each keeps
+ * its words up to half the budget, a shorter one leaving the rest to the other, and a shortened text ends in "…".
+ * The full texts stay in the cue's `text`, the .vtt and the manifest's `closing`. Returns { expected, actual, cut }.
+ */
+export function closingOnCard(expected, actual, max = CLOSING_MAX_WORDS) {
+  const e = cleanText(expected).split(/\s+/).filter(Boolean); const a = cleanText(actual).split(/\s+/).filter(Boolean);
+  if (e.length + a.length <= max) return { expected: cleanText(expected), actual: cleanText(actual), cut: false };
+  const half = Math.floor(max / 2);
+  const keepA = a.length <= half ? a.length : Math.max(half, max - e.length);
+  const keepE = max - keepA;
+  const cut = (w, n) => (w.length > n ? `${w.slice(0, n).join(' ')}…` : w.join(' '));
+  return { expected: cut(e, keepE), actual: cut(a, keepA), cut: true };
+}
 export const SETUP_TEXT = 'Setting up the test (before Step 1)';
 /**
  * A step caption's reading time, as achilles-video holds its captions (pace.captionMs 2000, pace.wordMs 400): 400 ms
@@ -130,8 +161,10 @@ export function layoutCues(c, durationMs) {
   const label = c.label === 'discovery' ? 'Discovery walk (not the run)' : 'Recording of the run';
   const title = cleanText(c.title);
   const closingText = `Expected: ${cleanText(c.closing.expected)}\nActual: ${cleanText(c.closing.actual)}`;
+  // the card's text: a long Expected / Actual shortened to what is read within the hold; held for what it shows
+  const card = closingOnCard(c.closing.expected, c.closing.actual);
   const titleMs = titleHoldMs(title);
-  const closingMs = closingHoldMs(`${c.closing.expected} ${c.closing.actual}`, c.closingMs ?? 4000);
+  const closingMs = closingHoldMs(`${card.expected} ${card.actual}`, c.closingMs ?? 4000);
   const at = (ms) => titleMs + ms; // a footage time on the captioned timeline
   const cues = [{ kind: 'title', startMs: 0, endMs: titleMs, text: `${title}\n${label}` }];
   if (steps[0].atMs >= READABLE_MS) cues.push({ kind: 'setup', startMs: at(0), endMs: at(Math.min(steps[0].atMs, durationMs)), text: SETUP_TEXT });
@@ -147,7 +180,8 @@ export function layoutCues(c, durationMs) {
     // on screen for less than its reading time: legible only to someone who pauses the video
     else if (end - start + READING_SLACK_MS < s.needMs) hurried.push({ text: s.text, atMs: s.atMs, shownMs: end - start, needMs: s.needMs });
   });
-  cues.push({ kind: 'closing', startMs: at(durationMs), endMs: at(durationMs) + closingMs, text: closingText });
+  // `cardText`: what the card draws, when it is shorter than the full `text` (which the .vtt keeps)
+  cues.push({ kind: 'closing', startMs: at(durationMs), endMs: at(durationMs) + closingMs, text: closingText, ...(card.cut ? { cardText: `Expected: ${card.expected}\nActual: ${card.actual}` } : {}) });
   return { cues, dropped, hurried, titleMs, closingMs, footageStartMs: titleMs, footageEndMs: at(durationMs), totalMs: at(durationMs) + closingMs };
 }
 
@@ -230,10 +264,30 @@ const assTime = (ms) => {
   const cs = Math.round(ms / 10); const h = Math.floor(cs / 360000); const m = Math.floor(cs / 6000) % 60; const s = Math.floor(cs / 100) % 60;
   return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs % 100).padStart(2, '0')}`;
 };
+/** A closing cue's Expected and Actual as its card draws them (`cardText` when it was shortened). */
+const closingParts = (q) => cleanText(q.cardText ?? q.text).replace(/^Expected: /, '').split(/\nActual: /);
+/**
+ * The closing card's text size: achilles-video's 26 css px at the recording's scale, made smaller only when Expected
+ * and Actual, wrapped at the card's width, would not fit in 90% of its height (a landscape recording, a long text).
+ */
+export function closingFontSize(q, size, band) {
+  const u = cssPx(size);
+  const side = Math.round(28 * u); const H = size.height + band.height;
+  let fs = Math.round(26 * u);
+  const [exp, act] = closingParts(q);
+  const tall = (f) => {
+    // bold glyphs average about 0.6 em; each label line is about half a line of text; one blank line between the two
+    const perLine = Math.max(8, Math.floor((size.width - 2 * side) / (f * 0.6)));
+    const lines = [exp ?? '', act ?? ''].reduce((n, t) => n + t.split('\n').reduce((m, l) => m + Math.max(1, Math.ceil(l.length / perLine)), 0), 0);
+    return (lines + 2) * f * 1.25;
+  };
+  while (fs > 12 && tall(fs) > 0.9 * H) fs = Math.floor(fs * 0.95);
+  return fs;
+}
 /**
  * The cues as an ASS script, styled as achilles-video draws its cards and captions: the title card centred (bold
- * white title, grey label), each step in the strip under the footage (semibold white; the setup line grey), the
- * closing card with EXPECTED in green and ACTUAL in red over large white text.
+ * white title, grey label), each step in the strip under the footage (bold white, centred), the closing card centred
+ * and bold like the title, EXPECTED in green and ACTUAL in red over large white text.
  */
 export function toAss(cues, size, band, fontName = 'Arial') {
   const W = size.width; const playY = size.height + band.height;
@@ -250,8 +304,10 @@ export function toAss(cues, size, band, fontName = 'Arial') {
       return `{\\b1\\fs${titleFs}}${text(head)}\\N\\N{\\b0\\fs${subFs}\\c${ass('D1D5DB')}&}${text(rest.join('\n'))}`;
     }
     if (q.kind === 'closing') {
-      const [exp, act] = cleanText(q.text).replace(/^Expected: /, '').split(/\nActual: /);
-      const label = (l, hex) => `{\\b1\\fs${labelFs}\\fsp3\\c${ass(hex)}&}${l}{\\fsp0}\\N{\\b0\\fs${bodyFs}\\c${ass('FFFFFF')}&}`;
+      // what the card draws: the shortened text when Expected and Actual were too long to read within the hold
+      const [exp, act] = closingParts(q);
+      const fs = closingFontSize(q, size, band);
+      const label = (l, hex) => `{\\fs${Math.round(labelFs * fs / bodyFs)}\\fsp3\\c${ass(hex)}&}${l}{\\fsp0}\\N{\\fs${fs}\\c${ass('FFFFFF')}&}`;
       return `${label('EXPECTED', '86EFAC')}${text(exp ?? '')}\\N\\N${label('ACTUAL', 'FCA5A5')}${text(act ?? '')}`;
     }
     // a step's caption centred in the strip, both ways: one line sits in the middle, not at the top of a strip sized for two
@@ -263,7 +319,7 @@ export function toAss(cues, size, band, fontName = 'Arial') {
     + `Style: Step,${fontName},${band.fontSize},${ass('FFFFFF')},&H00000000,&H00000000,1,0,8,${band.margin},${band.margin},${size.height + band.margin},1,0,0\n`
     + `Style: Setup,${fontName},${band.fontSize},${ass('FFFFFF')},&H00000000,&H00000000,1,0,8,${band.margin},${band.margin},${size.height + band.margin},1,0,0\n`
     + `Style: Title,${fontName},${titleFs},${ass('FFFFFF')},&H00000000,&H00000000,1,0,5,${side},${side},0,1,0,0\n`
-    + `Style: Closing,${fontName},${bodyFs},${ass('FFFFFF')},&H00000000,&H00000000,0,0,4,${side},${side},0,1,0,0\n\n`
+    + `Style: Closing,${fontName},${bodyFs},${ass('FFFFFF')},&H00000000,&H00000000,1,0,5,${side},${side},0,1,0,0\n\n`
     + `[Events]\nFormat: Layer, Start, End, Style, Text\n${cues.map((q) => `Dialogue: 0,${assTime(q.startMs)},${assTime(q.endMs)},${style(q)},${body(q)}`).join('\n')}\n`;
 }
 
@@ -298,6 +354,40 @@ function inked(ffmpeg, file, crop, t) {
 export const bandInked = (ffmpeg, file, size, band, t) => inked(ffmpeg, file, `${size.width}:${band.height}:0:${size.height}`, t);
 /** Whether a card (the whole frame) carries text at `t` seconds. */
 export const cardInked = (ffmpeg, file, size, band, t) => inked(ffmpeg, file, `${size.width}:${size.height + band.height}:0:0`, t);
+
+// A step's result on screen before the next caption replaces it: the screen should be still for the last
+// SETTLED_MS of each step's cue (achilles-watch looks 400 ms before the end, a viewer needs a moment more). Two frames
+// differ when more than CHANGED_SHARE of their pixels changed by more than PIXEL_DELTA grey levels: on four live
+// Pixel 7 recordings a screen change scored 22% and a still screen 0.0% (a blinking cursor or a small spinner is
+// well under 1%).
+const SETTLED_MS = 1000;
+const PIXEL_DELTA = 24;
+const CHANGED_SHARE = 0.02;
+const footageFrame = (ffmpeg, file, size, t) => spawnSync(ffmpeg, ['-v', 'error', '-ss', String(Math.max(0, t)), '-i', file, '-frames:v', '1', '-vf', `crop=${size.width}:${size.height}:0:0,scale=270:-2,format=gray`, '-f', 'rawvideo', '-'], { maxBuffer: 64 * 1024 * 1024 }).stdout ?? Buffer.alloc(0);
+/** The share of pixels that differ between two grey frames of one size (1 when either is missing). */
+export function changedShare(a, b) {
+  if (!a.length || a.length !== b.length) return 1;
+  let n = 0; for (let i = 0; i < a.length; i += 1) if (Math.abs(a[i] - b[i]) > PIXEL_DELTA) n += 1;
+  return n / a.length;
+}
+/**
+ * The steps whose screen changed in the last SETTLED_MS of their cue, on the captioned copy (constant frame rate):
+ * the frame SETTLED_MS before the cue ends against the last frame of the cue. Such a step's result reached the screen
+ * just before the next caption (or the end), so achilles-watch's frame and a viewer may still see the step before.
+ * A warning, never a failed check: a screen that animates on its own (a video, a carousel) changes too, and the
+ * watcher's verdict decides.
+ */
+function lateResults(ffmpeg, file, size, cues) {
+  const late = [];
+  for (const q of cues.filter((c) => c.kind === 'step')) {
+    const end = q.endMs / 1000 - 1 / OUT_FPS;
+    const from = Math.max(q.startMs / 1000, end - SETTLED_MS / 1000);
+    if (end - from < 0.1) continue;
+    const share = changedShare(footageFrame(ffmpeg, file, size, from), footageFrame(ffmpeg, file, size, end));
+    if (share > CHANGED_SHARE) late.push({ text: q.text, endMs: q.endMs, changedShare: Number(share.toFixed(3)) });
+  }
+  return late;
+}
 
 /** Writes the caption files for one recording. Returns the manifest. */
 export function captionRecording(recording, captions, { out, force = false, ffmpeg = ffmpegBinary(), font = process.env.ACHILLES_CAPTION_FONT || null } = {}) {
@@ -340,7 +430,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     '-map', '[v]', ...(audio ? ['-map', '[a]', '-c:a', 'aac'] : []), '-bf', '0',
     '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
     '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
-  const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, ...(holdMs ? { lastFrameHeldMs: holdMs } : {}), title: cleanText(captions.title), label: captions.label ?? 'run', cues,
+  const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, ...(holdMs ? { lastFrameHeldMs: holdMs } : {}), title: cleanText(captions.title), label: captions.label ?? 'run', closing: { expected: cleanText(captions.closing.expected), actual: cleanText(captions.closing.actual) }, cues,
     layout: { titleMs: layout.titleMs, footageStartMs: layout.footageStartMs, footageEndMs: layout.footageEndMs, closingMs: layout.closingMs, totalMs: layout.totalMs },
     band: { top: size.height, height: band.height, fontSize: band.fontSize, font: font ? resolve(font) : 'Arial (system)' }, vtt: files.vtt, mp4: null, checks: {} };
   if (dropped.length) {
@@ -373,6 +463,11 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     const blank = cues.filter((q) => !(q.kind === 'title' || q.kind === 'closing' ? cardInked : bandInked)(ffmpeg, files.mp4, size, band, (q.startMs + q.endMs) / 2000));
     manifest.checks.captionsBurned = blank.length === 0;
     if (blank.length) manifest.blankCues = blank.map((q) => `${q.startMs}-${q.endMs} ms: ${q.text.split('\n')[0]}`);
+    // each step's result still on screen at the end of its cue (a warning: see lateResults)
+    const late = lateResults(ffmpeg, files.mp4, size, cues);
+    manifest.resultsSettled = late.length === 0;
+    // kept apart from `warnings` (which name what makes the run fail): printed as warnings, never failing it
+    if (late.length) manifest.lateResults = late.map((x) => ({ ...x, warning: `${x.text.replace(/\n/g, ' / ')}: the screen changed less than ${SETTLED_MS / 1000} s before its caption ends (${Math.round(x.changedShare * 100)}% of the picture), so its result is barely on screen: hold the result before the next caption (the recipe's RESULT_MS)` }));
   }
   rmSync(tmp, { recursive: true, force: true });
   manifest.checks.everyStepShown = dropped.length === 0;
@@ -403,9 +498,9 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
   try {
     const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force'), ...(font ? { font } : {}) });
-    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
+    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}${m.resultsSettled === false ? `, results settled: false (${m.lateResults.length} step${m.lateResults.length > 1 ? 's' : ''})` : ''}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
     for (const b of m.blankCues ?? []) err(`no caption drawn: ${b} (no font found? pass --font <file.ttf>)`);
-    for (const w of m.warnings ?? []) err(`warning: ${w}`);
+    for (const w of [...(m.warnings ?? []), ...(m.lateResults ?? []).map((x) => x.warning)]) err(`warning: ${w}`);
     return m.status === 'ok' ? 0 : 1;
   } catch (e) { err(e.message); return e.exit ?? 2; }
 }

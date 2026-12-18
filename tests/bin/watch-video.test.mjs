@@ -59,6 +59,18 @@ test('a storyboard video: one look per distinct caption at the end of its step, 
   assert.deepEqual(c.points.map((p) => [p.atMs, p.caption.split('\n')[0]]), [[5600, 'Step 1: open Templates'], [7500, 'Step 2: tap Add'], [10500, 'Expected: The template is saved.']]);
 });
 
+test('a device video\'s closing card shortened on the card is watched for the text it draws (cardText), not the full text', () => {
+  const d = mkdtempSync(join(tmpdir(), 'watch-card-'));
+  writeFileSync(join(d, 'rec.captions.json'), JSON.stringify({ cues: [
+    { kind: 'step', startMs: 0, endMs: 6000, text: 'Step 1: open the app' },
+    { kind: 'closing', startMs: 6000, endMs: 18000, text: `Expected: ${'long '.repeat(40)}\nActual: done`, cardText: `Expected: ${'long '.repeat(20).trim()}…\nActual: done` },
+  ] }));
+  const caps = captionPoints(join(d, 'rec.captioned.mp4'), 18000);
+  assert.equal(caps.points.at(-1).caption, `Expected: ${'long '.repeat(20).trim()}…\nActual: done`);
+  assert.equal(caps.points.at(-1).atMs, 12000);
+  assert.equal(caps.points[0].atMs, 5600, 'a step looked at 400 ms before its end');
+});
+
 test('a video with no captions manifest cannot be watched for captions (exit 2); --help exits 0 through a symlinked bin', { skip: NO_FFMPEG, timeout: 60000 }, () => {
   const d = mkdtempSync(join(tmpdir(), 'watch-none-'));
   const v = join(d, 'plain.mp4');

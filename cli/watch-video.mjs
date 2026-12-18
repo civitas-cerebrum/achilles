@@ -80,7 +80,8 @@ export function captionPoints(video, durationMs) {
     // test holds a step's caption for its reading time before acting, as a storyboard does, so earlier in the cue the
     // screen still shows the step before)
     const at = (q) => ((q.kind ?? 'step') === 'step' ? Math.max(q.startMs, q.endMs - 400) : (q.startMs + q.endMs) / 2);
-    const points = (m.cues ?? []).map((q) => ({ atMs: Math.round(at(q)), caption: clean(q.text), kind: q.kind ?? 'step' }));
+    // a closing card shortened to what is read within its hold draws `cardText`: that is the caption to read on it
+    const points = (m.cues ?? []).map((q) => ({ atMs: Math.round(at(q)), caption: clean(q.cardText ?? q.text), kind: q.kind ?? 'step' }));
     return { source: 'achilles-caption', manifest: device, points, band: m.band ?? null };
   }
   const story = join(dir, `${name}.json`);
