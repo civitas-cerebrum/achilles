@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- **Release rules as a Claude Code hook** (`.claude/hooks/release-guard.mjs`, `.claude/settings.json`, CONTRIBUTING §"Release rules").
+  - **Why:** two rules lived only in the maintainer's head: no patch number past 9 (after `x.y.9` comes `x.(y+1).0`), and no release without the maintainer's explicit approval.
+  - **How:** a PreToolUse hook refuses a tag, `npm version`, `gh release` or a `package.json` / `plugin.json` version past patch 9, and asks the maintainer before any tag, `npm version`, `npm publish`, `gh release create|edit|upload|delete` or publish-workflow dispatch, whatever the permission mode. The same hook is in element-interactions and wasapi.
+
 ### Fixed
 
 - **`compliance-refactor` reads a refactored check as the same check where only its recording changed** (`cli/lib/compliance-refactor/extract.mjs`, `compare.mjs`).
