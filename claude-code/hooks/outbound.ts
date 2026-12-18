@@ -1,11 +1,14 @@
 import type { On } from 'claude-code'
 
 import { ATTRIBUTION, FRAMING, OUTBOUND_REF, REFS, isReport, strings, unreachableDeny, unreachableFiles } from './attribution'
-import { isDisabled, note, placeFile, who } from './context'
+import { afterContent, isDisabled, note, placeFile, who } from './context'
 import { within } from './posix'
+import { VERDICT_FORMAT, VERDICT_REF, isCommentDraft, verdictLineProblem } from './verdict-line'
 
 // The two outbound surfaces of the AI-signature rule (attribution.ts holds the detector): an
-// outbound MCP write and a report document written to disk, in an Achilles agent's loop only.
+// outbound MCP write and a report document written to disk, in an Achilles agent's loop only. The
+// ticket comment's shape rides on the report surface (verdict-line.ts holds the check): a ticket
+// comment draft that does not open with its verdict line is refused.
 
 /** A tool name that writes outward rather than reads. */
 const WRITES = /create|edit|update|save|add|comment|transition|publish|post|send|reply|upload|schedule/i
@@ -39,6 +42,11 @@ export function registerOutbound(on: On) {
     const text = [args.content, args.new_string].filter((x): x is string => typeof x === 'string').join('\n')
     if (ATTRIBUTION.test(text))
       return { deny: `achilles: an AI signature (Co-Authored-By: Claude …, Claude-Session:, "Generated with Claude Code", a claude.ai/code link) in the report ${rel} is refused: reports carry none. Remove it and write again.${REFS}` }
+    if (isCommentDraft(rel)) {
+      const landed = await afterContent($, e as never, abs)
+      const problem = 'after' in landed ? verdictLineProblem(landed.after) : undefined
+      if (problem) return { deny: `achilles: the ticket comment draft ${rel} must open with its verdict line, but ${problem}. Line 1 is ${VERDICT_FORMAT} (${VERDICT_REF}). Write it again with the verdict first.` }
+    }
     return next(e)
   }).catch(($, e, next) => next(e))
 }

@@ -12,6 +12,12 @@
   - **Effect on the audit:** 558 problems under 0.2.10 over the 31 files, 215 now; 0.2.8 found 147. What is left shows refactors that need claims (tests split, reads merged, API checks moved before the other session's page, a value now derived another way) and checks inside nested callbacks, which 0.2.8 did not compare.
   - **Known limits:** a value held in a `let` that is reassigned between checks keeps its name, so a check of it pairs only as recorded.
 
+### Changed
+
+- **A ticket comment opens with its verdict** (`skills/achilles-orchestrator/references/verify-change/reporting.md` §9c, `claude-code/hooks/verdict-line.ts`, `claude-code/hooks/outbound.ts`).
+  - **Why:** the comment put the verdict in its last section: a reader of a real device run's comment met a title, a PR and build line, three criteria, seven screenshots and the negative control before line 27 said "Pass with notes".
+  - **How:** line 1 of every ticket comment a run drafts, on web and device runs, is the verdict line alone, `✓ Passed: …`, `✓ Passed with notes: …`, `✗ Failed: …`, `⊘ Blocked: …` or `⊘ Needs context: …`, one sentence saying why and what happens next; the title, the PR and build line and the sections follow. The draft is named `docs/evidence/<ticket>/ticket-comment-draft.md`; a Write or Edit by an Achilles agent of a `ticket-comment-draft.md` report that leaves another first line is refused; a comment drafted for another ticket (new evidence on an existing defect) is named otherwise and not held to it. The "one contract" list of every human-facing surface puts the verdict first too.
+
 ## 0.2.11 — 2026-12-17
 
 ### Added

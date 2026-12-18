@@ -16,6 +16,7 @@
 //                         every mechanical rule has an achilles-spec-lint rule and fixtures
 //  16 since-labels        every "<version>+" label of the Steps API reference names the first published release
 //                         of its Steps methods (the shipped surfaces under cli/lib/spec-lint/surfaces/)
+//  18 verdict-first       the ticket comment's verdict line: reporting §9c's table and example ↔ the adapter's check
 //
 // Checks 3, 4, 7, 9 and 13 (hook manifest, role map, mandate ledger, activation
 // list, factory manifest) left with the bash hook runtime and the role kernel
@@ -34,9 +35,10 @@ import * as roleDispatchSites from './lint/role-dispatch-sites.mjs';
 import * as prose from './lint/prose.mjs';
 import * as testBaseline from './lint/test-baseline.mjs';
 import * as sinceLabels from './lint/since-labels.mjs';
+import * as verdictFirst from './lint/verdict-first.mjs';
 
 const { report, state } = makeReport();
-for (const check of [registry, links, hookRefs, docsCounts, optInSurfaces, agents, anchors, roleDispatchSites, prose, testBaseline, sinceLabels]) check.run(report);
+for (const check of [registry, links, hookRefs, docsCounts, optInSurfaces, agents, anchors, roleDispatchSites, prose, testBaseline, sinceLabels, verdictFirst]) check.run(report);
 
 if (state.failed) {
   console.error('\nlint-doc-drift: drift detected (see [FAIL] lines above).');

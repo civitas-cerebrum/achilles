@@ -41,7 +41,27 @@ The defect list is the `bug` verdicts of [`defect-audit.md`](phase-7a-defect-con
 ### Posting to the tracker
 
 The ticket comment is what the developer, the PM, and the next QA engineer will read. Keep it
-**brief**: four sections, nothing else:
+**brief**: the verdict line, then four sections, nothing else.
+
+**The verdict comes first.** Line 1 of every ticket comment a run drafts (pass, fail, blocked or
+needs context; web or device) is the verdict line, alone, followed by a blank line:
+
+| Outcome | Line 1 |
+|---|---|
+| pass | `✓ Passed: <one sentence>` |
+| pass with caveats, notes or pre-existing defects | `✓ Passed with notes: <one sentence>` |
+| fail | `✗ Failed: <one sentence>` |
+| blocked (the run could not reach a verdict) | `⊘ Blocked: <one sentence>` |
+| needs context (a question only the owner can answer) | `⊘ Needs context: <one sentence>` |
+
+The sentence says why and what happens next ("ready to merge", "needs fixes before merge: …", "waiting
+on …"). Nothing comes before it: the title, the PR and build line and every section follow it. The
+Verdict section below holds the recommendation and the caveats in full; it does not restate line 1.
+The doc-writer writes the draft to `docs/evidence/<ticket>/ticket-comment-draft.md` and the hand-back
+carries that text, which is what gets posted. The harness refuses a draft whose first line is not a
+verdict line ([`docs/harness/claude-code.md`](../../../../docs/harness/claude-code.md), hook 6).
+
+The four sections, after the verdict line:
 
 1. **What was tested**: one or two sentences per AC: what was verified, on which viewports/browsers.
 2. **Evidence**: screenshots uploaded and embedded **inline** in the comment body (not as
@@ -61,6 +81,8 @@ the detail: that is what they are for.
 **Example shape:**
 
 ```
+✓ Passed: all three ACs pass on Desktop and Mobile with no defects found; ready to merge.
+
 ## QA: PEDX-XXXXX
 
 **PR:** [#1234](https://github.com/org/repo/pull/1234) | **Date:** 2026-08-20
@@ -80,7 +102,7 @@ confirming the tests discriminate the fix.
 
 ### Verdict
 
-✅ **All ACs pass.** No defects found. Ready to merge.
+All ACs pass. No defects found. Ready to merge.
 ```
 
 **Upload then embed.** Use the tracker's upload API (`prepare_attachment_upload` → PUT →
@@ -93,12 +115,13 @@ The format above is not tracker-specific. It is the report contract, and it bind
 this run writes for a human reader**: the ticket comment AND the description of any pull request
 the run opens (durable tests committed via §8d, or a sign-off summary posted on the dev's PR):
 
+- **Verdict**, first: the verdict line above (pass / fail / blocked / needs context, with a one-line
+  justification), before anything else.
 - **What was tested**: the scenarios and behaviours covered. Never HOW: no methodology
   narration, no step-by-step process, no framework mechanics.
 - **Findings**: defects or confirmations, one line each, separated from AC verdicts per
   §9c above.
 - **Evidence**: screenshots / recordings linked or attached.
-- **Verdict**: pass / fail / blocked, with a one-line justification.
 
 **Brevity is a hard requirement, not a style preference.** If a section can be a bullet, it is a
 bullet. Anything about *how* the testing was performed is omitted, the reader is deciding

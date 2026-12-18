@@ -48,7 +48,7 @@ Cost: one three-criteria ticket is roughly six full suite runs and twenty or mor
    - **8c Score** ([phase-8c-8e](../references/verify-change/phase-8c-8e-scoring-and-commit.md)): one more reviewer (`probe-rigour`) scores the testing itself 0–3 on six axes with the blocking floor; a 0 anywhere or a total ≤ 12 blocks sign-off.
    - **8d Commit or discard**: CX/revenue impact proposes; the user confirms through `NEEDS_CONTEXT`; discard into the bundle is the default.
    - **8e Verify note** ([`verification-record.md`](../references/verification-record.md)): a reviewer that neither wrote nor reviewed the tests (the `probe-rigour` reviewer, in the same dispatch as 8c) records stable = N greens in the reporter history + a can-fail proof per family in `docs/evidence/<ticket>/verify.md`.
-9. **Report** ([reporting](../references/verify-change/reporting.md)): the compliance sweep over the tests that back the verdict, the brief tracker comment (what was tested, inline screenshots, negative-control result, verdict; drafted by a doc-writer, posted with `gh` for a GitHub issue or PR, otherwise carried in the hand-back for the main session to post), then one more reviewer (`probe-verdict`, Mode 4) attacks the claims in the report itself.
+9. **Report** ([reporting](../references/verify-change/reporting.md)): the compliance sweep over the tests that back the verdict, the brief tracker comment (the verdict line first, then what was tested, inline screenshots and the negative-control result; drafted by a doc-writer, posted with `gh` for a GitHub issue or PR, otherwise carried in the hand-back for the main session to post), then one more reviewer (`probe-verdict`, Mode 4) attacks the claims in the report itself.
 
 ## Re-verification rounds
 
