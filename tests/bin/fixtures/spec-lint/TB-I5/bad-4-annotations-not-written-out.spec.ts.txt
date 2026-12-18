@@ -1,0 +1,21 @@
+// spec-lint fixture: annotations held in a variable or built by a call cannot be read from the spec; the finding
+// says so instead of "no step annotation"
+import { test } from './fixtures/base';
+
+const SCENARIO = [
+  { type: 'step', description: 'Open the orders page' },
+  { type: 'expected', description: 'The latest order is listed first' },
+];
+const scenario = (what: string) => [{ type: 'step', description: what }];
+
+test('TCOR-000430 · the latest order is listed first', {
+  annotation: SCENARIO, // EXPECT TB-I5/advisory
+}, async ({ steps }) => {
+  await steps.verifyPresence('latestOrder', 'OrdersPage');
+});
+
+test('TCOR-000431 · an order opens from the list', {
+  annotation: [...scenario('Open the first order on the orders page')], // EXPECT TB-I5/advisory
+}, async ({ steps }) => {
+  await steps.verifyPresence('orderDetail', 'OrdersPage');
+});

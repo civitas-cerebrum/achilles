@@ -17,7 +17,7 @@ export const RULES = [
   { id: 'TB-I2', title: 'id used twice in the suite, or missing from the id index', severity: 'blocking', appliesTo: ['spec'], do: 'Give the new case a fresh id and list it in the id index (`achilles-spec-lint --id-index` regenerates it).' },
   { id: 'TB-I3', title: 'title or tags differ from the scenario block', severity: 'blocking', appliesTo: ['spec'], do: "Title the test '<ID> · <the block's title>' and give it the block's Type tags (the `tag` option preferred)." },
   { id: 'TB-I4', title: 'expected-red test without a resolvable defect pointer', severity: 'blocking', appliesTo: ['spec'], do: 'Add `// defect: <path#anchor | KEY-n | TICKET-Dn>` to the comment block directly above the test (or its @known-defect describe), pointing at a record that exists.' },
-  { id: 'TB-I5', title: 'test without its scenario in plain language', severity: 'advisory', appliesTo: ['spec'], do: "Give the test's details an `annotation` list: one `{ type: 'step', description: '<what the tester does or checks>' }` per step, in order, and one `{ type: 'expected', description: '<what the user sees when it works>' }`; string literals, in user language (no selectors, element keys, code or waits)." },
+  { id: 'TB-I5', title: 'test without its scenario in plain language', severity: 'advisory', appliesTo: ['spec'], do: "Give the test's details an `annotation` list: one `{ type: 'step', description: '<what the tester does or checks>' }` per step, in order, and one `{ type: 'expected', description: '<what the user sees when it works>' }`; written out in the details, as string literals, in user language (no selectors, element keys, code, or waits in a step)." },
 ];
 
 /** Code in a scenario sentence: element keys and identifiers in camelCase, calls, arrows, the Steps API. */
@@ -27,19 +27,33 @@ const CODE_IN_TEXT = [
   { re: /\b[a-z]{2,}(?:[A-Z][a-z0-9]+)+\b/, what: 'an identifier or element key in camelCase' },
 ];
 
-/** What makes a scenario sentence other than user language: the scenario block's step rules plus code. */
-export function plainLanguageProblems(text) {
+/**
+ * The step rules a scenario block applies to its Steps only (scenario-lint): a "[" and a fixed wait or duration. An
+ * expected result is not held to them, as a block's Expected is not: "the code expires after 30 s" and "the list
+ * reads []" are observations, and the block's Expected becomes the `expected` annotation word for word.
+ */
+const STEPS_ONLY = new Set(STEP_FORBIDDEN.filter((p) => p.re.source === '\\[' || /fixed wait/.test(p.what)));
+
+/**
+ * What makes a scenario sentence other than user language: for a step, the scenario block's step rules plus code;
+ * for an expected result, selectors, locators and code.
+ */
+export function plainLanguageProblems(text, type = 'step') {
   // UI copy in double quotes ("Save", “Resend in 30 s”) is the app's own words and is not judged
   const bare = String(text).replace(/"[^"]*"|“[^”]*”/g, '""');
-  return [...STEP_FORBIDDEN, ...CODE_IN_TEXT].filter((p) => p.re.test(bare)).map((p) => p.what);
+  const rules = type === 'expected' ? STEP_FORBIDDEN.filter((p) => !STEPS_ONLY.has(p)) : STEP_FORBIDDEN;
+  return [...rules, ...CODE_IN_TEXT].filter((p) => p.re.test(bare)).map((p) => p.what);
 }
 
 /**
  * The scenario annotations of a test's details object, in order: [{ type, text | null, line }]. `text` is null when
- * the description is not a literal. Null when the test has no details object or no `annotation` property.
+ * the description is not a literal. An annotation list, entry or type the spec does not write out (a variable, a
+ * spread, a call) is an entry `{ type: null, text: null, line }`: a reader of the spec cannot tell what it holds.
+ * Null when the test has no details object or no `annotation` property.
  */
 export function scenarioAnnotations(call) {
   let found = null;
+  const opaque = (n) => found.push({ type: null, text: null, line: n.loc.start.line });
   for (const a of call.arguments.slice(1)) {
     const o = unwrap(a);
     if (!o || o.type !== 'ObjectExpression') continue;
@@ -47,15 +61,18 @@ export function scenarioAnnotations(call) {
       if (pr.type !== 'ObjectProperty' || propKey(pr) !== 'annotation') continue;
       const v = unwrap(pr.value);
       found ||= [];
+      if (v.type !== 'ArrayExpression' && v.type !== 'ObjectExpression') { opaque(v); continue; }
       for (const e of v.type === 'ArrayExpression' ? v.elements : [v]) {
         const x = e && unwrap(e);
-        if (!x || x.type !== 'ObjectExpression') continue;
-        let type = null, desc;
+        if (!x) continue;
+        if (x.type !== 'ObjectExpression') { opaque(x); continue; }
+        let type = null, desc, typed = false;
         for (const q of x.properties) {
           if (q.type !== 'ObjectProperty') continue;
-          if (propKey(q) === 'type' && isStr(unwrap(q.value))) type = strValue(unwrap(q.value));
+          if (propKey(q) === 'type') { typed = true; if (isStr(unwrap(q.value))) type = strValue(unwrap(q.value)); }
           if (propKey(q) === 'description') desc = unwrap(q.value);
         }
+        if (typed && type === null) { opaque(x); continue; }
         if (type !== 'step' && type !== 'expected') continue;
         const text = !desc ? '' : isStr(desc) ? strValue(desc) : desc.type === 'TemplateLiteral' && !desc.expressions.length ? desc.quasis[0].value.cooked : null;
         found.push({ type, text, line: x.loc.start.line });
@@ -243,9 +260,15 @@ export function visitors(project) {
     for (const t of declarations(file).tests) {
       const tt = file.testsByNode.get(t.call);
       const test = tt ? { title: tt.title, id: tt.id, line: tt.line } : null;
-      const anns = scenarioAnnotations(t.call) || [];
+      const all = scenarioAnnotations(t.call) || [];
+      const unread = all.filter((a) => a.type === null);
+      const anns = all.filter((a) => a.type !== null);
       const stepsOf = anns.filter((a) => a.type === 'step');
       const expected = anns.filter((a) => a.type === 'expected');
+      if (unread.length && (!stepsOf.length || !expected.length)) {
+        push(file, 'TB-I5', unread[0].line, 'the annotations are not written out in the test\'s details (a variable, a spread or a call), so a reader of the spec cannot see its steps and expected result', { severity: 'advisory', test });
+        continue;
+      }
       const missing = [];
       if (!stepsOf.length) missing.push("no `step` annotation (one per step, in order)");
       if (!expected.length) missing.push("no `expected` annotation");
@@ -253,7 +276,7 @@ export function visitors(project) {
       for (const a of anns) {
         if (a.text === null) { push(file, 'TB-I5', a.line, `the ${a.type} description is not a string literal, so a reader of the spec cannot see it`, { severity: 'advisory', test }); continue; }
         if (!a.text.trim()) { push(file, 'TB-I5', a.line, `an empty ${a.type} description`, { severity: 'advisory', test }); continue; }
-        const problems = plainLanguageProblems(a.text);
+        const problems = plainLanguageProblems(a.text, a.type);
         if (problems.length) push(file, 'TB-I5', a.line, `the ${a.type} "${a.text.slice(0, 60)}" is not user language: it holds ${problems.join(', ')}`, { severity: 'advisory', test });
       }
     }
