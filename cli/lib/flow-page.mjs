@@ -86,7 +86,7 @@ body.carded #card{display:flex;position:fixed;inset:0;z-index:20;background:#0a0
 #card .k{font-size:20px;color:#8a8a96;margin:0 0 12px}
 #card h2{font-size:42px;line-height:1.15;margin:0 0 16px}
 #card p{font-size:21px;color:#c9c9d3;margin:0 0 10px}
-#card .v{font-weight:700}#card .v.bad{color:#fb7185}#card .v.ok{color:#34d399}
+#card .v{font-weight:700}#card .v.bad{color:#fb7185}#card .v.ok{color:#34d399}#card .v.none{color:#d1d5db}
 #card .ea{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 18px;margin-top:10px;font-size:21px}
 #card .ea b{color:#8a8a96;font-weight:600;text-transform:uppercase;font-size:15px;letter-spacing:.08em;padding-top:5px}
 `;
@@ -166,7 +166,7 @@ const B = beats(T);
 function card(b) {
   if (b.kind === 'title') { const tc = titleCard(T); return '<p class="k">' + esc(tc.kicker) + '</p><h2>' + esc(tc.title) + '</h2><p>' + esc(tc.sub) + '</p>'; }
   const cl = closing(T);
-  return '<p class="k">Verdict</p><h2 class="v ' + (cl.failed ? 'bad' : 'ok') + '">' + esc(cl.verdict) + '</h2><div class="ea"><b>Expected</b><span>' + esc(cl.expected) + '</span><b>Actual</b><span>' + esc(cl.actual) + '</span></div>';
+  return '<p class="k">Verdict</p><h2 class="v ' + (cl.outcome === 'failed' ? 'bad' : cl.outcome === 'passed' ? 'ok' : 'none') + '">' + esc(cl.verdict) + '</h2><div class="ea"><b>Expected</b><span>' + esc(cl.expected) + '</span><b>Actual</b><span>' + esc(cl.actual) + '</span></div>';
 }
 /** Video mode: show beat n (0 = the title card). */
 function beat(n) {
@@ -182,8 +182,8 @@ $('play').onclick = () => {
   const step = () => { beat(n); timer = setTimeout(() => { n++; if (n < B.length) step(); else { document.body.classList.remove('video', 'carded'); $('cap').textContent = ''; show(); } }, B[n].ms); };
   step();
 };
-$('badge').textContent = S.failed ? '✗ Failed · ' + S.failedChecks + ' of ' + S.checks + ' checks' : '✓ Passed · ' + S.checks + ' checks';
-$('badge').className = 'pill ' + (S.failed ? 'bad' : 'ok');
+$('badge').textContent = closing(T).verdict.split(';')[0];
+$('badge').className = 'pill ' + ({ failed: 'bad', passed: 'ok' }[closing(T).outcome] || '');
 // #video: the page opens on the title card, so the very first frame of a recording is the title card.
 show();
 if (location.hash === '#video') { document.body.classList.add('video'); beat(0); }

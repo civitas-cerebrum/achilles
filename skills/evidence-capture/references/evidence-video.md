@@ -72,7 +72,9 @@ example without ffmpeg). `video: skipped` without an opt-out is the same gap.
 Every evidence video ends on a closing card that says first, in large type, whether the run passed: a reader must
 never have to compare Expected and Actual to find out. This holds for every kind of evidence video Achilles makes or
 accepts: an evidence-capture bundle's `video.mp4`, a verify-change evidence run, a device recording, a reproducer's
-defect video, and any recording made outside a spec (an `adb shell screenrecord` capture, a `playwright-cli` video).
+defect video, an API-only verdict's flow video (`achilles-flow`: `flow.json` records `closing.verdict` as passed,
+failed, skipped or blocked; a transcript has no expected status, so never reproduced), and any recording made outside a
+spec (an `adb shell screenrecord` capture, a `playwright-cli` video).
 
 | Verdict (`closing.verdict`) | On the card | When |
 |---|---|---|
@@ -226,7 +228,7 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   `screenMatches`, `note`. Never from the caption list alone.
 - **`--check` fails** when a frame has no verdict, any answer is false, the caption as read differs from the
   expected one, or the video changed after its frames were taken; and when the video ends on no closing card, its
-  closing card states no run verdict, or the closing card's `captionAsRead` does not carry the verdict's words; and
+  closing card states no run verdict, or the closing card's `captionAsRead` does not open with the verdict's words; and
   when the video's captions are not in its picture: it carries a subtitle track, or its achilles-caption manifest
   does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough). Six
   PAYEX-3357 "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed

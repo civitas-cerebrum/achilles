@@ -198,24 +198,49 @@ export function titleCard(t) {
   };
 }
 
-/** The closing card: the verdict, then expected against actual. */
+/**
+ * The run's verdict in the words every evidence video's closing card uses (cli/lib/verdict.mjs VERDICTS; this module
+ * has no imports, so the mapping is kept here and a test holds the two together): a failed check, or a failed or
+ * timed-out test, fails; a skipped test is skipped; an interrupted one is blocked; otherwise passed. A transcript
+ * records no expectedStatus, so a test.fail() sentinel cannot be told apart here (never reproduced/not-reproduced).
+ */
+export function outcome(t) {
+  const s = summary(t);
+  if (s.failedChecks > 0) return 'failed';
+  if (t.test.status === 'skipped') return 'skipped';
+  if (t.test.status === 'interrupted') return 'blocked';
+  return s.testFailed ? 'failed' : 'passed';
+}
+
+/**
+ * The closing card: the verdict first (`verdict` is its line, opening with the verdict's words, `outcome` the verdict
+ * itself), then expected against actual.
+ */
 export function closing(t) {
   const s = summary(t);
+  const result = outcome(t);
   if (s.firstFail) {
     const { call, check } = s.firstFail;
     const n = t.calls.indexOf(call) + 1;
     const where = check.kind === 'status' ? 'status' : check.kind === 'header' ? `header ${check.path}` : check.path;
     return {
       verdict: `✗ Failed · ${s.failedChecks} of ${s.checks} check${s.checks === 1 ? '' : 's'}`,
+      outcome: result,
       failed: true,
       expected: `Step ${n} (${call.request.method} ${call.request.path}, ${actorOf(call)}): ${where} = ${fmt(check.expected)}${/\*/.test(check.path) ? ' for every element' : ''}.`,
       actual: `${check.failAt || where} = ${fmt(check.actual)}${check.message && !/^Expected/.test(check.message) ? ` (${check.message})` : ''}.`,
     };
   }
-  if (s.testFailed) {
-    return { verdict: `✗ ${t.test.status === 'timedOut' ? 'Timed out' : 'Failed'} · every recorded check held`, failed: true, expected: `All ${s.checks} recorded checks hold and the test passes.`, actual: `The test ended ${t.test.status} outside the recorded API checks.` };
+  if (result === 'blocked') {
+    return { verdict: '⊘ Blocked · the run was interrupted; every recorded check held', outcome: result, failed: false, expected: `All ${s.checks} recorded checks hold and the test passes.`, actual: 'The run was interrupted before the test finished.' };
   }
-  return { verdict: `✓ Passed · ${s.checks} check${s.checks === 1 ? '' : 's'}`, failed: false, expected: `All ${s.checks} checks on ${s.calls} call${s.calls === 1 ? '' : 's'} hold.`, actual: `All ${s.checks} held.` };
+  if (s.testFailed) {
+    return { verdict: `✗ Failed · ${t.test.status === 'timedOut' ? 'timed out; ' : ''}every recorded check held`, outcome: result, failed: true, expected: `All ${s.checks} recorded checks hold and the test passes.`, actual: `The test ended ${t.test.status} outside the recorded API checks.` };
+  }
+  if (result === 'skipped') {
+    return { verdict: `⊘ Skipped · ${s.checks} check${s.checks === 1 ? '' : 's'} recorded`, outcome: result, failed: false, expected: 'The test runs and its checks hold.', actual: 'The test was skipped.' };
+  }
+  return { verdict: `✓ Passed · ${s.checks} check${s.checks === 1 ? '' : 's'}`, outcome: result, failed: false, expected: `All ${s.checks} checks on ${s.calls} call${s.calls === 1 ? '' : 's'} hold.`, actual: `All ${s.checks} held.` };
 }
 
 /** How long a text needs on screen: 400 ms plus 300 ms a word, never under `min`. */

@@ -455,6 +455,39 @@ test('a sign-off whose bundle video ends on a closing card with no verdict is re
   expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('closing.verdict "ok" in recording.captions.json is not one of')
 })
 
+// An API-only verdict carries achilles-flow's video: `achilles-flow <transcript> --out <bundle>/flow --all` writes
+// flow/flow.mp4 and flow/flow.json, and the bundle keeps the copies video.mp4 and video.json
+// (skills/evidence-capture/SKILL.md, Phase 4). Both MP4s are checked, each against its own manifest.
+test('an API-only bundle (achilles-flow video) signs off when flow.json records closing.verdict; an older flow.json is refused', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await review($, h, orchestrator, { ticket: 'ABC-1', ...GREEN })
+  const dir = 'abc-1-api-flow-20260812-150715'
+  bundle(h, dir)
+  const flow = (closing: Record<string, unknown>) => JSON.stringify({ schema: 'achilles/flow-video@1', verdict: 'failed', closing, beats: [] })
+  const now = flow({ verdict: 'failed', headline: '✗ Failed · 1 of 10 checks', expected: 'e', actual: 'a' })
+  h.write(`${EVI}/${dir}/video.json`, now)
+  h.write(`${EVI}/${dir}/flow/flow.mp4`, 'mp4')
+  h.write(`${EVI}/${dir}/flow/flow.json`, now)
+  h.write(`${EVI}/${dir}/flow/flow.html`, '<html>')
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
+  // a passed flow signs off as well
+  const passed = flow({ verdict: 'passed', headline: '✓ Passed · 3 checks', expected: 'e', actual: 'a' })
+  h.write(`${EVI}/${dir}/video.json`, passed)
+  h.write(`${EVI}/${dir}/flow/flow.json`, passed)
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
+  // a flow.json written before closing.verdict was recorded in verdict.mjs's words: the card's line is no verdict
+  const old = flow({ verdict: '✗ Failed · 1 of 10 checks', failed: true, expected: 'e', actual: 'a' })
+  h.write(`${EVI}/${dir}/flow/flow.json`, old)
+  const refused = (await $.tool.call(tracker(orchestrator, 'Done') as never)).deny
+  expect(refused).toContain('flow/flow.mp4: closing.verdict "✗ Failed · 1 of 10 checks" in flow.json is not one of passed, failed')
+  // the bundle's copy without its manifest: video.json is what the hook reads for video.mp4
+  h.write(`${EVI}/${dir}/flow/flow.json`, passed)
+  h.files.delete(`${EVI}/${dir}/video.json`)
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('video.mp4 has no manifest beside it (video.json)')
+})
+
 test('the opt-out line in a reproducer brief counts as the opt-out', async ($, on) => {
   const h = engine(on)
   mock.session(on)

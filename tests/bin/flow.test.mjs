@@ -9,7 +9,8 @@ import pixelmatch from 'pixelmatch';
 
 import { envSecrets, findTranscripts, loadTranscript, masker, outputDirs, validateTranscript } from '../../cli/flow.mjs';
 import { ffmpegBinary } from '../../cli/evidence-video.mjs';
-import { beats, callState, caption, closing, focusIndex, marks, mermaid, renderJson, summary } from '../../cli/lib/flow-model.mjs';
+import { beats, callState, caption, closing, focusIndex, marks, mermaid, outcome, renderJson, summary } from '../../cli/lib/flow-model.mjs';
+import { VERDICTS, verdictLine } from '../../cli/lib/verdict.mjs';
 import { pageHtml } from '../../cli/lib/flow-page.mjs';
 
 // Invented data only: the schema's fixtures (a payslips flow and an orders flow with a dropped connection).
@@ -204,6 +205,33 @@ test('captions come from method, path, actor, status and checks; failing beats h
   assert.match(closing({ ...o, test: { ...o.test, status: 'timedOut' } }).actual, /ended timedOut outside the recorded API checks/);
 });
 
+// Every evidence video's closing card states the run's verdict first, and its manifest records it as closing.verdict
+// in cli/lib/verdict.mjs's words: the sign-off hook refuses a bundle video without one and achilles-watch checks that
+// the card is read from it. flow-model has no imports (it runs in the page too), so this test holds the two together.
+test('the closing card opens with the verdict in the words every evidence video uses; outcome is one of verdict.mjs VERDICTS', () => {
+  const t = read(PAYSLIPS); const o = read(ORDERS);
+  const at = (x, status) => ({ ...x, test: { ...x.test, status } });
+  const cases = [
+    [t, 'failed', 'failed'], // a failed check
+    [at(t, 'passed'), 'failed', 'failed'], // a failed check fails the run whatever the status says
+    [o, 'passed', 'passed'],
+    [at(o, 'timedOut'), 'failed', 'failed'],
+    [at(o, 'failed'), 'failed', 'failed'],
+    [at(o, 'skipped'), 'skipped', 'skipped'],
+    [at(o, 'interrupted'), 'blocked', 'blocked'],
+  ];
+  for (const [x, status, want] of cases) {
+    const c = closing(x);
+    assert.equal(outcome(x), want, `${x.test.status}: ${want}`);
+    assert.equal(c.outcome, want);
+    assert.ok(VERDICTS.includes(c.outcome));
+    // the card's verdict line opens with the verdict's words (a skipped run never reads "Passed")
+    const first = c.verdict.replace(/^[^\p{L}]+/u, '').split(' · ')[0].toUpperCase();
+    assert.equal(first, verdictLine(want).words, `${x.test.status}: "${c.verdict}"`);
+    assert.equal(c.failed, want === 'failed', status);
+  }
+});
+
 test('a failing beat holds at least the longest other beat plus 1.5 s, even when a later passing caption is longer', () => {
   const t = read(PAYSLIPS);
   // A short failing call early, then a passing call with a long caption (a long path).
@@ -300,6 +328,11 @@ test('--all: flow.png of the failing call, and flow.mp4 whose first frame is the
   assert.deepEqual(readdirSync(out).sort(), ['flow.html', 'flow.json', 'flow.mmd', 'flow.mp4', 'flow.png']);
   const m = read(join(out, 'flow.json'));
   assert.equal(m.verdict, 'failed');
+  // the closing card's verdict, as every evidence video's manifest records it, and the card's line beside it
+  assert.equal(m.closing.verdict, 'failed');
+  assert.equal(m.closing.verdict, m.verdict, 'one verdict: the top-level one is the card\'s');
+  assert.equal(m.closing.headline, '✗ Failed · 1 of 10 checks');
+  assert.match(m.beats.at(-1).caption, /^✗ Failed · 1 of 10 checks\. Expected: /);
   assert.deepEqual(m.video.problems, []);
   assert.equal(m.video.codec, 'h264');
   assert.equal(m.video.width, 1280);

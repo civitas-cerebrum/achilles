@@ -29,7 +29,7 @@
 // then runs --check. --check fails (exit 1) when a frame has no verdict, any answer is false, the caption as
 // read differs from the expected caption, or the video changed since its frames were taken; and when the closing
 // card states no run verdict ("✓ PASSED", "✗ FAILED", ...: the manifest's closing.verdict), or the watcher's
-// captionAsRead for the closing card does not carry the verdict's words (the reader must see it, not infer it).
+// captionAsRead for the closing card does not open with the verdict's words (the reader must see it, not infer it).
 //
 // WHERE THE CAPTIONS COME FROM: a device video's <base>.captions.json (achilles-caption: cues with their
 // times), a storyboard video's <name>.json (achilles-video: the steps' start times and the closing), or an API
@@ -97,8 +97,8 @@ export function captionPoints(video, durationMs) {
       // title card, one per API call, the closing card), each unchanged for its time, so the middle of a beat shows it
       const kind = { title: 'title', call: 'step', closing: 'closing' };
       const points = m.beats.filter((b) => b.caption && Number.isFinite(b.atMs) && Number.isFinite(b.durationMs))
-        .map((b) => ({ atMs: Math.round(b.atMs + b.durationMs / 2), caption: clean(b.caption), kind: kind[b.kind] ?? 'step' }));
-      return { source: 'achilles-flow', manifest: story, points };
+        .map((b) => ({ atMs: Math.round(b.atMs + b.durationMs / 2), caption: clean(b.caption), kind: kind[b.kind] ?? 'step', ...(b.kind === 'closing' ? { verdict: m.closing?.verdict ?? null } : {}) }));
+      return { source: 'achilles-flow', manifest: story, points, verdictProblem: manifestVerdictProblem(m, basename(story)) };
     }
     if (Array.isArray(m.steps) && m.video) {
       // each distinct caption: looked at at the end of its step, once the action ran and settled (the player shows a
@@ -191,6 +191,16 @@ export function readSimilarity(read, expected) {
 }
 export const READ_MIN = 0.8;
 
+/**
+ * Whether a closing card as read opens with the verdict's words (a "Verdict" label before it aside): the card states the
+ * verdict first, so the words found later, in an Actual that says "login failed" or a word like "bypassed", are not it.
+ */
+export function readsVerdictFirst(read, verdictWords) {
+  const r = words(read); const v = words(verdictWords);
+  const from = r[0] === 'verdict' ? 1 : 0;
+  return v.length > 0 && v.every((w, i) => r[from + i] === w);
+}
+
 /** Checks a filled watch file. Returns a list of problems (empty: watched, every caption visible and matching). */
 export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f) : null) } = {}) {
   const out = [];
@@ -207,7 +217,7 @@ export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f)
     const v = verdictLine(f.verdict);
     if (!v) { out.push(`frame ${f.n} (the closing card): it states no verdict, so its reader cannot tell whether the run passed or failed${watch.verdictProblem ? `: ${watch.verdictProblem}` : '; caption the recording again with closing.verdict (achilles-caption) or record the storyboard again (achilles-video)'}`); continue; }
     const read = f.seen?.captionAsRead;
-    if (typeof read === 'string' && read.trim() && !words(read).join(' ').includes(words(v.words).join(' '))) out.push(`frame ${f.n} (the closing card): the caption as read does not carry the verdict "${v.words}": read the verdict line on the card, or say in seen.note that it is not there`);
+    if (typeof read === 'string' && read.trim() && !readsVerdictFirst(read, v.words)) out.push(`frame ${f.n} (the closing card): the caption as read does not open with the verdict "${v.words}": read the card from its first line, the verdict, or say in seen.note that it is not there`);
   }
   for (const f of watch.frames) {
     const at = `frame ${f.n} (${f.atMs} ms, "${String(f.caption).split('\n').at(-1).slice(0, 60)}")`;

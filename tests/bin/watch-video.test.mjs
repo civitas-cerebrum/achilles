@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { captionPoints, checkWatch, readSimilarity, READ_MIN } from '../../cli/watch-video.mjs';
+import { captionPoints, checkWatch, readSimilarity, readsVerdictFirst, READ_MIN } from '../../cli/watch-video.mjs';
 
 const CLI = new URL('../../cli/watch-video.mjs', import.meta.url).pathname;
 const CAPTION = new URL('../../cli/caption-track.mjs', import.meta.url).pathname;
@@ -61,12 +61,20 @@ test('checkWatch: a closing card without a verdict, a watcher who did not read t
   // is checked on its own
   const card = '✗ FAILED\nExpected: PayPal is offered as a payment method at checkout.\nActual: PayPal is not listed among the payment methods at checkout.';
   const skipped = check([step, closing({ caption: card, verdict: 'failed', seen: clean({ caption: card.replace('✗ FAILED\n', '') }) })]);
-  assert.match(skipped.join('\n'), /frame 2 \(the closing card\): the caption as read does not carry the verdict "FAILED"/);
+  assert.match(skipped.join('\n'), /frame 2 \(the closing card\): the caption as read does not open with the verdict "FAILED"/);
   assert.deepEqual(check([step, closing({ caption: card, verdict: 'failed', seen: clean({ caption: card }) })]), []);
   // a DEFECT REPRODUCED card read as such passes; read as REPRODUCED alone it does not
   const repro = '✗ DEFECT REPRODUCED\nExpected: a\nActual: b';
   assert.deepEqual(check([step, closing({ caption: repro, verdict: 'reproduced', seen: clean({ caption: repro }) })]), []);
-  assert.match(check([step, closing({ caption: repro, verdict: 'reproduced', seen: clean({ caption: 'REPRODUCED Expected: a Actual: b' }) })]).join('\n'), /does not carry the verdict "DEFECT REPRODUCED"/);
+  assert.match(check([step, closing({ caption: repro, verdict: 'reproduced', seen: clean({ caption: 'REPRODUCED Expected: a Actual: b' }) })]).join('\n'), /does not open with the verdict "DEFECT REPRODUCED"/);
+  // the verdict's words found later in the reading are not the verdict line: an Actual that says "failed", a word
+  // that holds "passed"; a "Verdict" label before the line is read past (achilles-flow's card has one)
+  const failCard = '✗ FAILED\nExpected: the report is saved.\nActual: the save failed with a 500.';
+  assert.match(check([step, closing({ caption: failCard, verdict: 'failed', seen: clean({ caption: failCard.replace('✗ FAILED\n', '') }) })]).join('\n'), /does not open with the verdict "FAILED"/);
+  assert.match(check([step, closing({ caption: 'x', verdict: 'passed', seen: clean({ caption: 'Expected: a. Actual: the guard was bypassed' }) })]).join('\n'), /does not open with the verdict "PASSED"/);
+  assert.equal(readsVerdictFirst('Verdict ✗ Failed · 1 of 10 checks Expected …', 'FAILED'), true);
+  assert.equal(readsVerdictFirst('✓ NOT REPRODUCED Expected: a', 'NOT REPRODUCED'), true);
+  assert.equal(readsVerdictFirst('Expected: a Actual: login failed', 'FAILED'), false);
   // a video that ends on no closing card
   assert.match(check([step]).join('\n'), /no closing card was watched/);
 });
@@ -203,7 +211,7 @@ test('a "captioned" video whose captions are only a subtitle track, or whose man
 // video.json): it is watched like every other evidence video, one frame per beat, in the middle of the beat.
 const flowManifest = (d) => ({
   schema: 'achilles/flow-video@1', title: 'employee is refused another employee\'s payslips', verdict: 'failed',
-  closing: { verdict: '✗ Failed · 1 of 2 checks', failed: true, expected: 'Step 2: status = 403.', actual: 'status = 200.' },
+  closing: { verdict: 'failed', headline: '✗ Failed · 1 of 2 checks', expected: 'Step 2: status = 403.', actual: 'status = 200.' },
   beats: [
     { n: 0, kind: 'title', caption: 'employee is refused another employee\'s payslips', atMs: 0, durationMs: 3500 },
     { n: 1, kind: 'call', callId: 'c1', state: 'pass', caption: 'Step 1: Manager sends POST /auth/token → 200 OK. ✓ status 200.', atMs: 3500, durationMs: 4000 },
@@ -220,6 +228,12 @@ test('an API flow video (achilles-flow): one look per beat, in its middle, from 
   assert.equal(c.source, 'achilles-flow');
   assert.deepEqual(c.points.map((p) => [p.atMs, p.kind]), [[1750, 'title'], [5500, 'step'], [10500, 'step'], [15750, 'closing']]);
   assert.match(c.points[3].caption, /^✗ Failed · 1 of 2 checks\. Expected: /);
+  assert.equal(c.points[3].verdict, 'failed', 'the closing card\'s verdict, from closing.verdict');
+  assert.equal(c.verdictProblem, null);
+  // a flow.json from before closing.verdict was recorded in these words: its card's line is no verdict to the checks
+  const old = flowManifest(d); old.closing = { verdict: '✗ Failed · 1 of 2 checks', failed: true, expected: 'e', actual: 'a' };
+  writeFileSync(join(d, 'flow.json'), JSON.stringify(old));
+  assert.match(captionPoints(join(d, 'flow.mp4'), 18000).verdictProblem, /closing\.verdict "✗ Failed · 1 of 2 checks" is not one of passed, failed/);
   // the bundle's copy: video.mp4 with flow.json copied to video.json
   writeFileSync(join(d, 'video.json'), JSON.stringify(flowManifest(d)));
   assert.equal(captionPoints(join(d, 'video.mp4'), 18000).source, 'achilles-flow');
