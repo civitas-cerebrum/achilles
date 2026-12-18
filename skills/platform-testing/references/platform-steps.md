@@ -276,7 +276,8 @@ rawText(): Promise<string>;                               // the text without tr
 The screen recording of a device test is captioned from the steps' start times
 ([`../../evidence-capture/references/evidence-video.md`](../../evidence-capture/references/evidence-video.md)
 §"Device recordings"). A fixture extension records each test, gives it a `caption(text)` to call at the start
-of every ticket step, and attaches the recording and its captioned copy. It extends the scaffolded platform fixture
+of every ticket step (it holds the step for the caption's reading time, as a storyboard video does, so the
+recording itself gives every step time to be read), and attaches the recording and its captioned copy. It extends the scaffolded platform fixture
 (`tests/platform/fixtures/base.ts`, whose `test` carries the `driver` fixture), for example as
 `tests/platform/fixtures/captioned.ts` that the specs import `test` from:
 
@@ -291,13 +292,20 @@ export { expect } from './base';
 
 type Recorder = { startRecordingScreen(o: { timeLimit: number }): Promise<unknown>; stopRecordingScreen(): Promise<string> };
 
-export const test = base.extend<{ caption: (text: string) => void }>({
+// a caption's reading time, as achilles-video and achilles-caption count it: 400 ms + 400 ms a word, at least 2 s
+const readingMs = (text: string) => Math.max(2000, 400 + text.split(/\s+/).filter(Boolean).length * 400);
+
+export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
   caption: [async ({ driver }, use, testInfo) => {
     const rec = driver as unknown as Recorder;
     await rec.startRecordingScreen({ timeLimit: 1800 });
     const t0 = Date.now();
     const steps: { caption: string; atMs: number }[] = [];
-    await use((text) => { steps.push({ caption: text, atMs: Date.now() - t0 }); });
+    await use(async (text) => {
+      steps.push({ caption: text, atMs: Date.now() - t0 });
+      // the caption alone on the screen it describes for its reading time, before the step acts
+      await new Promise((r) => setTimeout(r, readingMs(text)));
+    });
     // 4 s of the final screen for Expected / Actual, so the closing never covers the last step
     if (steps.length) await new Promise((r) => setTimeout(r, 4000));
     const dir = mkdtempSync(join(tmpdir(), 'rec-'));
@@ -328,11 +336,13 @@ export const test = base.extend<{ caption: (text: string) => void }>({
 });
 ```
 
-In the spec, `caption('Step 2: open the basket and tap Checkout')` comes right before that step's actions,
-in the ticket's words. The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
+In the spec, `await caption('Step 2: open the basket and tap Checkout')` comes right before that step's
+actions, in the ticket's words (awaited: it returns once the caption has had its reading time). A step whose
+caption is on screen for less than its reading time fails `achilles-caption`'s `everyStepReadable` check. The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
 4 s past the last step so the closing caption has the final screen to itself. Android's `screenrecord` adds
-empty metadata streams and a variable frame rate; `achilles-caption` keeps every frame at its own time, draws
-the captions in a band below the footage (never over it), copies the audio, and its decode check accepts
+empty metadata streams and a variable frame rate; `achilles-caption` writes the footage at a constant 30 fps (each
+caption on time over a still screen), adds a title card and a closing card around it, draws the step captions
+in a strip below the footage (never over it), copies the audio, and its decode check accepts
 warnings the original recording already has. Before citing it, watch it (`achilles-watch`, evidence-video.md
 §"Watching a video"). A captioning problem never fails the test
 itself: it is a `caption-warning` annotation, and the manifest (`recording-captions-manifest`) says which check

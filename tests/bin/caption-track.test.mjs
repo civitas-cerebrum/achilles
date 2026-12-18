@@ -77,7 +77,7 @@ test('a recording becomes title card, footage with the strip under it, closing c
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.status, 'ok');
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true });
   assert.equal(m.warnings, undefined);
   assert.ok(m.footage.psnr >= 35, `footage matches the original (${m.footage.psnr} dB)`);
   assert.equal(m.footage.framesBelow, 0);
@@ -281,7 +281,7 @@ test('a variable-rate recording with a long still stretch: captions on time, the
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true });
   assert.ok(Math.abs(m.footage.durationMs - m.layout.totalMs) <= 250, `as long as the cards and the original (${m.footage.durationMs} of ${m.layout.totalMs} ms)`);
   // step 2's caption is drawn during the still stretch: its cue starts 4.5 s into the footage, mid-still, and shows from there
   const cue = m.cues.find((q) => /Step 2: read the screen/.test(q.text));
@@ -289,3 +289,22 @@ test('a variable-rate recording with a long still stretch: captions on time, the
   assert.ok(captionTrack.bandInked(ffmpeg, join(d, 'recording.captioned.mp4'), { width: 320, height: 240 }, m.band, (cue.startMs + 200) / 1000), 'step 2 is on screen 0.2 s after it starts, with no new phone frame');
 });
 
+
+// A live device run (2026-12-18): the fixture's caption() only noted each step's start, and the test acted at once,
+// so steps 1 and 2 were on screen 1.4 s and 1.25 s; every check passed. A storyboard video holds each caption for its
+// reading time; a device recording must too, and a step shown for less fails the evidence.
+test('a step on screen for less than its reading time is reported and fails everyStepReadable; one held long enough passes', () => {
+  assert.equal(captionTrack.readingMs('Step 2: Each saved method shows its label and its details'), 400 + 11 * 400);
+  assert.equal(captionTrack.readingMs('tap Pay'), 2000, 'at least 2 s');
+  const quick = layoutCues({ ...base, steps: [{ caption: 'Open "Select payment method" from checkout', atMs: 0 }, { caption: 'Each saved method shows its label and its details', atMs: 1400 }, { caption: 'Nothing on the screen mentions Braintree', atMs: 2650 }] }, 20000);
+  assert.deepEqual(quick.hurried.map((x) => [x.text, x.shownMs, x.needMs]), [
+    ['Step 1: Open "Select payment method" from checkout', 1400, 2800],
+    ['Step 2: Each saved method shows its label and its details', 1250, 4000],
+  ]);
+  // held as caption() now holds them: each for its reading time, then the step's action
+  const held = layoutCues({ ...base, steps: [{ caption: 'Open "Select payment method" from checkout', atMs: 0 }, { caption: 'Each saved method shows its label and its details', atMs: 2800 + 600 }, { caption: 'Nothing on the screen mentions Braintree', atMs: 3400 + 4000 + 500 }] }, 20000);
+  assert.deepEqual(held.hurried, []);
+  // two captions noted at once share a cue, which needs both reading times
+  const pair = layoutCues({ ...base, steps: [{ caption: 'tap A', atMs: 0 }, { caption: 'tap B', atMs: 0 }, { caption: 'tap C', atMs: 3000 }] }, 20000);
+  assert.equal(pair.hurried.length, 1);
+});

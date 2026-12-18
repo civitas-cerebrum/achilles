@@ -95,6 +95,14 @@ const words = (t) => String(t).split(/\s+/).filter(Boolean).length;
 export const titleHoldMs = (text) => Math.max(2500, 400 + words(text) * 300);
 export const closingHoldMs = (text, min = 4000) => Math.max(min, 400 + words(text) * 400);
 export const SETUP_TEXT = 'Setting up the test (before Step 1)';
+/**
+ * A step caption's reading time, as achilles-video holds its captions (pace.captionMs 2000, pace.wordMs 400): 400 ms
+ * plus 400 ms a word of the caption as the test wrote it, at least 2 s. The device fixture's caption() waits this
+ * long before the step's actions, so the recording itself gives every step its reading time.
+ */
+export const readingMs = (text) => Math.max(2000, 400 + words(cleanText(text)) * 400);
+// the recording's start and the fixture's clock differ by a few hundred ms at most
+const READING_SLACK_MS = 300;
 
 /**
  * The video's layout, as achilles-video lays out a storyboard video: a title card of its own, then the footage with
@@ -116,8 +124,8 @@ export function layoutCues(c, durationMs) {
     n += 1;
     const text = /^step\s+\d+/i.test(caption) ? caption : `Step ${n}: ${caption}`;
     // two steps noted at the same moment share one cue, both shown, rather than the first getting no time at all
-    if (steps.length && steps.at(-1).atMs === s.atMs) steps.at(-1).text += `\n${text}`;
-    else steps.push({ atMs: s.atMs, text });
+    if (steps.length && steps.at(-1).atMs === s.atMs) { steps.at(-1).text += `\n${text}`; steps.at(-1).needMs += readingMs(caption); }
+    else steps.push({ atMs: s.atMs, text, needMs: readingMs(caption) });
   }
   const label = c.label === 'discovery' ? 'Discovery walk (not the run)' : 'Recording of the run';
   const title = cleanText(c.title);
@@ -128,6 +136,7 @@ export function layoutCues(c, durationMs) {
   const cues = [{ kind: 'title', startMs: 0, endMs: titleMs, text: `${title}\n${label}` }];
   if (steps[0].atMs >= READABLE_MS) cues.push({ kind: 'setup', startMs: at(0), endMs: at(Math.min(steps[0].atMs, durationMs)), text: SETUP_TEXT });
   const dropped = [];
+  const hurried = [];
   steps.forEach((s, i) => {
     const start = i === 0 && s.atMs < READABLE_MS ? 0 : Math.min(s.atMs, durationMs);
     const end = Math.min(i + 1 < steps.length ? steps[i + 1].atMs : durationMs, durationMs);
@@ -135,9 +144,11 @@ export function layoutCues(c, durationMs) {
     // a step the end of the footage cuts to less than READABLE_MS is not shown in any readable way: reported, not
     // counted (quick steps mid-run are fine: the next step, not the end, ends them)
     if (end <= start || (end === durationMs && end - start < READABLE_MS)) dropped.push({ text: s.text, atMs: s.atMs, endMs: durationMs });
+    // on screen for less than its reading time: legible only to someone who pauses the video
+    else if (end - start + READING_SLACK_MS < s.needMs) hurried.push({ text: s.text, atMs: s.atMs, shownMs: end - start, needMs: s.needMs });
   });
   cues.push({ kind: 'closing', startMs: at(durationMs), endMs: at(durationMs) + closingMs, text: closingText });
-  return { cues, dropped, titleMs, closingMs, footageStartMs: titleMs, footageEndMs: at(durationMs), totalMs: at(durationMs) + closingMs };
+  return { cues, dropped, hurried, titleMs, closingMs, footageStartMs: titleMs, footageEndMs: at(durationMs), totalMs: at(durationMs) + closingMs };
 }
 
 const stamp = (ms) => {
@@ -300,7 +311,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   if (!dur) throw Object.assign(new Error(`${recording} is not a readable video`), { exit: 2 });
   mkdirSync(dir, { recursive: true });
   const layout = layoutCues(captions, dur);
-  const { cues, dropped } = layout;
+  const { cues, dropped, hurried } = layout;
   writeFileSync(files.vtt, toVtt(cues));
   // the band: one font size for the whole video, tall enough for the longest cue as it wraps at the video's width
   const size = frameSize(ffmpeg, recording);
@@ -360,7 +371,12 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   }
   rmSync(tmp, { recursive: true, force: true });
   manifest.checks.everyStepShown = dropped.length === 0;
-  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.everyStepShown ? 'ok' : 'failed';
+  // every step on screen for its reading time, as in a storyboard video
+  manifest.checks.everyStepReadable = hurried.length === 0;
+  if (hurried.length) {
+    manifest.warnings = [...(manifest.warnings ?? []), ...hurried.map((x) => `${x.text.replace(/\n/g, ' / ')} is on screen ${(x.shownMs / 1000).toFixed(1)} s, less than its reading time (${(x.needMs / 1000).toFixed(1)} s): await caption() before the step's actions, so the recording holds it`)];
+  }
+  manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.everyStepShown && manifest.checks.everyStepReadable ? 'ok' : 'failed';
   writeFileSync(files.manifest, `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
 }
@@ -382,7 +398,7 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
   try {
     const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force'), ...(font ? { font } : {}) });
-    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
+    out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
     for (const b of m.blankCues ?? []) err(`no caption drawn: ${b} (no font found? pass --font <file.ttf>)`);
     for (const w of m.warnings ?? []) err(`warning: ${w}`);
     return m.status === 'ok' ? 0 : 1;

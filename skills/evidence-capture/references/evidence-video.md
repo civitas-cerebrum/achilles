@@ -136,7 +136,10 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
 - **Checks, in the manifest:** `footageKept` (the footage section as long as the recording, and at every moment the picture above the strip
   matches what the original shows then: PSNR at least 35 dB on average, at most 1% of frames under 30 dB),
   `captionsBurned` (the strip or card carries text during every cue: libass with
-  no font draws nothing and still exits 0, so this is checked, never assumed), `decoded`, `everyStepShown`.
+  no font draws nothing and still exits 0, so this is checked, never assumed), `decoded`, `everyStepShown`,
+  `everyStepReadable` (every step on screen for its reading time, 400 ms plus 400 ms a word, at least 2 s, as a
+  storyboard holds its captions; footage is never slowed after the fact, so the test holds each step while
+  recording: `await caption(…)`, platform-steps.md §"Captioned recording").
   `status` is `ok` only when all hold. Then watch it (below) before citing it.
 - The caption rules above apply as written: the ticket's steps and words, numbered from 1, up to about
   30 words, never a `${env:…}` value.
@@ -152,9 +155,9 @@ npx --no-install achilles-watch <video.mp4> --by <role>               # frames: 
 npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 only when every frame was watched clean
 ```
 
-- **The frames:** one per caption, from the file that is attached: for a device video at the middle of its cue,
-  for a storyboard video at the end of its step (the player shows a caption before its action, so the end shows
-  what the step did); always the frame on screen at that moment, decoded
+- **The frames:** one per caption, from the file that is attached: for a step, at its end (a caption shows before its
+  action, in a storyboard video and in a device recording whose test awaits `caption()`, so the end shows what the
+  step did); for a title or closing card, or the setup line, in the middle of its time; always the frame on screen at that moment, decoded
   the way a plain player decodes it (a caption track is never rendered, so a caption that exists only as a
   track is not on the frame). A device video also gets each caption band at full resolution (`NN-band.png`).
   The captions and times come from the manifest beside the video (`<base>.captions.json` or the storyboard's

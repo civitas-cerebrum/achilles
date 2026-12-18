@@ -14,8 +14,8 @@
 // says what they saw.
 //
 // WHAT IT WRITES, next to the video:
-//   <name>.watch/<role>/NN.png      one frame per caption, the one on screen at the moment looked at (a device
-//                                   cue's middle; a storyboard step's end, once its action ran), scaled to at
+//   <name>.watch/<role>/NN.png      one frame per caption, the one on screen at the moment looked at (a step's
+//                                   end, once its action ran; a card's or the setup line's middle), scaled to at
 //                                   most 1600 px high; for a device video also NN-band.png, the caption band at
 //                                   full resolution;
 //   <name>.watch-<role>.json        the frames, each with the caption it should show and `seen: null`.
@@ -76,7 +76,11 @@ export function captionPoints(video, durationMs) {
   const device = join(dir, `${name.replace(/\.captioned$/i, '')}.captions.json`);
   if (/\.captioned$/i.test(name) && existsSync(device)) {
     const m = JSON.parse(readFileSync(device, 'utf8'));
-    const points = (m.cues ?? []).map((q) => ({ atMs: Math.round((q.startMs + q.endMs) / 2), caption: clean(q.text), kind: q.kind ?? 'step' }));
+    // a card, or the setup line: looked at in the middle of its time; a step: at its end, once its action ran (the
+    // test holds a step's caption for its reading time before acting, as a storyboard does, so earlier in the cue the
+    // screen still shows the step before)
+    const at = (q) => ((q.kind ?? 'step') === 'step' ? Math.max(q.startMs, q.endMs - 400) : (q.startMs + q.endMs) / 2);
+    const points = (m.cues ?? []).map((q) => ({ atMs: Math.round(at(q)), caption: clean(q.text), kind: q.kind ?? 'step' }));
     return { source: 'achilles-caption', manifest: device, points, band: m.band ?? null };
   }
   const story = join(dir, `${name}.json`);
