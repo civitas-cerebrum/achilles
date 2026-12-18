@@ -179,7 +179,10 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
   rate each caption changes on time, and at every moment the picture is the one the original shows then.
 - **Checks, in the manifest:** `footageKept` (the footage section as long as the recording, and at every moment the picture above the strip
   matches what the original shows then: PSNR at least 35 dB on average, at most 1% of frames under 30 dB),
-  `captionsBurned` (the strip or card carries text during every cue: libass with
+  `textFits` (no rendered text reaches the edge of its card or strip: a word longer than a line, such as
+  `consumerWebMenuAndCheckout.paymentMethods.buttonDelete`, is broken after `.` `/` `_` `-`, else before a camelCase
+  capital, else anywhere, and the pixels at the edges are read to prove nothing was clipped; a clipped caption
+  fails `everyStepReadable` too), `captionsBurned` (the strip or card carries text during every cue: libass with
   no font draws nothing and still exits 0, so this is checked, never assumed), `noSubtitleTrack` (the copy carries
   no subtitle track, even when the recording it was given had one), `decoded`, `everyStepShown`,
   `everyStepReadable` (every step on screen for its reading time, 400 ms plus 400 ms a word, at least 2 s, as a

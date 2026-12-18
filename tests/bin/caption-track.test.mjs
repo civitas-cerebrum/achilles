@@ -123,7 +123,7 @@ test('a recording becomes title card, footage with the strip under it, closing c
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.status, 'ok');
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, textFits: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
   assert.equal(m.warnings, undefined);
   assert.ok(m.footage.psnr >= 35, `footage matches the original (${m.footage.psnr} dB)`);
   assert.equal(m.footage.framesBelow, 0);
@@ -348,7 +348,7 @@ test('a variable-rate recording with a long still stretch: captions on time, the
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, textFits: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
   assert.ok(Math.abs(m.footage.durationMs - m.layout.totalMs) <= 250, `as long as the cards and the original (${m.footage.durationMs} of ${m.layout.totalMs} ms)`);
   // step 2's caption is drawn during the still stretch: its cue starts 4.5 s into the footage, mid-still, and shows from there
   const cue = m.cues.find((q) => /Step 2: read the screen/.test(q.text));
@@ -388,7 +388,7 @@ test('endMs: a recording whose file ends at the last screen change is held to th
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, textFits: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
   assert.equal(m.durationMs, 7000);
   assert.equal(m.lastFrameHeldMs, 3000);
   assert.equal(m.layout.footageEndMs - m.layout.footageStartMs, 7000);
@@ -461,5 +461,61 @@ test('a recording that already carries a subtitle track is captioned into the pi
   assert.equal(captionTrack.subtitleStreams(ffmpeg, join(d, 'recording.captioned.mp4')), 0);
   assert.equal(m.checks.noSubtitleTrack, true);
   assert.equal(m.checks.captionsBurned, true);
-  assert.match(r.stdout, /captions burned: true, no subtitle track: true/);
+  assert.match(r.stdout, /captions burned: true, text fits: true, no subtitle track: true/);
+});
+
+// Live run, 2026-12-18: an Actual naming a long key (consumerWebMenuAndCheckout.paymentMethods.buttonDelete) ran off
+// both sides of the closing card, clipped, while every check passed. A token longer than a line is broken (after
+// . / _ - where it can, anywhere as a last resort), and the readability check reads the pixels at the edges.
+const KEY = 'consumerWebMenuAndCheckout.paymentMethods.buttonDelete';
+
+test('breakLongTokens: a token longer than a line breaks after . / _ -, anywhere as a last resort; short words are untouched', () => {
+  const b = captionTrack.breakLongTokens;
+  assert.equal(b('a short line', 20), 'a short line');
+  assert.equal(b(KEY, 30), 'consumerWebMenuAndCheckout.\npaymentMethods.buttonDelete');
+  assert.equal(b('path/to/some_long-file_name.json', 12), 'path/to/\nsome_long-\nfile_name.\njson');
+  // no punctuation within the line: before a camelCase capital
+  assert.equal(b('consumerWebMenuAndCheckout', 20), 'consumerWebMenuAnd\nCheckout');
+  assert.equal(b('x'.repeat(25), 10), `${'x'.repeat(10)}\n${'x'.repeat(10)}\n${'x'.repeat(5)}`);
+  // only the long token is broken; the words around it keep wrapping at spaces
+  assert.equal(b(`the ${KEY} control`, 30), `the consumerWebMenuAndCheckout.\npaymentMethods.buttonDelete control`);
+  // every character kept, in order
+  assert.equal(b(KEY, 7).replace(/\n/g, ''), KEY);
+});
+
+test('a long unbroken key in a step caption and in the closing card is wrapped, never clipped; textFits reads the edges', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'cap-long-'));
+  const rec = join(d, 'recording.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:size=320x240:rate=10:duration=12', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
+  const caps = { title: 'ABC-1: the remove control is named', steps: [{ caption: `Step 1: find ${KEY}`, atMs: 0 }],
+    closing: { expected: `${KEY} has an accessible name`, actual: `${KEY} is a View with no name`, verdict: 'reproduced' } };
+  writeFileSync(join(d, 'c.json'), JSON.stringify(caps));
+  const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
+  assert.equal(m.checks.textFits, true, JSON.stringify(m.clipped));
+  assert.equal(m.checks.everyStepReadable, true);
+  // independently of the tool: no bright pixel in the outer columns of the closing card or of the step's strip
+  const out = join(d, 'recording.captioned.mp4');
+  const H = 240 + m.band.height;
+  const lit = (t, crop) => [...spawnSync(ffmpeg, ['-v', 'error', '-ss', String(t), '-i', out, '-frames:v', '1', '-vf', `crop=${crop},format=gray`, '-f', 'rawvideo', '-'], { maxBuffer: 1 << 24 }).stdout].filter((v) => v > 128).length;
+  const closing = m.cues.at(-1); const step = m.cues.find((q) => q.kind === 'step');
+  for (const [q, y, h] of [[closing, 0, H], [step, 240, m.band.height]]) {
+    const t = (q.startMs + q.endMs) / 2000;
+    assert.equal(lit(t, `3:${h}:0:${y}`) + lit(t, `3:${h}:317:${y}`), 0, `${q.kind}: nothing reaches the left or right edge`);
+  }
+});
+
+test('clipped text is caught from the pixels: ink touching the edge of a card or of the strip fails textFits and everyStepReadable', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 60000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'cap-edge-'));
+  const f = join(d, 'f.mp4');
+  // a navy card with a white bar running off its left edge, as a clipped line of text does
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', `color=c=0x${captionTrack.NAVY}:size=320x300:rate=10:duration=2`, '-vf', 'drawbox=x=0:y=140:w=200:h=12:color=white:t=fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', f]).status, 0);
+  const size = { width: 320, height: 240 }; const band = { height: 60 };
+  assert.equal(captionTrack.cardClipped(ffmpeg, f, size, band, 1), true);
+  assert.equal(captionTrack.bandClipped(ffmpeg, f, size, band, 1), false, 'the bar is above the strip');
+  const g = join(d, 'g.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', `color=c=0x${captionTrack.NAVY}:size=320x300:rate=10:duration=2`, '-vf', 'drawbox=x=60:y=260:w=200:h=12:color=white:t=fill', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', g]).status, 0);
+  assert.equal(captionTrack.cardClipped(ffmpeg, g, size, band, 1), false, 'centred text inside the margins');
+  assert.equal(captionTrack.bandClipped(ffmpeg, g, size, band, 1), false);
 });
