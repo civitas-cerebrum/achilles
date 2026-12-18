@@ -31,7 +31,9 @@ import { commands, nestedCommand } from './shell'
 // advises when the receipt or the evidence bundle for that ticket is missing, incomplete or older
 // than the newest spec. The refusals: a bundle whose HAR or console log still holds a live
 // credential, on every sign-off surface, because a published credential cannot be unpublished; and
-// a defect that reaches the tracker without an independent confirmation. A reproducer's verdict (the
+// a defect that reaches the tracker without an independent confirmation. A bundle's evidence video that ends on a
+// closing card stating no run verdict (closing.verdict in the manifest beside the MP4) is advice, not a refusal: the
+// video can be captioned again and re-attached, so it is not irreversible (CONTRIBUTING: advise by default). A reproducer's verdict (the
 // standard defect evidence, its defect-repro JSON block) is recorded by the adapter at the
 // reproducer's turn end; a bug or rework filing must cite a defect id recorded as `bug`, and a
 // sign-off is refused while a sentinel of the ticket, or a verdict comment reporting defects, has
@@ -83,7 +85,7 @@ export async function videoOptedOut($: EngineInterface, opts: { agentId?: string
   return false
 }
 
-type Receipt = { ticket?: unknown; negativeControl?: unknown; review?: { reviewer?: unknown; uiReviewed?: unknown; coverageSufficient?: unknown; scores?: Record<string, unknown>; total?: unknown } }
+type Receipt = { ticket?: unknown; negativeControl?: unknown; review?: { reviewer?: unknown; uiReviewed?: unknown; videosWatched?: unknown; coverageSufficient?: unknown; scores?: Record<string, unknown>; total?: unknown } }
 
 const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : typeof v === 'object' && v !== null ? String((v as { name?: unknown; id?: unknown }).name ?? (v as { id?: unknown }).id ?? '') : '')
 
@@ -102,6 +104,9 @@ export function receiptProblems(r: Receipt): string[] {
   if (!rv || typeof rv !== 'object') return [...out, 'it has no review block']
   if (typeof rv.reviewer !== 'string' || rv.reviewer === '') out.push('no reviewer is named')
   if (rv.uiReviewed !== true) out.push('the reviewers did not review the UI')
+  // probe-visual sets it false when a cited evidence video's reviewer watch failed (achilles-watch --check); absent
+  // means no video was cited (the opt-out) or a receipt from before the watch
+  if (rv.videosWatched === false) out.push('the reviewer\'s watch of an evidence video failed (review.videosWatched is false): fix and watch it again with npx --no-install achilles-watch')
   if (rv.coverageSufficient !== true) out.push('the reviewers did not conclude the coverage is sufficient')
   const zero = Object.entries(rv.scores ?? {}).filter(([, v]) => v === 0).map(([k]) => k)
   if (zero.length > 0) out.push(`dimension${zero.length > 1 ? 's' : ''} ${zero.join(', ')} scored 0`)
@@ -122,9 +127,55 @@ async function findReceipt($: EngineInterface, top: string, key: string): Promis
   return undefined
 }
 
-async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: string[]; console: string[]; any: boolean; mp4: boolean }> {
+// Every evidence video ends on a closing card that states the run's verdict (✓ PASSED, ✗ FAILED, ✗ DEFECT REPRODUCED, …),
+// recorded in the manifest beside it as closing.verdict: achilles-video's <name>.json, or achilles-caption's
+// <base>.captions.json beside <base>.captioned.mp4. The same list as cli/lib/verdict.mjs.
+const VIDEO_VERDICTS = ['passed', 'failed', 'skipped', 'blocked', 'reproduced', 'not-reproduced']
+const VERDICT_RULE = `${VIDEO_REF} §"The verdict on the closing card"`
+
+/** The manifest an evidence MP4's closing card is recorded in. */
+export function videoManifestPath(mp4: string): string {
+  return /\.captioned\.mp4$/i.test(mp4) ? mp4.replace(/\.captioned\.mp4$/i, '.captions.json') : mp4.replace(/\.mp4$/i, '.json')
+}
+
+/**
+ * The bundle's MP4s that are evidence videos, the ones whose closing card is checked: `video.mp4` (a storyboard's or
+ * an API flow's), a device `recording.mp4` with no captioned copy beside it, a `.captioned.mp4`, and any MP4 with a
+ * manifest beside it (a reproduction's `<defect-id>.mp4`, `flow/flow.mp4`). Any other MP4, such as an achilles-show
+ * replay (`<test-folder>.mp4`, no manifest: a watchable run, not evidence), is not checked; nor is a raw recording
+ * beside its captioned copy (the forensic original).
+ */
+export async function evidenceVideos($: EngineInterface, mp4s: string[]): Promise<string[]> {
+  const out: string[] = []
+  for (const f of mp4s) {
+    const name = basename(f)
+    if (/\.captioned\.mp4$/i.test(name)) { out.push(f); continue }
+    if (mp4s.includes(f.replace(/\.mp4$/i, '.captioned.mp4'))) continue
+    if (/^(video|recording)\.mp4$/i.test(name) || (await $.fs.stat(videoManifestPath(f)).catch(() => undefined))) out.push(f)
+  }
+  return out
+}
+
+/** What an evidence MP4's closing card lacks: its manifest, or a verdict in it. Undefined when the card states one. */
+export async function videoVerdictProblem($: EngineInterface, mp4: string, shown = mp4): Promise<string | undefined> {
+  const manifestPath = videoManifestPath(mp4)
+  const m = await readJson<{ closing?: { verdict?: unknown }; checks?: Record<string, unknown> }>($, manifestPath)
+  const name = basename(manifestPath)
+  if (!m) return `the evidence video ${shown} has no manifest beside it (${name}), so its closing card's verdict cannot be checked: record it with npx --no-install achilles-video, or caption it with npx --no-install achilles-caption, and keep the manifest next to the MP4 (${VERDICT_RULE})`
+  const v = m.closing?.verdict
+  if (typeof v !== 'string' || v === '') return `the evidence video ${shown} ends on a closing card with no verdict (${name} has no closing.verdict): its reader cannot tell whether the run passed or failed. Caption it again with the run's recorded outcome (closing.verdict: ${VIDEO_VERDICTS.join(', ')}) through npx --no-install achilles-caption, or record the storyboard again with npx --no-install achilles-video (${VERDICT_RULE})`
+  if (!VIDEO_VERDICTS.includes(v)) return `the evidence video ${shown}: closing.verdict "${v}" in ${name} is not one of ${VIDEO_VERDICTS.join(', ')} (${VERDICT_RULE})`
+  // an achilles-caption copy must show its captions burned into the picture: a subtitle track alone is drawn by no
+  // reader's player (Test Lab, Jira), and older manifests recorded only that a track was there (captionTrack)
+  if (/\.captioned\.mp4$/i.test(mp4) && m.checks?.captionsBurned !== true)
+    return `${shown}: its captions are not shown burned into the picture (${name}: checks.captionsBurned is not true${m.checks && 'captionTrack' in m.checks ? '; it records only the old captionTrack check' : ''}): a subtitle track alone is drawn by no reader's player (Test Lab, Jira); render them into the picture with npx --no-install achilles-caption (${VIDEO_REF} §"Device recordings")`
+  return undefined
+}
+
+async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: string[]; console: string[]; any: boolean; mp4: boolean; mp4s: string[] }> {
   const har: string[] = []
   const cons: string[] = []
+  const mp4s: string[] = []
   let any = false
   let mp4 = false
   const visit = async (d: string, level: number) => {
@@ -133,7 +184,7 @@ async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: 
       if (e.kind === 'file') {
         if (e.name.endsWith('.har')) (har.push(full), (any = true))
         else if (e.name === 'console.log') (cons.push(full), (any = true))
-        else if (e.name.endsWith('.mp4')) (mp4 = true), (any = true)
+        else if (e.name.endsWith('.mp4')) (mp4 = true), (any = true), mp4s.push(full)
         else if (e.name === 'video.webm' || e.name === 'run-video.webm' || e.name === 'trace.zip') any = true
       } else if (e.kind === 'dir') {
         if (e.name === 'screenshots') {
@@ -143,7 +194,7 @@ async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: 
     }
   }
   await visit(dir, 0)
-  return { har, console: cons, any, mp4 }
+  return { har, console: cons, any, mp4, mp4s }
 }
 
 async function findBundle($: EngineInterface, top: string, key: string): Promise<string | undefined> {
@@ -274,6 +325,14 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
     if (secrets.length > 0)
       return { deny: `achilles: the evidence bundle ${bundle.slice(top.length + 1)} still holds a live credential, so this sign-off would publish it:\n${secrets.map(s => `  - ${s}`).join('\n')}\nRedact each value (keep the field, replace the value with [REDACTED]) or delete the file, record what was removed in the bundle's summary.md under "## Redactions", then sign off again.` }
   }
+  if (bundle) {
+    // each evidence video must say on its closing card whether the run passed (advice: a video can be captioned again
+    // and re-attached after the sign-off, so the call goes through)
+    const cited = await evidenceVideos($, (await bundleArtifacts($, bundle)).mp4s)
+    const verdicts = (await Promise.all(cited.map(f => videoVerdictProblem($, f, f.slice(top.length + 1))))).filter((s): s is string => Boolean(s))
+    if (verdicts.length > 0)
+      await note($, agentId, `Caption or record each evidence video below again so its closing card states the run's verdict, replace it in the bundle and on the ticket, and check it with npx --no-install achilles-watch. The evidence bundle ${bundle.slice(top.length + 1)} holds an evidence video whose closing card does not state the run's verdict, so its reader has to compare Expected and Actual:\n${verdicts.map(s => `  - ${s}`).join('\n')}\nReferences:\n- ${VIDEO_REF}`)
+  }
   const unconfirmed = await unconfirmedForSignoff($, top, key, surface)
   if (unconfirmed.length > 0)
     return { deny: `achilles: this sign-off reports defects that no independent reproducer confirmed:\n${unconfirmed.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/${key}/<defect-id>.json. Sign off once every defect has a recorded verdict; remove the sentinel of any defect whose verdict is not \`bug\` (${CONFIRM_REF}).` }
@@ -402,6 +461,15 @@ export async function evidenceGaps($: EngineInterface, cwd: string, block: Recor
   else {
     const st = await $.fs.stat(at(video)).catch(() => undefined)
     if (!st || st.size === 0) gaps.push(`the reproduction video ${video} does not exist or is empty`)
+    else {
+      // its closing card states the reproduction's verdict, and a bug's video shows the defect reproduced
+      const problem = await videoVerdictProblem($, at(video), video)
+      if (problem) gaps.push(problem)
+      else {
+        const v = (await readJson<{ closing?: { verdict?: string } }>($, videoManifestPath(at(video))))?.closing?.verdict
+        if (v !== 'reproduced' && v !== 'failed') gaps.push(`the reproduction video ${video} ends on "${v}", but the verdict is bug: a bug's video shows the defect reproduced (✗ DEFECT REPRODUCED), or a verification failing (✗ FAILED) (${VERDICT_RULE})`)
+      }
+    }
   }
   return gaps
 }

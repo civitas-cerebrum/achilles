@@ -17,7 +17,8 @@
 //   --png      flow.png: the failing call (or the last call when all pass).
 //   --video    flow.mp4 (H.264, yuv420p, faststart, 1280x720) and flow.json, the manifest: a title card,
 //              one captioned beat per call (a failing beat held longer), a closing card with the verdict
-//              and expected against actual. Each beat is a still of the page in its video mode, and the
+//              first (passed, failed, skipped or blocked, recorded as closing.verdict as every evidence
+//              video's manifest records it: cli/lib/verdict.mjs) and expected against actual. Each beat is a still of the page in its video mode, and the
 //              page opens on the title card, so the first frame is the title card. The MP4 is checked
 //              as achilles-video --verify checks one (H.264, at least 1280x720, decodes); an existing
 //              flow.mp4 is never replaced without --force.
@@ -246,14 +247,17 @@ export async function renderOne(file, outDir, { html = true, mmd = true, png = f
     let v;
     try { v = await renderVideo(t, page, outDir, { mask: m.text }); } catch (e) { v = { problems: [`flow.mp4: ${m.text(String(e?.message ?? e).split('\n')[0])}`] }; }
     const s = summary(t);
+    // closing.verdict is the verdict the card states first, in the words every evidence video's manifest uses
+    // (cli/lib/verdict.mjs): the sign-off hook and achilles-watch read it there; `headline` is the card's line
+    const cl = closing(t);
     const manifest = {
       schema: 'achilles/flow-video@1',
       transcript: resolve(file),
       title: t.test.title,
       test: { file: t.test.file, status: t.test.status },
-      verdict: s.failed ? 'failed' : 'passed',
+      verdict: cl.outcome,
       checks: { total: s.checks, failed: s.failedChecks },
-      closing: closing(t),
+      closing: { verdict: cl.outcome, headline: cl.verdict, expected: cl.expected, actual: cl.actual },
       viewport: VIEWPORT,
       beats: v.beats ?? [],
       video: v.file ? { file: v.file, codec: v.codec, width: v.width, height: v.height, durationS: v.durationS, bytes: v.bytes, decoded: v.decoded, problems: v.problems } : { file: null, problems: v.problems },

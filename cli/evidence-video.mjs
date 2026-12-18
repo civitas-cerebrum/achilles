@@ -14,7 +14,9 @@
 // pace.captionMs, then its action at pace.actionMs (slowMo) with the caption still showing; then an
 // evidence page built from what the run captured (a downloaded .docx read as paragraphs, an API
 // response, plain text), with the decisive text highlighted and scrolled into view; then a closing
-// card with the expected and the actual result, on its own screen. Defaults: Full HD (1920x1080),
+// card on its own screen: the run's verdict first, large (a verification "✓ PASSED" or "✗ FAILED", a
+// reproduction "✗ DEFECT REPRODUCED", "✓ NOT REPRODUCED" or "⊘ BLOCKED", from what the run showed), then the
+// expected and the actual result. Defaults: Full HD (1920x1080),
 // 400 ms per action, each caption held for its reading time (400 ms a word, at least 2 s; a repeated
 // caption is not held again), 5 s of evidence, 4 s of closing, encoded sharp enough to read text.
 //
@@ -47,12 +49,14 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import Ajv from 'ajv/dist/2020.js';
+import { actualColour, EXPECTED_COLOUR, storyboardVerdict, verdictLine } from './lib/verdict.mjs';
+import { subtitleTrackProblem } from './lib/burned.mjs';
 
 const require = createRequire(import.meta.url);
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'evidence-video.schema.json');
 const VERBS = ['goto', 'click', 'fill', 'press', 'select', 'check', 'uncheck', 'scroll', 'upload', 'waitFor', 'expect', 'download', 'pause'];
 const DEFAULTS = { actionMs: 400, captionMs: 2000, wordMs: 400, settleMs: 1200, evidenceMs: 5000, closingMs: 4000, timeoutMs: 30000, waitMs: 180000 };
-const CAP_CSS = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;max-width:1100px;background:rgba(17,24,39,.93);color:#fff;font:600 20px/1.35 -apple-system,Segoe UI,Arial,sans-serif;padding:14px 22px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);pointer-events:none;white-space:pre-wrap;text-align:center';
+const CAP_CSS = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;max-width:1100px;background:rgba(17,24,39,.93);color:#fff;font:600 20px/1.35 -apple-system,Segoe UI,Arial,sans-serif;padding:14px 22px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center';
 
 const HELP = `achilles-video <storyboard.json> [--check] [--headed] [--force]
 achilles-video --verify <file.mp4> [--phone]
@@ -98,6 +102,8 @@ export function videoProblems(info, { phone = false } = {}) {
   if (!info?.codec) out.push('its codec could not be read');
   if (info?.width && info?.height && !phone && (info.width < HD.width || info.height < HD.height)) out.push(`it is ${info.width}x${info.height}, below ${HD.width}x${HD.height}`);
   if (info?.width && info?.height && phone && !(info.width < info.height && info.width >= 360)) out.push(`it is ${info.width}x${info.height}; a phone-size recording is portrait and at least 360 px wide`);
+  // captions only as a track are on no reader's screen (Test Lab, Jira, browser players draw none)
+  if (info?.subtitles > 0) out.push(subtitleTrackProblem(info.subtitles, 'it').replace(/^it carries its captions as a subtitle track/, 'it carries a subtitle track').replace('render them into the picture', 'render the captions into the picture'));
   return out;
 }
 
@@ -210,13 +216,27 @@ main{padding:20px 28px 160px} .b{background:#fff;border-radius:8px;padding:14px 
 .b.bad{border-left:6px solid #b91c1c} .b h3{margin:0 0 8px;font-size:15px;color:#374151;text-transform:uppercase;letter-spacing:.04em}
 pre{white-space:pre-wrap;margin:0;font:14px/1.45 ui-monospace,Menlo,monospace} mark{background:#fde047;padding:0 2px;font-weight:700}
 .card{display:flex;flex-direction:column;justify-content:center;align-items:center;height:100vh;background:#111827;color:#fff;text-align:center;padding:0 80px}
-.card h1{font-size:34px;margin:0 0 14px} .card p{font-size:18px;color:#d1d5db;margin:0;white-space:pre-line}
+.card h1{font-size:34px;margin:0 0 14px;overflow-wrap:anywhere} .card p{font-size:18px;color:#d1d5db;margin:0;white-space:pre-line}
 .close{display:flex;flex-direction:column;justify-content:center;height:100vh;background:#111827;color:#fff;padding:0 110px}
-.close h2{font-size:15px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 8px;color:#9ca3af} .close p{font-size:26px;line-height:1.4;margin:0 0 36px}
-.close .ok h2{color:#86efac} .close .no h2{color:#fca5a5}`;
+.close h2{font-size:15px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 8px;color:#9ca3af} .close p{font-size:26px;line-height:1.4;margin:0 0 36px;overflow-wrap:anywhere}
+.close .verdict{display:flex;align-items:center;gap:12px;font-size:35px;font-weight:800;letter-spacing:.02em;margin:0 0 40px}
+.close .verdict svg{width:32px;height:32px;flex:none}`;
 
-async function closingCard(page, expected, actual, hold) {
-  await page.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>${PAGE_CSS}</style></head><body><div class="close"><div class="ok"><h2>Expected</h2><p>${esc(expected)}</p></div><div class="no"><h2>Actual</h2><p>${esc(actual)}</p></div></div></body></html>`);
+// The verdict's mark as a shape, not a glyph (a font without ✓, ✗ or ⊘ draws a box): a check, a cross, a slashed ring.
+const MARKS = {
+  check: '<path d="M2 26 L9 19 L19 30 L41 6 L48 13 L19 44 Z"/>',
+  cross: '<path d="M4 11 L11 4 L24 17 L37 4 L44 11 L31 24 L44 37 L37 44 L24 31 L11 44 L4 37 L17 24 Z"/>',
+  none: '<circle cx="24" cy="24" r="20" fill="none" stroke="currentColor" stroke-width="6"/><path d="M36 8 L40 12 L12 40 L8 36 Z"/>',
+};
+/** The closing card's HTML: the verdict first and largest (none when there is no verdict), then Expected and Actual. */
+export function closingHtml(expected, actual, verdict) {
+  const v = verdictLine(verdict);
+  const head = v ? `<div class="verdict" data-verdict="${v.verdict}" style="color:#${v.colour}"><svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true">${MARKS[v.mark]}</svg><span>${esc(v.words)}</span></div>` : '';
+  return `<!doctype html><html><head><meta charset="utf-8"><style>${PAGE_CSS}</style></head><body><div class="close">${head}<div class="exp"><h2 style="color:#${EXPECTED_COLOUR}">Expected</h2><p>${esc(expected)}</p></div><div class="act"><h2 style="color:#${actualColour(verdict)}">Actual</h2><p>${esc(actual)}</p></div></div></body></html>`;
+}
+
+async function closingCard(page, expected, actual, verdict, hold) {
+  await page.setContent(closingHtml(expected, actual, verdict));
   await page.waitForTimeout(hold);
 }
 
@@ -306,7 +326,11 @@ async function act(page, a, ctx) {
     // Text checks read the page, not the caption: the caption sits on <html>, outside <body>.
     if (e.notText !== undefined) held = (await page.locator('body').getByText(ctx.sub(e.notText)).count()) === 0;
     else {
-      const loc = e.target ? L(e.target) : page.locator('body').getByText(ctx.sub(e.text)).first();
+      // a target with a text holds only when that element shows the text: the text was ignored, so an expectation
+      // naming the wrong count held on any visible element, and the closing card said PASSED (live, 2026-12-18)
+      const loc = e.target
+        ? (e.text !== undefined ? L(e.target).filter({ hasText: ctx.sub(e.text) }).first() : L(e.target))
+        : page.locator('body').getByText(ctx.sub(e.text)).first();
       held = await loc.waitFor({ state: 'visible', timeout: Math.min(t, 10000) }).then(() => true, () => false);
     }
     ctx.expectations.push({ step: ctx.n, caption: ctx.mask(ctx.cap), held, what: ctx.mask(JSON.stringify(e)) });
@@ -342,7 +366,8 @@ export function decodeCheck(ffmpeg, file) {
   const durationS = m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
   const v = /Stream #[^\n]*Video: ([a-z0-9_]+)[^\n]*?, (\d{2,5})x(\d{2,5})/.exec(info.stderr ?? '');
   const stream = v ? { codec: v[1], width: Number(v[2]), height: Number(v[3]) } : {};
-  return { decoded: r.status === 0 && (r.stderr ?? '').trim() === '', durationS, bytes: statSync(file).size, ...stream, ...(r.status === 0 ? {} : { reason: (r.stderr ?? '').split('\n')[0] }) };
+  const subtitles = ((info.stderr ?? '').match(/Stream #[^\n]*Subtitle:/g) ?? []).length;
+  return { subtitles, decoded: r.status === 0 && (r.stderr ?? '').trim() === '', durationS, bytes: statSync(file).size, ...stream, ...(r.status === 0 ? {} : { reason: (r.stderr ?? '').split('\n')[0] }) };
 }
 
 /** --verify: the checks an evidence MP4 has to pass before it is cited or attached. */
@@ -473,9 +498,12 @@ export async function play(file, { headed = false, force = false, env = process.
       : unmet.length > 0
         ? `Not shown in this recording: ${unmet.length === 1 ? 'the check at step' : 'the checks at steps'} ${unmet.map(e => e.step).join(', ')} did not hold.`
         : mask(sub(board.closing.actual))
-    manifest.closing = { expected: mask(sub(board.closing.expected)), actual, shown: !stopped && unmet.length === 0 }
-    // Held at least as long as its words take to read, as the step captions are.
-    await closingCard(page, manifest.closing.expected, actual, readingMs(`${manifest.closing.expected} ${actual}`, { ...pace, captionMs: pace.closingMs }));
+    // The verdict the card states first: what this run showed (a step that stopped it, an expectation that did not
+    // hold), never what the storyboard says it should show.
+    const verdict = storyboardVerdict(board.kind === 'verification' ? 'verification' : 'reproduction', { stopped: Boolean(stopped), unmet: unmet.length })
+    manifest.closing = { expected: mask(sub(board.closing.expected)), actual, shown: !stopped && unmet.length === 0, verdict }
+    // Held at least as long as its words take to read, the verdict's included, as the step captions are.
+    await closingCard(page, manifest.closing.expected, actual, verdict, readingMs(`${verdictLine(verdict).words} ${manifest.closing.expected} ${actual}`, { ...pace, captionMs: pace.closingMs }));
     const video = page.video();
     await rec.close();
     const webm = join(out, `${board.name}.webm`);

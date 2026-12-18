@@ -96,7 +96,7 @@ Every verdict carries:
   label, every file by its path.
 - **The reproduction evidence**: the captures behind the verdict (the script's runs, traces and
   screenshots), and for every `bug`, whatever its surface, the captioned reproduction MP4 (one
-  caption per step; [`../../../evidence-capture/references/evidence-video.md`](../../../evidence-capture/references/evidence-video.md)),
+  caption per step, ending on a closing card that states ✗ DEFECT REPRODUCED, recorded in its manifest; [`../../../evidence-capture/references/evidence-video.md`](../../../evidence-capture/references/evidence-video.md)),
   or `video: skipped` with its reason under the opt-out. Other verdicts get no recording. A `bug`
   without evidence is not recorded as confirmed.
 - **What it created and deleted.**

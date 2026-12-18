@@ -84,6 +84,8 @@ test('an evidence MP4 is H.264, decodes and is at least HD unless phone-size; a 
   assert.match(videoProblems({ decoded: true, codec: 'h264', width: 1024, height: 576 }).join(), /below 1280x720/)
   assert.deepEqual(videoProblems({ decoded: true, codec: 'h264', width: 390, height: 844 }, { phone: true }), [])
   assert.match(videoProblems({ decoded: false, reason: 'moov atom not found' }).join(), /does not decode \(moov atom not found\)/)
+  // captions only as a subtitle track are not on the picture: --verify refuses the file
+  assert.match(videoProblems({ decoded: true, codec: 'h264', width: 390, height: 844, subtitles: 1 }, { phone: true }).join(), /carries a subtitle track \(1 stream\).*render the captions into the picture with npx --no-install achilles-caption/)
   assert.equal(isPhoneSize({ width: 390, height: 844 }), true)
   assert.equal(isPhoneSize({ width: 1024, height: 768 }), false)
   assert.equal(isPhoneSize({ width: 320, height: 568 }), false)
@@ -158,6 +160,8 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
       { caption: 'The error names the duplicate', expect: { text: 'already exists' } },
       { caption: 'A message that is not there', expect: { text: 'Template saved' } },
       { caption: 'No "Not found" text on the page', expect: { notText: 'Not found' } },
+      { caption: 'The button reads Create template', expect: { target: { role: 'button', name: 'Create template' }, text: 'Create template' } },
+      { caption: 'The button reads something it does not', expect: { target: { role: 'button', name: 'Create template' }, text: 'Delete everything' } },
       { caption: 'Click Download to save the file', download: { click: { text: 'Download' }, as: 'file.txt' } },
       { caption: 'An optional dialog that never appears', click: { text: 'Dismiss' }, optional: true, timeoutMs: 300 },
     ],
@@ -181,11 +185,12 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
   assert.equal(r.status, 0, r.stderr + r.stdout)
   const manifest = JSON.parse(readFileSync(join(d, 'NAME-CLASH-demo.json'), 'utf8'))
   assert.equal(manifest.status, 'ok')
-  assert.equal(manifest.steps.length, 10)
+  assert.equal(manifest.steps.length, 12)
   assert.equal(manifest.steps[0].caption, 'Step 1: Open the templates page')
   assert.ok(manifest.steps.every((s, i) => i === 0 || s.atMs >= manifest.steps[i - 1].atMs))
-  assert.ok(manifest.steps[9].skipped, 'the optional step is skipped, not failed')
-  assert.deepEqual(manifest.expectations.map(e => e.held), [true, false, true])
+  assert.ok(manifest.steps[11].skipped, 'the optional step is skipped, not failed')
+  // a target with a text holds only when the target shows that text (step 10's button does not)
+  assert.deepEqual(manifest.expectations.map(e => e.held), [true, false, true, true, false])
   assert.equal(manifest.captures[0].status, 400)
   assert.match(manifest.captures[0].request.name, /\[REDACTED\]/)
   assert.ok(!readFileSync(join(d, 'NAME-CLASH-demo.json'), 'utf8').includes('hunter2-secret'))
@@ -193,7 +198,9 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
   assert.ok(existsSync(manifest.video.webm.file) && manifest.video.webm.bytes > 0)
   // One expectation did not hold, so the closing card must not claim the scripted actual.
   assert.equal(manifest.closing.shown, false)
-  assert.match(manifest.closing.actual, /^Not shown in this recording: the check at step 7 did not hold/)
+  assert.match(manifest.closing.actual, /^Not shown in this recording: the checks at steps 7, 10 did not hold/)
+  // and its verdict is what the run showed: a reproduction whose check did not hold did not reproduce the defect
+  assert.equal(manifest.closing.verdict, 'not-reproduced')
   // A second run with the same name refuses to overwrite.
   const again = spawnSync(process.execPath, [CLI, join(d, 'board.json')], { encoding: 'utf8' })
   assert.equal(again.status, 2)

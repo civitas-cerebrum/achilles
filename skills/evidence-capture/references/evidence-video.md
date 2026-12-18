@@ -29,8 +29,8 @@ Every evidence verdict carries a captioned MP4. It is part of the evidence, not 
 The file is an H.264 `.mp4` at Full HD by default, never below 1280x720 (a phone-size reproduction
 excepted), one caption per step, recorded by `npx --no-install achilles-video`. `--verify` is the check before the
 file is cited: codec, size and a clean decode. A `.webm` alone is not the evidence video. On a native
-app (iOS, Android) there is no browser to play a storyboard in: the device screen recording, given
-its caption track by `achilles-caption` (§"Device recordings" below), is the evidence video
+app (iOS, Android) there is no browser to play a storyboard in: the device screen recording, its
+captions drawn into the picture by `achilles-caption` (§"Device recordings" below), is the evidence video
 (`recording.captioned.mp4`, checked with `--verify`, `--phone` when it is phone-size).
 
 **The opt-out.** Anyone may switch the videos off for a run, for example on a developer's machine
@@ -65,7 +65,44 @@ example without ffmpeg). `video: skipped` without an opt-out is the same gap.
    plus a `pick` path), or plain text. `highlight` marks the decisive text, and the page scrolls to it.
    `bad: true` marks the panel that shows the failure; `format` turns captured values into a sentence
    (`"{response.data.applied} of {response.data.requested} changes applied"`).
-5. **A closing card**: Expected and Actual on a screen of their own, held for its reading time (400 ms plus `pace.wordMs` per word of both), never less than `pace.closingMs`, so it never covers the evidence and is never cut short.
+5. **A closing card**: the run's verdict first and largest (§"The verdict on the closing card"), then Expected and Actual, on a screen of their own, held for its reading time (400 ms plus `pace.wordMs` per word of the verdict and both texts), never less than `pace.closingMs`, so it never covers the evidence and is never cut short.
+
+## The verdict on the closing card
+
+Every evidence video ends on a closing card that says first, in large type, whether the run passed: a reader must
+never have to compare Expected and Actual to find out. This holds for every kind of evidence video Achilles makes or
+accepts: an evidence-capture bundle's `video.mp4`, a verify-change evidence run, a device recording, a reproducer's
+defect video, an API-only verdict's flow video (`achilles-flow`: `flow.json` records `closing.verdict` as passed,
+failed, skipped or blocked; a transcript has no expected status, so never reproduced), and any recording made outside a
+spec (an `adb shell screenrecord` capture, a `playwright-cli` video).
+
+| Verdict (`closing.verdict`) | On the card | When |
+|---|---|---|
+| `passed` | green ✓ PASSED | the test passed (`testInfo.status` matches an `expectedStatus` of passed); a verification storyboard whose steps all ran and whose expectations all held |
+| `failed` | red ✗ FAILED | the test failed or timed out; a verification storyboard with a stopped step or an expectation that did not hold |
+| `skipped` | grey ⊘ SKIPPED | the test was skipped |
+| `blocked` | grey ⊘ BLOCKED | the run was interrupted, or a reproduction stopped before it reached the defect |
+| `reproduced` | red ✗ DEFECT REPRODUCED | a reproduction storyboard that showed the defect; a `test.fail()` sentinel failing as expected |
+| `not-reproduced` | green ✓ NOT REPRODUCED | a reproduction whose expectation did not hold; a `test.fail()` sentinel that passes (the defect is gone) |
+
+- **From the recorded result, never from the texts.** The verdict is what the run recorded: Playwright's
+  `testInfo.status` against `testInfo.expectedStatus` in the captioned fixture (platform-steps.md
+  §"Captioned recording"), achilles-video's own steps and expectations, the reproducer's recorded result. Expected
+  and Actual reading alike prove nothing: a passed test's annotations can differ, a failed one's can match.
+- **Below it, Expected and Actual.** EXPECTED is labelled in grey; ACTUAL in the verdict's colour (green on a pass,
+  red on a failure or a reproduced defect, grey otherwise): never red on a pass. The mark is drawn as a shape, not
+  a font glyph, so it shows whatever font the machine has. The hold counts the verdict's words with the rest.
+- **No recorded outcome, no verdict.** A card with no `closing.verdict` shows Expected and Actual with no verdict
+  line, never a guessed one, and it is not evidence: `achilles-caption` fails its `verdictShown` check (exit 1, the
+  file still written; `--check` on the captions exits 1), `achilles-watch --check` refuses a closing card with no
+  verdict and a watcher whose `captionAsRead` leaves the verdict out, the sign-off hook notes a bundle holding
+  an evidence video without one (the video is captioned again and replaced; an MP4 it cannot identify as evidence,
+  such as an `achilles-show` replay with no manifest, is not read), and a defect confirmation whose video lacks one
+  or does not show the defect reproduced is not recorded.
+- **A recording made outside a spec** (adb, `playwright-cli`, a screen capture) is captioned through
+  `achilles-caption` before it is cited: a captions file with its steps' start times and a `closing` with the
+  verdict the run recorded (§"Device recordings"). An MP4 with no manifest beside it (`<name>.json` from
+  achilles-video, `<base>.captions.json` from achilles-caption) has no checkable verdict and is refused as evidence.
 
 ## The quality bar
 
@@ -89,50 +126,129 @@ These are what made the first reproduction videos readable. Keep them.
   blank, the error message), not a JSON key; keep `match` tight enough that only the relevant
   paragraphs show, and show what was sent
   next to what was saved, so the viewer sees cause and effect without a second file.
-- **Expected and actual close the video**, in the words of the acceptance criterion or the on-screen
-  promise.
-- **Real footage only.** Never re-render, splice or edit a recording after the fact. If the evidence
-  page was wrong, fix the storyboard and record again. The manifest is the record of what was run.
+- **The verdict, then expected and actual, close the video**: the run's verdict first (§"The verdict on the closing
+  card"), then Expected and Actual in the words of the acceptance criterion or the on-screen promise.
+- **Real footage only.** Never re-render, splice or edit a recording's footage after the fact. If the evidence
+  page was wrong, fix the storyboard and record again. The manifest is the record of what was run. Adding a
+  caption band below a device recording's footage (`achilles-caption`) is not an edit: the footage is not
+  covered, cut or retimed, the tool proves it (`checks.footageKept`), and the original recording is kept.
+- **Captions match the screen.** A caption says what the frame under it shows: the action being done there, or
+  what is on screen as a result. A check done off screen (over adb, in a file, through an API) is not narrated
+  over an unrelated screen; it goes on an evidence page (storyboard) or into the report, not the video.
 - **Wait on conditions.** Use `waitFor` (text, element, URL or a capture), never a fixed pause, for
   anything the application does; `pause` is for letting the viewer read.
 
-## Device recordings: a caption track, `achilles-caption`
+## Device recordings: captions in a band, `achilles-caption`
 
 A native app has no browser to draw captions in: the device records its own screen (Appium
-`startRecordingScreen`), and the footage may not be edited afterwards. Its captions travel as a caption
-track instead, with the same parts as a storyboard video: the title, one "Step N:" caption per ticket
-step, and Expected and Actual at the end.
+`startRecordingScreen`). The captions are added afterwards, laid out and styled as a storyboard video: a
+**title card** of its own (navy, the title in bold white, the label in grey), the footage with each "Step N:"
+caption in bold white in a slim navy strip **below** it, centred (a "Setting up the test" line before step 1), and a **closing
+card** of its own, bold and centred like the title card: the verdict first, at 1.36 times the text's size, in its colour with its
+mark (§"The verdict on the closing card"), then EXPECTED in grey and ACTUAL in the verdict's colour over large white text.
+The closing card is held for its reading time at a plain reading pace, 250 ms a word (the verdict's included) plus 400 ms, at least
+`closingMs` (4 s), at most 12 s: a card has nothing else to watch, unlike a step caption read while its screen is
+watched (400 ms a word). At 400 ms a word a 50-word Expected and Actual held the card 20.8 s, a third of the
+video (live, 2026-12-18). Expected and Actual longer than 58 words together (what 15 s reads; up to there the 12 s
+hold reads them a little faster rather than drop a clause) are shortened on the card, each keeping up to half and a shorter one leaving the rest to the other, ending in "…"; the full texts stay
+in the `.vtt`, the manifest's `closing` and the cue's `text` (the card's text is its `cardText`). This differs
+from the storyboard video's closing (item 5 above) on purpose. The cards come before and after the
+footage, so it is never covered, cut or slowed, and every player shows the captions.
+
+A caption track inside the mp4 (`mov_text`) is not enough and is no longer written: browser players, trackers'
+inline players and Test Lab ignore it, so its videos reached their readers with no caption on screen while
+every check on the track passed (PAYEX-3357, 2026-12-18).
 
 ```
 npx --no-install achilles-caption <recording.mp4> <captions.json>    # <name>.vtt, <name>.captioned.mp4, <name>.captions.json
 npx --no-install achilles-caption <captions.json> --check            # validate only
+npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.ttf>   # where libass finds no system font
 ```
 
+- **The ffmpeg:** captions are drawn by libass, so the ffmpeg must have the `subtitles` filter. `ffmpeg-static`
+  (an optional dependency) has it; a stock Homebrew ffmpeg does not, and `achilles-caption` refuses it (exit 2).
 - **The captions file** ([`schemas/caption-track.schema.json`](../../../schemas/caption-track.schema.json)):
   `title`, `steps` (`caption` and `atMs`, the step's start in ms from the start of the recording),
-  `closing` (`expected`, `actual`), and `label: "discovery"` for a discovery walk, which is never
-  presented as the run.
+  `closing` (`expected`, `actual`, and `verdict`, the run's recorded outcome: §"The verdict on the closing card"),
+  and `label: "discovery"` for a discovery walk, which is never presented as the run. A recording made outside a
+  spec (an `adb shell screenrecord` capture, a `playwright-cli` video encoded to MP4) is captioned the same way,
+  its step times read from the recording and its verdict from the result the run recorded.
 - **Where the times come from:** the fixture notes the time it starts the recording; the spec notes each
   step's caption as it starts it (recipe:
   [`../../platform-testing/references/platform-steps.md`](../../platform-testing/references/platform-steps.md)
   §"Captioned recording").
-- **What it writes:** a `.vtt` sidecar, and a `.captioned.mp4` that copies the recording's video and audio (not its data streams) and adds
-  a default caption track. Players and trackers that show caption tracks show them; the `.vtt` is for
-  the rest.
-- **Footage unchanged, checked:** the manifest's `checks.footageUnchanged` compares a hash of the video
-  stream in both files. Cite the captioned file only when `status` is `ok`.
-- **Caption text checked:** `checks.captionText` reads the mp4's track back and compares it with the cues. In
-  the track only, `{`, `}` and `\` are look-alikes (`｛`, `｝`, `⧵`), because ffmpeg's subtitle path would
-  otherwise keep escapes in the text; the `.vtt` keeps the text as written.
-- **Every step on screen, checked:** a step that starts after the recording ends, or so late that the
-  closing caption already covers it (or leaves it under half a second), has no readable time of its own. It is never dropped silently: the manifest
-  lists it under `warnings`, `checks.everyStepShown` is false, the status is `failed` and the command
-  exits 1. Stop the recording later (the recipe waits 4 s after the last step), or fix the step times.
-  Steps noted at the same moment share one cue, each on its own line.
+- **What it writes:** `<name>.captioned.mp4`, the file to attach: the title card, the footage with the strip under
+  it (one font size for the video, the strip as tall as the longest step caption), the closing card, the audio
+  starting with the footage, at a constant 30 fps; and a `.vtt` sidecar. A phone sends no frames while its screen is still, so captions drawn on its own
+  frames would change only when the screen does (a step's caption seconds late, or never shown); at a constant
+  rate each caption changes on time, and at every moment the picture is the one the original shows then.
+- **Checks, in the manifest:** `footageKept` (the footage section as long as the recording, and at every moment the picture above the strip
+  matches what the original shows then: PSNR at least 35 dB on average, at most 1% of frames under 30 dB),
+  `textFits` (no rendered text reaches the edge of its card or strip: a word longer than a line, such as
+  `consumerWebMenuAndCheckout.paymentMethods.buttonDelete`, is broken after `.` `/` `_` `-`, else before a camelCase
+  capital, else anywhere, and the pixels at the edges are read to prove nothing was clipped; a clipped caption
+  fails `everyStepReadable` too), `captionsBurned` (the strip or card carries text during every cue: libass with
+  no font draws nothing and still exits 0, so this is checked, never assumed), `noSubtitleTrack` (the copy carries
+  no subtitle track, even when the recording it was given had one), `decoded`, `everyStepShown`,
+  `everyStepReadable` (every step on screen for its reading time, 400 ms plus 400 ms a word, at least 2 s, as a
+  storyboard holds its captions; footage is never slowed after the fact, so the test holds each step while
+  recording: `await caption(…)`, platform-steps.md §"Captioned recording"), `verdictShown` (the closing card states
+  the run's verdict: `closing.verdict` is recorded).
+  `status` is `ok` only when all hold. Then watch it (below) before citing it.
+- **Each step's result on screen:** a step's caption must stay on through what the step did, or the viewer (and
+  `achilles-watch`, which looks 400 ms before the next caption) sees the screen before it: on three of four live
+  Pixel 7 videos a step's result appeared 0.32-0.41 s before the next caption. The recipe's `caption()` holds the
+  step before's result for `RESULT_MS` (1.5 s: achilles-video's 1.2 s settle plus an Android screen transition)
+  before it shows the next caption, and the stop does the same after the last step. `achilles-caption` compares,
+  for each step, the frame 1 s before its caption ends with its last frame; when more than 2% of the picture
+  changed (a screen change: 22% on the live videos; a still screen 0%), the step is listed in `lateResults` (printed as a
+  warning) and `resultsSettled` is false. It is a warning, not a failed check: a screen that animates on its
+  own changes too, and the watcher's verdict on the frame decides.
 - The caption rules above apply as written: the ticket's steps and words, numbered from 1, up to about
-  30 words, never a `${env:…}` value (refused in the title, every caption and the closing). ANSI colour
-  codes, such as those in a Playwright error message, are stripped, and blank lines are collapsed so a
-  caption stays one cue.
+  30 words, never a `${env:…}` value.
+
+## Watching a video: `achilles-watch`
+
+A check on a file's metadata says nothing about what its reader sees. Before a video is cited or attached,
+whoever cites it watches it, and an independent reviewer watches it again (`probe-visual`, verify-change §8b),
+web and device alike:
+
+```
+npx --no-install achilles-watch <video.mp4> --by <role>               # frames: <name>.watch/<role>/NN.png, <name>.watch-<role>.json
+npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 only when every frame was watched clean
+```
+
+- **The frames:** one per caption, from the file that is attached: for a step, at its end (a caption shows before its
+  action, in a storyboard video and in a device recording whose test awaits `caption()`, so the end shows what the
+  step did); for a title or closing card, or the setup line, in the middle of its time; always the frame on screen at that moment, decoded
+  the way a plain player decodes it (a caption track is never rendered, so a caption that exists only as a
+  track is not on the frame). A device video also gets each caption band at full resolution (`NN-band.png`).
+  The captions and times come from the manifest beside the video (`<base>.captions.json`, the storyboard's
+  `<name>.json`, or an API flow video's `flow.json`, kept as `video.json` beside a bundle's `video.mp4`; a flow
+  video's frames are taken in the middle of each beat, since each beat is one still); a video with none has no
+  recorded captions and is not cited.
+- **The watcher opens every frame** (each is a PNG) and fills its `seen`: `captionVisible`,
+  `captionAsRead` (word for word, from the frame; on the closing card, its verdict line first), `captionMatches`,
+  `screenMatches`, `note`. Never from the caption list alone.
+- **`--check` fails** when a frame has no verdict, any answer is false, the caption as read differs from the
+  expected one, or the video changed after its frames were taken; and when the video ends on no closing card, its
+  closing card states no run verdict, or the closing card's `captionAsRead` does not open with the verdict's words; and
+  when the video's captions are not in its picture: it carries a subtitle track, or its achilles-caption manifest
+  does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough). Six
+  PAYEX-3357 "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed
+  bare frames. `achilles-video --verify` refuses an MP4 with a subtitle track, and the sign-off hook notes a
+  `.captioned.mp4` whose manifest does not show the captions burned in. A failed watch is a finding: no caption on
+  screen is fixed by captioning again; a caption that does not match its screen is fixed by recording again
+  with the step on screen, or by moving an off-screen check out of the video.
+- **The step a FAILED run failed at:** its caption states what should be on screen, and the screen shows the
+  failure the verdict reports, so its frame cannot match. When the closing card says ✗ FAILED and the manifest
+  records that step as the failing one (a storyboard expectation that did not hold, a flow call that failed, a
+  captions file's `closing.failedStep`), the frame is marked `failedCheck`; the watcher sets `screenMatches: false`
+  and says in `note` what the screen shows instead, and `--check` accepts it. Only that frame, and only under a
+  FAILED card: any other mismatched frame, or that frame without a note, still fails the check. A device test
+  records the step it stopped at as `closing.failedStep` (the last step captioned, [platform-steps](../../platform-testing/references/platform-steps.md) §"Captioned recording").
+- **Roles:** `--by author` (or `reproducer`) for the self-check, `--by reviewer` for the independent watch; each
+  writes its own file, so neither reads the other's verdicts.
 
 ## Routes: a stand-in for a service
 
@@ -174,7 +290,9 @@ The manifest `<name>.json` holds:
 
 The run exits 1 when a step failed: the video still ends, on a caption naming the failure. The closing
 card states the storyboard's `actual` only when the run showed it; after a stopped step or an
-expectation that did not hold it says "Not shown in this recording" and why (`manifest.closing.shown`).
+expectation that did not hold it says "Not shown in this recording" and why (`manifest.closing.shown`). Its
+verdict (`manifest.closing.verdict`) is what the run showed: a verification passed or failed; a reproduction
+reproduced, not reproduced (an expectation did not hold) or blocked (a step stopped the run).
 An existing recording of the same name is never replaced without `--force`. Treat a
 failed step as a failed reproduction, not as evidence of the defect. Before citing a video:
 
@@ -183,4 +301,5 @@ failed step as a failed reproduction, not as evidence of the defect. Before citi
   size and decode result, and its `problems` when it falls short);
 - watch it once end to end.
 
-Attach the `.mp4` to the ticket. It plays inline in trackers and chat.
+Attach the `.mp4` to the ticket once its watch passed (`achilles-watch --check`). Its captions are in the
+picture, so it plays captioned inline in trackers and chat.

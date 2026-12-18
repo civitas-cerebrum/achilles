@@ -1,0 +1,22 @@
+{
+  "title": "ABC-512-D1: the remove control has no accessible name (sentinel)",
+  "steps": [
+    {
+      "caption": "Step 1: open the app signed in as the test account",
+      "atMs": 0
+    },
+    {
+      "caption": "Step 2: open the basket and tap Checkout",
+      "atMs": 4200
+    },
+    {
+      "caption": "Step 3: open payment methods; PayPal is listed under Cards",
+      "atMs": 9100
+    }
+  ],
+  "closing": {
+    "expected": "Every remove control has an accessible name.",
+    "actual": "The remove control has empty text and an empty content description.",
+    "verdict": "reproduced"
+  }
+}

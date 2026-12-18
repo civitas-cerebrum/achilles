@@ -276,14 +276,15 @@ rawText(): Promise<string>;                               // the text without tr
 The screen recording of a device test is captioned from the steps' start times
 ([`../../evidence-capture/references/evidence-video.md`](../../evidence-capture/references/evidence-video.md)
 §"Device recordings"). A fixture extension records each test, gives it a `caption(text)` to call at the start
-of every ticket step, and attaches the recording and its captioned copy. It extends the scaffolded platform fixture
+of every ticket step (it holds the step for the caption's reading time, as a storyboard video does, so the
+recording itself gives every step time to be read), and attaches the recording and its captioned copy. It extends the scaffolded platform fixture
 (`tests/platform/fixtures/base.ts`, whose `test` carries the `driver` fixture), for example as
 `tests/platform/fixtures/captioned.ts` that the specs import `test` from:
 
 ```ts
 // tests/platform/fixtures/captioned.ts
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test as base } from './base';
@@ -291,30 +292,60 @@ export { expect } from './base';
 
 type Recorder = { startRecordingScreen(o: { timeLimit: number }): Promise<unknown>; stopRecordingScreen(): Promise<string> };
 
-export const test = base.extend<{ caption: (text: string) => void }>({
+// a caption's reading time, as achilles-video and achilles-caption count it: 400 ms + 400 ms a word, at least 2 s
+const readingMs = (text: string) => Math.max(2000, 400 + text.split(/\s+/).filter(Boolean).length * 400);
+// a step's result held on screen before the next caption (or the stop) replaces it: achilles-video's settle (1.2 s)
+// plus an Android screen transition (about 0.3 s), which an Appium call can return before; achilles-watch looks at a
+// step 400 ms before the next caption, so the result is on screen for over a second by then
+const RESULT_MS = 1500;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+// the verdict the closing card states first, from the test's recorded result (never from Expected and Actual reading
+// alike): a test.fail() sentinel (expectedStatus failed) reports its defect reproduced, or not reproduced once it passes
+const verdictOf = (status: string | undefined, expectedStatus: string | undefined) =>
+  !status ? undefined : status === 'skipped' ? 'skipped' : status === 'interrupted' ? 'blocked'
+    : expectedStatus === 'failed' ? (status === 'passed' ? 'not-reproduced' : 'reproduced')
+    : status === 'passed' ? 'passed' : 'failed';
+
+export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
   caption: [async ({ driver }, use, testInfo) => {
     const rec = driver as unknown as Recorder;
     await rec.startRecordingScreen({ timeLimit: 1800 });
     const t0 = Date.now();
     const steps: { caption: string; atMs: number }[] = [];
-    await use((text) => { steps.push({ caption: text, atMs: Date.now() - t0 }); });
-    // 4 s of the final screen for Expected / Actual, so the closing never covers the last step
-    if (steps.length) await new Promise((r) => setTimeout(r, 4000));
+    await use(async (text) => {
+      // the step before's result, under its own caption, before this caption replaces it
+      if (steps.length) await sleep(RESULT_MS);
+      steps.push({ caption: text, atMs: Date.now() - t0 });
+      // the caption alone on the screen it describes for its reading time, before the step acts
+      await sleep(readingMs(text));
+    });
+    // the last step's result, under its caption, before the recording stops
+    if (steps.length) await sleep(RESULT_MS);
     const dir = mkdtempSync(join(tmpdir(), 'rec-'));
     const mp4 = join(dir, 'recording.mp4');
+    // a still screen sends no frames, so the file can end before the stop; achilles-caption holds the last frame to endMs
+    const endMs = Date.now() - t0;
     writeFileSync(mp4, Buffer.from(await rec.stopRecordingScreen(), 'base64'));
     await testInfo.attach('recording', { path: mp4, contentType: 'video/mp4' });
     if (!steps.length) return;
     const ann = (type: string) => testInfo.annotations.find((a) => a.type === type)?.description;
     // the error's first non-empty line (achilles-caption strips its colour codes)
     const failure = (testInfo.error?.message ?? '').split('\n').find((l) => l.trim()) ?? 'failed';
-    const actual = testInfo.status === 'passed' ? (ann('actual') ?? 'as expected') : testInfo.status === 'skipped' ? 'skipped' : failure;
+    const verdict = verdictOf(testInfo.status, testInfo.expectedStatus);
+    const actual = verdict === 'passed' ? (ann('actual') ?? 'as expected')
+      : verdict === 'reproduced' ? (ann('actual') ?? failure)
+      : verdict === 'not-reproduced' ? 'the known defect did not occur: the sentinel passed'
+      : verdict === 'skipped' ? 'skipped' : failure;
     writeFileSync(join(dir, 'captions.json'), JSON.stringify({
-      title: testInfo.title, steps,
-      closing: { expected: ann('expected') ?? 'see the test title', actual },
+      title: testInfo.title, steps, endMs,
+      // a failed run stopped at its last captioned step: achilles-watch accepts that one frame not matching its caption
+      closing: { expected: ann('expected') ?? 'see the test title', actual, verdict, ...(verdict === 'failed' ? { failedStep: steps.length } : {}) },
     }));
     try {
       execFileSync('npx', ['--no-install', 'achilles-caption', mp4, join(dir, 'captions.json')], { stdio: 'pipe' });
+      // a step whose result reached the screen just before the next caption: a warning, the run is still ok
+      const late = JSON.parse(readFileSync(join(dir, 'recording.captions.json'), 'utf8')).lateResults ?? [];
+      for (const x of late) testInfo.annotations.push({ type: 'caption-warning', description: x.warning });
     } catch (e) {
       // exit 1: written, but a check failed (a step with no time on screen, footage changed); exit 2: nothing written.
       // The test's own result stands; the evidence problem is noted, and whatever was written is still attached.
@@ -328,12 +359,24 @@ export const test = base.extend<{ caption: (text: string) => void }>({
 });
 ```
 
-In the spec, `caption('Step 2: open the basket and tap Checkout')` comes right before that step's actions,
-in the ticket's words: the captions are the test's `step` annotations, in the same order and numbering, and
-the closing card's expected result is its `expected` annotation ([TB-I5](../../achilles-orchestrator/references/test-baseline.md#tb-i5)). The recording starts after `onSessionStarted`, so an unlock is never filmed, and runs
-4 s past the last step so the closing caption has the final screen to itself. Android's `screenrecord` adds
-empty metadata streams and a variable frame rate; `achilles-caption` copies only the video and audio, and its
-decode check accepts warnings the original recording already has. A captioning problem never fails the test
+In the spec, `await caption('Step 2: open the basket and tap Checkout')` comes right before that step's
+actions, in the ticket's words: the captions are the test's `step` annotations, in the same order and numbering, and
+the closing card's expected result is its `expected` annotation ([TB-I5](../../achilles-orchestrator/references/test-baseline.md#tb-i5)).
+It is awaited: it returns once the caption has had its reading time. Each step's
+caption stays on through its result: the next `caption()`, and the stop after the last step, first hold the screen
+the step led to for `RESULT_MS` (1.5 s), so a viewer and `achilles-watch` (which looks 400 ms before the next
+caption) see the result, not the screen before it. A step whose
+caption is on screen for less than its reading time fails `achilles-caption`'s `everyStepReadable` check; a step
+whose screen still changed in the last second of its caption is a `lateResults` warning (the result came too late
+to be seen). The recording starts after `onSessionStarted`, so an unlock is never filmed. Android's `screenrecord` adds
+empty metadata streams and a variable frame rate; `achilles-caption` writes the footage at a constant 30 fps (each
+caption on time over a still screen), adds a title card and a closing card around it (the closing card opens with
+the verdict, "✓ PASSED", "✗ FAILED", "⊘ SKIPPED", "⊘ BLOCKED", or for a `test.fail()` sentinel "✗ DEFECT REPRODUCED" /
+"✓ NOT REPRODUCED", from `closing.verdict`; a captions file without one is captioned with no verdict line and fails
+the `verdictShown` check), draws the step captions
+in a strip below the footage (never over it), copies the audio, and its decode check accepts
+warnings the original recording already has. Before citing it, watch it (`achilles-watch`, evidence-video.md
+§"Watching a video"). A captioning problem never fails the test
 itself: it is a `caption-warning` annotation, and the manifest (`recording-captions-manifest`) says which check
 failed; cite the captioned copy only when its `status` is `ok`.
 
