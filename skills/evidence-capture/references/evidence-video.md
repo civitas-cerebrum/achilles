@@ -239,6 +239,13 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   `.captioned.mp4` whose manifest does not show the captions burned in. A failed watch is a finding: no caption on
   screen is fixed by captioning again; a caption that does not match its screen is fixed by recording again
   with the step on screen, or by moving an off-screen check out of the video.
+- **The step a FAILED run failed at:** its caption states what should be on screen, and the screen shows the
+  failure the verdict reports, so its frame cannot match. When the closing card says ✗ FAILED and the manifest
+  records that step as the failing one (a storyboard expectation that did not hold, a flow call that failed, a
+  captions file's `closing.failedStep`), the frame is marked `failedCheck`; the watcher sets `screenMatches: false`
+  and says in `note` what the screen shows instead, and `--check` accepts it. Only that frame, and only under a
+  FAILED card: any other mismatched frame, or that frame without a note, still fails the check. A device test
+  records the step it stopped at as `closing.failedStep` (the last step captioned, [platform-steps](../../platform-testing/references/platform-steps.md) §"Captioned recording").
 - **Roles:** `--by author` (or `reproducer`) for the self-check, `--by reviewer` for the independent watch; each
   writes its own file, so neither reads the other's verdicts.
 

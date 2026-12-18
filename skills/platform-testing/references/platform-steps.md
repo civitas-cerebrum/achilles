@@ -338,7 +338,8 @@ export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
       : verdict === 'skipped' ? 'skipped' : failure;
     writeFileSync(join(dir, 'captions.json'), JSON.stringify({
       title: testInfo.title, steps, endMs,
-      closing: { expected: ann('expected') ?? 'see the test title', actual, verdict },
+      // a failed run stopped at its last captioned step: achilles-watch accepts that one frame not matching its caption
+      closing: { expected: ann('expected') ?? 'see the test title', actual, verdict, ...(verdict === 'failed' ? { failedStep: steps.length } : {}) },
     }));
     try {
       execFileSync('npx', ['--no-install', 'achilles-caption', mp4, join(dir, 'captions.json')], { stdio: 'pipe' });

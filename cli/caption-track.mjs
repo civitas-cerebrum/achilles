@@ -167,15 +167,17 @@ export function layoutCues(c, durationMs) {
   // numbering: a caption that does not start with "Step <n>" gets "Step N:", N counting the distinct captions so far
   let n = 0; let prev;
   const steps = [];
-  for (const s of c.steps) {
+  // `src`: the captions file's step numbers (1-based) a cue shows, so the step the run failed at (closing.failedStep)
+  // marks its cue
+  for (const [i, s] of c.steps.entries()) {
     const caption = cleanText(s.caption);
-    if (caption === prev) continue; // a repeated caption continues its cue
+    if (caption === prev) { steps.at(-1)?.src.push(i + 1); continue; } // a repeated caption continues its cue
     prev = caption;
     n += 1;
     const text = /^step\s+\d+/i.test(caption) ? caption : `Step ${n}: ${caption}`;
     // two steps noted at the same moment share one cue, both shown, rather than the first getting no time at all
-    if (steps.length && steps.at(-1).atMs === s.atMs) { steps.at(-1).text += `\n${text}`; steps.at(-1).needMs += readingMs(caption); }
-    else steps.push({ atMs: s.atMs, text, needMs: readingMs(caption) });
+    if (steps.length && steps.at(-1).atMs === s.atMs) { steps.at(-1).text += `\n${text}`; steps.at(-1).needMs += readingMs(caption); steps.at(-1).src.push(i + 1); }
+    else steps.push({ atMs: s.atMs, text, needMs: readingMs(caption), src: [i + 1] });
   }
   const label = c.label === 'discovery' ? 'Discovery walk (not the run)' : 'Recording of the run';
   const title = cleanText(c.title);
@@ -196,7 +198,7 @@ export function layoutCues(c, durationMs) {
   steps.forEach((s, i) => {
     const start = i === 0 && s.atMs < READABLE_MS ? 0 : Math.min(s.atMs, durationMs);
     const end = Math.min(i + 1 < steps.length ? steps[i + 1].atMs : durationMs, durationMs);
-    if (end > start) cues.push({ kind: 'step', startMs: at(start), endMs: at(end), text: s.text });
+    if (end > start) cues.push({ kind: 'step', startMs: at(start), endMs: at(end), text: s.text, ...(s.src.includes(c.closing.failedStep) ? { failedCheck: true } : {}) });
     // a step the end of the footage cuts to less than READABLE_MS is not shown in any readable way: reported, not
     // counted (quick steps mid-run are fine: the next step, not the end, ends them)
     if (end <= start || (end === durationMs && end - start < READABLE_MS)) dropped.push({ text: s.text, atMs: s.atMs, endMs: durationMs });
@@ -567,7 +569,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     '-map', '[v]', ...(audio ? ['-map', '[a]', '-c:a', 'aac'] : []), '-bf', '0',
     '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
     '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
-  const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, ...(holdMs ? { lastFrameHeldMs: holdMs } : {}), title: cleanText(captions.title), label: captions.label ?? 'run', closing: { expected: cleanText(captions.closing.expected), actual: cleanText(captions.closing.actual), ...(captions.closing.verdict ? { verdict: captions.closing.verdict } : {}) }, cues,
+  const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, ...(holdMs ? { lastFrameHeldMs: holdMs } : {}), title: cleanText(captions.title), label: captions.label ?? 'run', closing: { expected: cleanText(captions.closing.expected), actual: cleanText(captions.closing.actual), ...(captions.closing.verdict ? { verdict: captions.closing.verdict } : {}), ...(captions.closing.failedStep ? { failedStep: captions.closing.failedStep } : {}) }, cues,
     layout: { titleMs: layout.titleMs, footageStartMs: layout.footageStartMs, footageEndMs: layout.footageEndMs, closingMs: layout.closingMs, totalMs: layout.totalMs },
     band: { top: size.height, height: band.height, fontSize: band.fontSize, font: font ? resolve(font) : 'Arial (system)', ...(font ? { fontFamily: fontFamily(font) } : {}) }, vtt: files.vtt, mp4: null, checks: {} };
   if (dropped.length) {

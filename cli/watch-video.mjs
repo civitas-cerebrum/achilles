@@ -30,6 +30,10 @@
 // read differs from the expected caption, or the video changed since its frames were taken; and when the closing
 // card states no run verdict ("✓ PASSED", "✗ FAILED", ...: the manifest's closing.verdict), or the watcher's
 // captionAsRead for the closing card does not open with the verdict's words (the reader must see it, not infer it).
+// One exception: in a run whose closing card says FAILED, the frame of the step the manifest records as the failing
+// one (`failedCheck`: a storyboard expectation that did not hold, a failed flow call, a captions file's
+// closing.failedStep) may have screenMatches false, with a note saying what the screen shows: its caption states what
+// should be there, and the screen shows the failure the verdict reports.
 //
 // WHERE THE CAPTIONS COME FROM: a device video's <base>.captions.json (achilles-caption: cues with their
 // times), a storyboard video's <name>.json (achilles-video: the steps' start times and the closing), or an API
@@ -86,7 +90,7 @@ export function captionPoints(video, durationMs) {
     // screen still shows the step before)
     const at = (q) => ((q.kind ?? 'step') === 'step' ? Math.max(q.startMs, q.endMs - 400) : (q.startMs + q.endMs) / 2);
     // a closing card shortened to what is read within its hold draws `cardText`: that is the caption to read on it
-    const points = (m.cues ?? []).map((q) => ({ atMs: Math.round(at(q)), caption: clean(q.cardText ?? q.text), kind: q.kind ?? 'step', ...(q.kind === 'closing' ? { verdict: q.verdict ?? m.closing?.verdict ?? null } : {}) }));
+    const points = (m.cues ?? []).map((q) => ({ atMs: Math.round(at(q)), caption: clean(q.cardText ?? q.text), kind: q.kind ?? 'step', ...(q.failedCheck ? { failedCheck: true } : {}), ...(q.kind === 'closing' ? { verdict: q.verdict ?? m.closing?.verdict ?? null } : {}) }));
     return { source: 'achilles-caption', manifest: device, points, band: m.band ?? null, verdictProblem: manifestVerdictProblem(m, basename(device)), burnProblem: burnedManifestProblem(m, basename(device)) };
   }
   const story = join(dir, `${name}.json`);
@@ -97,7 +101,7 @@ export function captionPoints(video, durationMs) {
       // title card, one per API call, the closing card), each unchanged for its time, so the middle of a beat shows it
       const kind = { title: 'title', call: 'step', closing: 'closing' };
       const points = m.beats.filter((b) => b.caption && Number.isFinite(b.atMs) && Number.isFinite(b.durationMs))
-        .map((b) => ({ atMs: Math.round(b.atMs + b.durationMs / 2), caption: clean(b.caption), kind: kind[b.kind] ?? 'step', ...(b.kind === 'closing' ? { verdict: m.closing?.verdict ?? null } : {}) }));
+        .map((b) => ({ atMs: Math.round(b.atMs + b.durationMs / 2), caption: clean(b.caption), kind: kind[b.kind] ?? 'step', ...(b.kind === 'call' && b.state === 'fail' ? { failedCheck: true } : {}), ...(b.kind === 'closing' ? { verdict: m.closing?.verdict ?? null } : {}) }));
       return { source: 'achilles-flow', manifest: story, points, verdictProblem: manifestVerdictProblem(m, basename(story)) };
     }
     if (Array.isArray(m.steps) && m.video) {
@@ -105,10 +109,12 @@ export function captionPoints(video, durationMs) {
       // caption before its action, so earlier the screen still shows the step before); the last step, with no next
       // caption to measure from, inside its reading time
       const steps = m.steps.filter((s, i) => s.caption && (i === 0 || s.caption !== m.steps[i - 1].caption));
+      // the captions of the checks that did not hold: their screens show the failure, not what the caption states
+      const failing = new Set((m.expectations ?? []).filter((e) => e.held === false && e.caption).map((e) => clean(e.caption)));
       const points = steps.map((s, i) => {
         const next = steps[i + 1]?.atMs;
         const at = next != null ? Math.max(s.atMs, next - 400) : s.atMs + Math.min(1500, Math.max(0, (durationMs - s.atMs) / 2));
-        return { atMs: Math.round(at), caption: clean(s.caption) };
+        return { atMs: Math.round(at), caption: clean(s.caption), ...(failing.has(clean(s.caption)) ? { failedCheck: true } : {}) };
       });
       const v = verdictLine(m.closing?.verdict);
       if (m.closing) points.push({ atMs: Math.max(0, durationMs - 1500), caption: clean(`${v ? `${v.text}\n` : ''}Expected: ${m.closing.expected}\nActual: ${m.closing.actual}`), kind: 'closing', verdict: m.closing.verdict ?? null });
@@ -157,7 +163,7 @@ export function watchVideo(video, { by = 'author', force = false, ffmpeg = ffmpe
     // a plain decode: no subtitle stream is rendered, so a caption that exists only as a track is not on the frame
     const r = run(ffmpeg, ['-v', 'error', '-y', '-ss', t, '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', `format=rgb24${scale}`, png]);
     if (r.status !== 0 || !existsSync(png)) throw Object.assign(new Error(`${video}: no frame at ${t} s: ${(r.stderr ?? '').split('\n')[0]}`), { exit: 2 });
-    const frame = { n: i + 1, atMs: p.atMs, frameAtMs: Math.round(shown * 1000), caption: p.caption, frame: png, ...(p.kind ? { kind: p.kind } : {}), ...(p.kind === 'closing' ? { verdict: p.verdict } : {}) };
+    const frame = { n: i + 1, atMs: p.atMs, frameAtMs: Math.round(shown * 1000), caption: p.caption, frame: png, ...(p.kind ? { kind: p.kind } : {}), ...(p.failedCheck ? { failedCheck: true } : {}), ...(p.kind === 'closing' ? { verdict: p.verdict } : {}) };
     // the strip under the footage at full resolution, for a step's caption (a title or closing card is the whole frame)
     if (caps.band && caps.band.top + caps.band.height <= info.height && !['title', 'closing'].includes(p.kind)) {
       const band = join(frameDir, `${n}-band.png`);
@@ -219,6 +225,7 @@ export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f)
     const read = f.seen?.captionAsRead;
     if (typeof read === 'string' && read.trim() && !readsVerdictFirst(read, v.words)) out.push(`frame ${f.n} (the closing card): the caption as read does not open with the verdict "${v.words}": read the card from its first line, the verdict, or say in seen.note that it is not there`);
   }
+  const failedRun = closings.some((f) => f.verdict === 'failed');
   for (const f of watch.frames) {
     const at = `frame ${f.n} (${f.atMs} ms, "${String(f.caption).split('\n').at(-1).slice(0, 60)}")`;
     const s = f.seen;
@@ -226,7 +233,13 @@ export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f)
     for (const k of ['captionVisible', 'captionMatches', 'screenMatches']) if (typeof s[k] !== 'boolean') out.push(`${at}: seen.${k} is not true or false`);
     if (s.captionVisible === false) { out.push(`${at}: no caption visible${s.note ? `: ${s.note}` : ''}`); continue; }
     if (s.captionMatches === false) out.push(`${at}: the caption on screen is not the one expected${s.note ? `: ${s.note}` : ''}`);
-    if (s.screenMatches === false) out.push(`${at}: the screen does not show what the caption says${s.note ? `: ${s.note}` : ''}`);
+    // a FAILED run's failing step: its caption states what should be on screen, and the screen shows the failure the
+    // verdict reports. That one frame may not match, when the manifest records the step as the one that failed and the
+    // closing card says FAILED; the watcher says in seen.note what the screen shows instead.
+    if (s.screenMatches === false) {
+      if (f.failedCheck && failedRun) { if (!String(s.note ?? '').trim()) out.push(`${at}: the run failed at this step, so its screen may differ from its caption, but seen.note is empty: say what the screen shows instead`); }
+      else out.push(`${at}: the screen does not show what the caption says${s.note ? `: ${s.note}` : ''}${f.failedCheck ? ' (the run failed at this step, but the closing card does not say FAILED)' : ''}`);
+    }
     if (s.captionVisible === true) {
       if (typeof s.captionAsRead !== 'string' || !s.captionAsRead.trim()) out.push(`${at}: seen.captionAsRead is empty: write the caption as read on the frame`);
       else if (readSimilarity(s.captionAsRead, f.caption) < READ_MIN) out.push(`${at}: the caption as read ("${s.captionAsRead.slice(0, 80)}") differs from the expected one`);
@@ -246,7 +259,10 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
     const problems = checkWatch(watch);
     if (problems.length) { err(`${f}: not watched clean\n${problems.map((p) => `  - ${p}`).join('\n')}`); return 1; }
     const verdict = verdictLine(watch.frames.find((f) => f.kind === 'closing')?.verdict);
-    out(`watched: ${watch.frames.length} frames of ${watch.video} by ${watch.by}; every caption visible, as written, and matching its screen; the closing card states ${verdict ? verdict.text : 'its verdict'}`);
+    // the failing step's frame, accepted under a FAILED card, is named with what its watcher saw on it
+    const failing = watch.frames.filter((x) => x.failedCheck && x.seen?.screenMatches === false);
+    const matching = failing.length ? `matching its screen except where the run failed (${failing.map((x) => `frame ${x.n}: ${x.seen.note}`).join('; ')})` : 'matching its screen';
+    out(`watched: ${watch.frames.length} frames of ${watch.video} by ${watch.by}; every caption visible, as written, and ${matching}; the closing card states ${verdict ? verdict.text : 'its verdict'}`);
     return 0;
   }
   if (!pos[0]) { err(USAGE); return 2; }

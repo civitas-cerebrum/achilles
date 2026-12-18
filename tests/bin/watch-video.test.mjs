@@ -256,3 +256,47 @@ test('an API flow video is watched end to end: frames taken, refused until watch
   const ok = spawnSync(process.execPath, [CLI, '--check', file], { encoding: 'utf8' });
   assert.equal(ok.status, 0, ok.stderr);
 });
+
+// A FAILED run's failing step: its caption states what should be on screen, and the screen shows the failure. Live
+// (LIB-2-fail, 2026-12-18): the honest FAILED storyboard video could not pass --check, its step 5 frame showing
+// "1 book on loan" under "the status counts two books on loan".
+test('checkWatch: under a FAILED card, the frame of the step the manifest records as failing may not match its screen, with a note; no other frame may', () => {
+  const check = (frames) => checkWatch({ video: '/v.mp4', videoSha256: 'h', frames }, { fileHash: () => 'h' });
+  const card = (verdict, words) => ({ n: 3, atMs: 9000, kind: 'closing', verdict, caption: `${words}\nExpected: two books on loan.\nActual: the check at step 2 did not hold.`, seen: clean({ caption: `${words}\nExpected: two books on loan.\nActual: the check at step 2 did not hold.` }) });
+  const step1 = { n: 1, atMs: 1000, caption: 'Step 1: borrow Dune', seen: clean({ caption: 'Step 1: borrow Dune' }) };
+  const failing = (seen = {}) => ({ n: 2, atMs: 5000, caption: 'Step 2: the status counts two books on loan', failedCheck: true, seen: { ...clean({ caption: 'Step 2: the status counts two books on loan' }), screenMatches: false, note: 'the status reads You have 1 book on loan', ...seen } });
+  // the failing step under a FAILED card, with a note: accepted
+  assert.deepEqual(check([step1, failing(), card('failed', '✗ FAILED')]), []);
+  // without a note saying what the screen shows: refused
+  assert.match(check([step1, failing({ note: '' }), card('failed', '✗ FAILED')]).join('\n'), /frame 2 .*the run failed at this step, so its screen may differ from its caption, but seen\.note is empty/);
+  // the same frame under a card that does not say FAILED: refused
+  assert.match(check([step1, failing(), card('passed', '✓ PASSED')]).join('\n'), /frame 2 .*the screen does not show what the caption says: .*\(the run failed at this step, but the closing card does not say FAILED\)/);
+  // another step's mismatch in the FAILED run: refused, the failing step's own acceptance does not spread
+  const other = { ...step1, seen: { ...step1.seen, screenMatches: false, note: 'the search results are empty' } };
+  const problems = check([other, failing(), card('failed', '✗ FAILED')]);
+  assert.equal(problems.length, 1);
+  assert.match(problems[0], /^frame 1 .*the screen does not show what the caption says: the search results are empty$/);
+  // the failing step's caption must still be on screen and read as written
+  assert.match(check([step1, failing({ captionMatches: false }), card('failed', '✗ FAILED')]).join('\n'), /frame 2 .*the caption on screen is not the one expected/);
+});
+
+test('failedCheck comes from the manifest: a storyboard expectation that did not hold, a failed flow call, a captions file\'s closing.failedStep', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'watch-failed-'));
+  writeFileSync(join(d, 'run.json'), JSON.stringify({
+    name: 'run', video: {}, steps: [{ n: 1, caption: 'Step 1: borrow Dune', atMs: 0 }, { n: 2, caption: 'Step 2: the status counts two books', atMs: 3000 }, { n: 3, caption: 'Step 3: the list shows Dune', atMs: 6000 }],
+    expectations: [{ step: 2, caption: 'Step 2: the status counts two books', held: false }, { step: 3, caption: 'Step 3: the list shows Dune', held: true }],
+    closing: { expected: 'e', actual: 'a', verdict: 'failed' },
+  }));
+  assert.deepEqual(captionPoints(join(d, 'run.mp4'), 12000).points.map((p) => Boolean(p.failedCheck)), [false, true, false, false]);
+  writeFileSync(join(d, 'flow.json'), JSON.stringify(flowManifest(d)));
+  assert.deepEqual(captionPoints(join(d, 'flow.mp4'), 18000).points.map((p) => Boolean(p.failedCheck)), [false, false, true, false], 'the call whose state is fail');
+  // achilles-caption marks the cue of closing.failedStep (a step number in the captions file, repeats collapsed into one cue)
+  const { checkCaptions, layoutCues } = await import('../../cli/caption-track.mjs');
+  const c = { title: 't', steps: [{ caption: 'a', atMs: 0 }, { caption: 'b', atMs: 3000 }, { caption: 'b', atMs: 4000 }, { caption: 'c', atMs: 7000 }], closing: { expected: 'e', actual: 'x', verdict: 'failed', failedStep: 3 } };
+  assert.deepEqual(checkCaptions(c), [], 'closing.failedStep is in the captions schema');
+  assert.notDeepEqual(checkCaptions({ ...c, closing: { ...c.closing, failedStep: 0 } }), []);
+  assert.deepEqual(layoutCues(c, 10000).cues.filter((q) => q.kind === 'step').map((q) => Boolean(q.failedCheck)), [false, true, false]);
+  assert.deepEqual(layoutCues({ ...c, closing: { ...c.closing, failedStep: undefined } }, 10000).cues.filter((q) => q.failedCheck), []);
+  writeFileSync(join(d, 'rec.captions.json'), JSON.stringify({ closing: { verdict: 'failed' }, checks: { captionsBurned: true }, cues: layoutCues(c, 10000).cues }));
+  assert.deepEqual(captionPoints(join(d, 'rec.captioned.mp4'), 20000).points.map((p) => Boolean(p.failedCheck)), [false, false, true, false, false]);
+});
