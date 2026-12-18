@@ -12,7 +12,7 @@ own misunderstanding and reported it as cover.
 1. Read the whole diff (an inspector dispatch), then write **3–6 candidate ACs** as observable, user-visible statements.
    "Clicking Apply closes the drawer and the result count updates": not "the `useFilters` hook
    dispatches correctly".
-2. Hand back `NEEDS_CONTEXT` once, with the numbered list and two more questions the diff cannot answer: **what should NOT change** (the regression surface) and **what would worry you most if it broke** (the risk ranking that decides where §8b's budget goes). One round trip, not an interview; independent work (worktree, environment) continues meanwhile and is named in the hand-back.
+2. Hand back `NEEDS_CONTEXT` once, with the numbered list and two more questions the diff cannot answer: **what should NOT change** (the regression surface) and **what would worry you most if it broke** (the risk ranking that decides where §8b looks hardest). One round trip, not an interview; independent work (worktree, environment) continues meanwhile and is named in the hand-back.
 3. On the re-dispatch, record the confirmed list verbatim in the ticket brief. From here it is Entry A: those are the ACs, and §9's report is written against them.
 
 If the re-dispatch carries no answers (the dev is unavailable), proceed on the derived list, **label every AC `derived, unconfirmed`

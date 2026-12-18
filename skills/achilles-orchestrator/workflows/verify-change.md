@@ -17,13 +17,13 @@ Core principle: the diff says where to look and what is risky; the live app says
 
 Every ticket gets its own run of steps 1–9; a second ticket in the same session re-enters at step 1 and gets its own bundle, named for its key.
 
-**Every step, every run: no trimmed shortcuts.** A run walks all of steps 1–9 in order, the 7a, 8b and 8c sub-steps included. Instructions from the person or the delegating coordinator (a named build, pre-checks, extra checks, captioned videos, an order limit) are folded into the step they belong to; they never replace the plan or drop a step, and a numbered list from the person is not a substitute workflow. The plan in `resume.json` always lists every step. A step that cannot run is reported `BLOCKED` or `NEEDS_CONTEXT` with its reason and stays in the plan, never skipped silently or dropped to save time. The only standing exception is step 2 when no PR exists (entry B), which the hand-back names.
+**Every step, every run: no trimmed shortcuts.** A run walks all of steps 1–9 in order, every sub-step included (4b, 5b, 7a, 8b, the compliance review, 8c–8e). Instructions from the person or the delegating coordinator (a named build, pre-checks, extra checks, captioned videos, an order limit) are folded into the step they belong to; they never replace the plan or drop a step, and a numbered list from the person is neither a substitute workflow nor a scope reduction. The plan in `resume.json` always lists every step. A step that cannot run is reported `BLOCKED` or `NEEDS_CONTEXT` with its reason and stays in the plan, never skipped silently or dropped to save time. Three things narrow a run, each by its own rule and each named in the hand-back: step 2 when no PR exists (entry B); a premise that is gone, which stops the run after step 4 until the answer resumes it (4b); and a verbatim scope reduction quoted from the user (SKILL.md §7, rules 1 and 5), which leaves the step it drops in the plan as `skipped` with the quote. How wide each step goes is the depth 4b states, and 5b decides what steps 6, 7a and 7 still have to cover; neither drops a step.
 
 ## Prerequisites
 
 A reachable app; a Playwright project with installed browsers; `git` worktree support; a tracker or pasted criteria; a second environment without the fix (or the merge-base); `E2E_MUTATION_CSS`/`E2E_MUTATION_INIT` hooks in the page fixture for the mutation probe (a sanctioned wiring shape, [TB-X2](../references/test-baseline.md#tb-x2)), or source-level mutation when the app runs locally. Missing items are one `NEEDS_CONTEXT`; a run without a negative control is reported as unverified, never as regression cover.
 
-Cost: one three-criteria ticket is roughly six full suite runs and twenty or more dispatches; budget for it; no step is scoped down to save cost. The loops are bounded: 8b ends at zero must-fix and at two fix cycles, a document is written once and reviewed once ([reporting](../references/verify-change/reporting.md) §"Write once, after the evidence is final"), and an author brief is one slice (SKILL.md §4).
+Cost: one three-criteria ticket is roughly six full suite runs and twenty or more dispatches; budget for it. No step is scoped down to save cost: a step's breadth follows the depth of 4b ([phase-4b](../references/verify-change/phase-4b-premise-and-depth.md) §"The depth"), and a light run still walks every step. The loops are bounded: 8b ends at zero must-fix and at two fix cycles, a document is written once and reviewed once ([reporting](../references/verify-change/reporting.md) §"Write once, after the evidence is final"), and an author brief is one slice (SKILL.md §4).
 
 ## Steps
 
@@ -69,7 +69,7 @@ The first run pays for the manual work once: step 7 turns every criterion and ev
 
 Before each dispatch that drives the app, check that the target responds. A target that stopped mid-round is `BLOCKED` with the time it went down; the round does not wait on it.
 
-The table is the round's scope: a brief does not scope a round tighter than it, and a round still walks every step.
+The table is the round's scope: a brief does not scope a round tighter than it, and a round still walks every step. Only a verbatim scope reduction quoted from the user narrows it further (SKILL.md §7, rule 1), and the hand-back says what it left out.
 
 ## The contract
 
