@@ -534,3 +534,19 @@ test('an ffmpeg without libass (no subtitles filter) is refused with the cause n
   assert.throws(() => captionTrack.captionRecording(rec, base, { ffmpeg: fake }), (e) => e.exit === 2 && /no subtitles filter \(built without libass\).*ffmpeg-static/.test(e.message));
   assert.ok(!existsSync(join(d, 'rec.captioned.mp4')) && !existsSync(join(d, 'rec.vtt')), 'nothing written');
 });
+
+// --font named the font by its file's base name, and libass matches the family the file declares: a file named zz.ttf
+// holding Courier New was drawn in the system's Arial (live, 2026-12-18). The family is read from the name table.
+test('fontFamily reads the family a font file declares (name ID 1), the base name when there is none', () => {
+  const d = mkdtempSync(join(tmpdir(), 'caption-font-'));
+  // a minimal sfnt: the offset table, one table record ('name'), and a name table with a Mac and a Windows family
+  const family = 'Courier New'; const utf16 = Buffer.from(family, 'utf16le').swap16(); const latin = Buffer.from('Mac Family', 'latin1');
+  const name = Buffer.alloc(6 + 2 * 12); name.writeUInt16BE(0, 0); name.writeUInt16BE(2, 2); name.writeUInt16BE(6 + 2 * 12, 4);
+  [[1, 0, 0, 1, latin.length, 0], [3, 1, 0x409, 1, utf16.length, latin.length]].forEach((r, i) => r.forEach((v, k) => name.writeUInt16BE(v, 6 + i * 12 + k * 2)));
+  const head = Buffer.alloc(12 + 16); head.writeUInt32BE(0x00010000, 0); head.writeUInt16BE(1, 4); head.write('name', 12, 'latin1'); head.writeUInt32BE(28, 20); head.writeUInt32BE(name.length + latin.length + utf16.length, 24);
+  writeFileSync(join(d, 'zz.ttf'), Buffer.concat([head, name, latin, utf16]));
+  assert.equal(captionTrack.fontFamily(join(d, 'zz.ttf')), 'Courier New', 'the Windows (UTF-16) family name, whatever the file is called');
+  writeFileSync(join(d, 'Plain-Bold.ttf'), 'not a font');
+  assert.equal(captionTrack.fontFamily(join(d, 'Plain-Bold.ttf')), 'Plain-Bold', 'unreadable: the base name, as before');
+  assert.match(captionTrack.toAss([{ kind: 'step', startMs: 0, endMs: 1000, text: 'Step 1: a' }], { width: 320, height: 640 }, { fontSize: 16, margin: 10, height: 40 }, captionTrack.fontFamily(join(d, 'zz.ttf'))), /Style: Step,Courier New,/);
+});
