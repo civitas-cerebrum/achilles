@@ -1,0 +1,68 @@
+{
+  "schema": "achilles/api-transcript@1",
+  "test": {
+    "title": "orders survive a dropped connection",
+    "file": "tests/e2e/api/orders.api.spec.ts",
+    "status": "passed"
+  },
+  "generator": {
+    "name": "@civitas-cerebrum/element-interactions",
+    "version": "0.5.0"
+  },
+  "redaction": {
+    "count": 0
+  },
+  "calls": [
+    {
+      "id": "c1",
+      "seq": 1,
+      "startedAt": "2026-12-18T09:00:00.000Z",
+      "durationMs": 3000,
+      "request": {
+        "method": "GET",
+        "url": "https://orders.example.test/api/orders",
+        "path": "/orders",
+        "headers": {}
+      },
+      "response": null,
+      "error": {
+        "name": "WasapiException",
+        "message": "Request timed out after 3s: GET https://orders.example.test/api/orders"
+      },
+      "checks": [],
+      "links": []
+    },
+    {
+      "id": "c2",
+      "seq": 2,
+      "provider": "orders",
+      "startedAt": "2026-12-18T09:00:03.100Z",
+      "durationMs": 41,
+      "request": {
+        "method": "GET",
+        "url": "https://orders.example.test/api/report",
+        "path": "/report",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "statusText": "OK",
+        "headers": {
+          "content-type": "text/plain"
+        },
+        "body": "order-1 ok\norder-2 ok",
+        "truncated": true
+      },
+      "checks": [
+        {
+          "kind": "header",
+          "path": "content-type",
+          "expected": "text/plain",
+          "actual": "text/plain",
+          "pass": true
+        }
+      ],
+      "links": []
+    }
+  ]
+}

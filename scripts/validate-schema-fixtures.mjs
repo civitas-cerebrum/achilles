@@ -157,6 +157,7 @@ validateStandaloneFixtures('schemas/compliance-strict.schema.json', 'schemas/com
 validateStandaloneFixtures('schemas/refactor-plan.schema.json', 'schemas/refactor-plan.fixtures');
 validateStandaloneFixtures('schemas/assertion-record.schema.json', 'schemas/assertion-record.fixtures');
 validateStandaloneFixtures('schemas/refactor-suite-state.schema.json', 'schemas/refactor-suite-state.fixtures');
+validateStandaloneFixtures('schemas/api-transcript.schema.json', 'schemas/api-transcript.fixtures');
 
 // The factory-rules schema is the per-project rule-file contract (cli/ reads it),
 // so it has its own block. Its floors and closed
