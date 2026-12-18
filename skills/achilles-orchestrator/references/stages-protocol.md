@@ -96,7 +96,7 @@ Runs every time Stage 4a returns clean, per spec, before moving on. Two parts, i
 4. **Fixtures**: [TB-A9](test-baseline.md#tb-a9).
 5. **Flow control and structure**: [TB-F1](test-baseline.md#tb-f1) to [TB-F7](test-baseline.md#tb-f7), [TB-S1](test-baseline.md#tb-s1) to [TB-S9](test-baseline.md#tb-s9).
 6. **Oracle**: [TB-R4](test-baseline.md#tb-r4), [TB-R5](test-baseline.md#tb-r5), [TB-R6](test-baseline.md#tb-r6).
-7. **Identity**: [TB-I1](test-baseline.md#tb-i1) to [TB-I4](test-baseline.md#tb-i4).
+7. **Identity**: [TB-I1](test-baseline.md#tb-i1) to [TB-I5](test-baseline.md#tb-i5): ids, defect pointers, and the scenario in plain language (`step` and `expected` annotations).
 8. **Timeouts**: [TB-W1](test-baseline.md#tb-w1). Strip an override without a recorded reason and re-run; a timeout failure means the need is real: revert that call and add the `// perf:` or `// slow:` comment.
 9. **Support files the change touched**: [TB-X1](test-baseline.md#tb-x1) to [TB-X4](test-baseline.md#tb-x4).
 

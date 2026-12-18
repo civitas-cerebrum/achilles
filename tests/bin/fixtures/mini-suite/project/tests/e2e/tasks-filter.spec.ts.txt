@@ -1,7 +1,7 @@
 import { test } from './fixtures/base';
 
 test.describe('filtering tasks', () => {
-  test('TCTK-0004 · the Done filter shows only completed tasks', async ({ page, steps }) => {
+  test('TCTK-0004 · the Done filter shows only completed tasks', { annotation: [{ type: 'step', description: 'Add two tasks' }, { type: 'step', description: 'Tick the first as done' }, { type: 'step', description: 'Choose the Done filter' }, { type: 'expected', description: 'Only the completed task is listed' }] }, async ({ page, steps }) => {
     await steps.navigateTo('/');
     await steps.fill('newTaskInput', 'TasksPage', 'Write report');
     await steps.click('addTaskButton', 'TasksPage');

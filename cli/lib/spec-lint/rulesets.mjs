@@ -5,8 +5,8 @@
 // `achilles-spec-lint --update-baseline --ruleset-upgrade` records it from the content. Each new ruleset
 // gets a CHANGELOG line.
 //
-// TB-S8 (a change under the inspect directory) and TB-A13 (a version gap, blocking only in a touched test)
-// are decided per change and never counted.
+// TB-S8 (a change under the inspect directory), TB-A13 (a version gap) and TB-I5 (a test without its scenario in
+// plain language), the last two blocking only in a new or touched test, are decided per change and never counted.
 
 export const RULESETS = [
   {
@@ -21,7 +21,10 @@ export const RULESETS = [
 ];
 
 /** Rules decided per change, never counted in a baseline. */
-export const PER_CHANGE = new Set(['TB-S8', 'TB-A13']);
+export const PER_CHANGE = new Set(['TB-S8', 'TB-A13', 'TB-I5']);
+
+/** Advisory rules that block in a new or touched test (legacy sites stay advisory). */
+export const TOUCHED_BLOCKING = new Set(['TB-A13', 'TB-I5']);
 
 export const CURRENT_RULESET = RULESETS[RULESETS.length - 1].id;
 

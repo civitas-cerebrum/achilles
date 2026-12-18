@@ -360,7 +360,9 @@ export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
 ```
 
 In the spec, `await caption('Step 2: open the basket and tap Checkout')` comes right before that step's
-actions, in the ticket's words (awaited: it returns once the caption has had its reading time). Each step's
+actions, in the ticket's words: the captions are the test's `step` annotations, in the same order and numbering, and
+the closing card's expected result is its `expected` annotation ([TB-I5](../../achilles-orchestrator/references/test-baseline.md#tb-i5)).
+It is awaited: it returns once the caption has had its reading time. Each step's
 caption stays on through its result: the next `caption()`, and the stop after the last step, first hold the screen
 the step led to for `RESULT_MS` (1.5 s), so a viewer and `achilles-watch` (which looks 400 ms before the next
 caption) see the result, not the screen before it. A step whose

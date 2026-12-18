@@ -1,0 +1,6 @@
+// spec-lint fixture: a new test without its scenario in plain language blocks the change
+import { test } from './fixtures/base';
+
+test('TCOR-000330 · the order list shows the latest order first', async ({ steps }) => { // EXPECT TB-I5/blocking
+  await steps.verifyPresence('orderRow', 'OrdersPage');
+});

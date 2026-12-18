@@ -12,9 +12,9 @@ const BIN = path.join(REPO, 'cli', 'spec-lint.mjs');
 const run = (root, args = []) => spawnSync(process.execPath, [BIN, ...args], { cwd: root, encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: root } });
 const validate = makeAjv().compile(JSON.parse(readFileSync(path.join(REPO, 'schemas', 'spec-lint-report.schema.json'), 'utf8')));
 
-const CLEAN = "import { test } from './fixtures/base';\ntest('TCAB-0001 · x', async ({ steps }) => { await steps.navigateTo('/'); await steps.verifyPresence('heading', 'HomePage'); });\n";
+const CLEAN = "import { test } from './fixtures/base';\ntest('TCAB-0001 · x', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ steps }) => { await steps.navigateTo('/'); await steps.verifyPresence('heading', 'HomePage'); });\n";
 const PINNED = { 'tests/compliance-baseline.json': '{ "idPattern": "house-default" }\n' };
-const RAW = "import { test } from './fixtures/base';\ntest('TCAB-0002 · x', async ({ page }) => {\n  await page.goto('/');\n});\n";
+const RAW = "import { test } from './fixtures/base';\ntest('TCAB-0002 · x', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page }) => {\n  await page.goto('/');\n});\n";
 
 function withProject(files, fn, opts) {
   const root = tempRoot();
@@ -80,7 +80,7 @@ test('a file that runs past the time budget exits 3', () => withProject({ 'tests
 }));
 
 test('a waived finding does not fail the run and is reported as waived', () => withProject({
-  'tests/e2e/a.spec.ts': "import { test } from './fixtures/base';\ntest('TC-3 · x', async ({ page }) => {\n  // achilles-allow TB-A4 -- the theme flag must exist before any page script runs\n  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));\n});\n",
+  'tests/e2e/a.spec.ts': "import { test } from './fixtures/base';\ntest('TC-3 · x', { annotation: [{ type: 'step', description: 'Open the page' }, { type: 'expected', description: 'The page shows its heading' }] }, async ({ page }) => {\n  // achilles-allow TB-A4 -- the theme flag must exist before any page script runs\n  await page.addInitScript(() => localStorage.setItem('theme', 'dark'));\n});\n",
 }, (root) => {
   const r = run(root, ['--json']);
   assert.equal(r.status, 0, r.stdout);

@@ -1,0 +1,12 @@
+// spec-lint fixture: an untouched legacy test stays advisory while the touched test states its scenario
+import { test } from './fixtures/base';
+
+test('TCOR-000340 · an older test the change does not touch', async ({ steps }) => { // EXPECT TB-I5/advisory
+  await steps.verifyPresence('orderRow', 'OrdersPage');
+});
+
+test('TCOR-000341 · the order list shows the latest order first', {
+  annotation: [{ type: 'step', description: 'Open the order list' }, { type: 'expected', description: 'The newest order is the first row' }],
+}, async ({ steps }) => {
+  await steps.verifyPresence('orderRow', 'OrdersPage');
+});

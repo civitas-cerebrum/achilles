@@ -20,19 +20,23 @@ tests/
 - All selectors in `page-repository.json`; no inline selectors (citation: canon: `../../achilles-orchestrator/references/test-composition-standards.md` §3.1)
 - Test names describe the bug: `test('@bug-discovery double-click submit creates duplicate record')`
 - Tests grouped in `test.describe('Bug Discovery — [category]')` blocks
-- Each test has a JSDoc comment:
+- Each test has a JSDoc comment, and states its reproduction steps in plain language as `step` annotations, with the correct behaviour as `expected` and the defect as `actual` ([TB-I5](../../achilles-orchestrator/references/test-baseline.md#tb-i5); a commit of a new reproduction test without them is refused):
 
 ```ts
 /**
  * @finding <journey-slug>-<nn>   // standalone; coverage-expansion uses <journey-slug>-<pass>-<nn>
  * @severity critical
  * @phase 1b
- * @steps
- * 1. Navigate to /checkout
- * 2. Click submit twice rapidly
- * 3. Check order count
  */
-test('@bug-discovery double-click submit creates duplicate', async ({ steps }) => {
+test('@bug-discovery double-click submit creates duplicate', {
+  annotation: [
+    { type: 'step', description: 'Open checkout with one item in the basket' },
+    { type: 'step', description: 'Press "Place order" twice in quick succession' },
+    { type: 'step', description: 'Open the order history' },
+    { type: 'expected', description: 'Exactly one new order is listed' },
+    { type: 'actual', description: 'Two identical orders are listed' },
+  ],
+}, async ({ steps }) => {
   // ...
 });
 ```
@@ -49,7 +53,9 @@ Assert the **correct** behavior so the test **fails** against the current buggy 
 
 ```ts
 // defect: tests/e2e/docs/adversarial-findings.md#<journey-slug>-03
-test('TCBD-000412 · @bug-discovery @known-defect double-click submit creates duplicate', async ({ steps }) => {
+test('TCBD-000412 · @bug-discovery @known-defect double-click submit creates duplicate', {
+  annotation: [ /* the steps, expected and actual of the test above */ ],
+}, async ({ steps }) => {
   // ...
 });
 ```
