@@ -15,6 +15,11 @@
 
 ### Added
 
+- **`endMs` in a caption track: the last frame is held until the recording was stopped.** A phone sends no frames
+  while its screen is still, so a recording whose last seconds showed one screen ends at the last change, and the
+  last step was cut short or dropped (live, 2026-12-18: the last step at 56.9 s of a 57.4 s file, the recording
+  stopped 4 s later). `achilles-caption` extends the footage to `endMs` with the last frame (`lastFrameHeldMs` in the
+  manifest); the platform recipe records it.
 - **`npx --no-install achilles-watch`: evidence videos are watched before they are cited, web and device** (`cli/watch-video.mjs`).
   - **Why:** "watch it once" was an instruction with no artifact, and no reviewer looked at a video's frames, so nobody saw that the captions were missing, or that a caption described an adb check while the screen showed an order-tracking page.
   - **What it does:** one frame per caption (a step's end, once its action ran; a card's middle), the frame on screen at that moment, from the attached file decoded as a plain player decodes it (a caption track is never rendered onto it); for a device video also the caption band at full resolution. The captions come from the manifest beside the video (`achilles-caption`'s or `achilles-video`'s). The watcher opens every frame and records `captionVisible`, `captionAsRead`, `captionMatches`, `screenMatches`; `--check` fails a frame with no verdict, a false answer, a caption read differently from the one expected, or a video changed since.

@@ -308,3 +308,23 @@ test('a step on screen for less than its reading time is reported and fails ever
   const pair = layoutCues({ ...base, steps: [{ caption: 'tap A', atMs: 0 }, { caption: 'tap B', atMs: 0 }, { caption: 'tap C', atMs: 3000 }] }, 20000);
   assert.equal(pair.hurried.length, 1);
 });
+
+// A live run (2026-12-18): the test's last step started 0.5 s before the file ended, though the recording ran 4 s
+// more. The phone sends no frames while its screen is still, so the file ends at the last change. With endMs, the
+// fixture's stop time, the last frame is held until then, and the last step has its time on screen.
+test('endMs: a recording whose file ends at the last screen change is held to the stop, the last step shown', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
+  const d = mkdtempSync(join(tmpdir(), 'cap-endms-'));
+  const rec = join(d, 'recording.mp4');
+  assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=4:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
+  const caps = { ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'read the result', atMs: 3800 }], endMs: 7000 };
+  writeFileSync(join(d, 'c.json'), JSON.stringify(caps));
+  const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, everyStepShown: true, everyStepReadable: true });
+  assert.equal(m.durationMs, 7000);
+  assert.equal(m.lastFrameHeldMs, 3000);
+  assert.equal(m.layout.footageEndMs - m.layout.footageStartMs, 7000);
+  // without endMs the same step would be cut to 0.2 s and reported
+  assert.equal(layoutCues({ ...caps, endMs: undefined }, 4000).dropped.length, 1);
+});

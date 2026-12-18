@@ -9,6 +9,7 @@
   "properties": {
     "title": { "type": "string", "minLength": 1, "description": "What the recording shows, so a forwarded file still says what it is." },
     "label": { "enum": ["run", "discovery"], "description": "A recording of the discovery walk is labelled as such, never as the run. Default run." },
+    "endMs": { "type": "integer", "minimum": 0, "description": "When the recording was stopped, in ms from its start. A phone sends no frames while its screen is still, so the file can end at the last change, before the recording was stopped; the last frame is then held until endMs, which is what the screen showed." },
     "steps": {
       "type": "array",
       "minItems": 1,

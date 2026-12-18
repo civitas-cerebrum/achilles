@@ -310,6 +310,8 @@ export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
     if (steps.length) await new Promise((r) => setTimeout(r, 4000));
     const dir = mkdtempSync(join(tmpdir(), 'rec-'));
     const mp4 = join(dir, 'recording.mp4');
+    // a still screen sends no frames, so the file can end before the stop; achilles-caption holds the last frame to endMs
+    const endMs = Date.now() - t0;
     writeFileSync(mp4, Buffer.from(await rec.stopRecordingScreen(), 'base64'));
     await testInfo.attach('recording', { path: mp4, contentType: 'video/mp4' });
     if (!steps.length) return;
@@ -318,7 +320,7 @@ export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
     const failure = (testInfo.error?.message ?? '').split('\n').find((l) => l.trim()) ?? 'failed';
     const actual = testInfo.status === 'passed' ? (ann('actual') ?? 'as expected') : testInfo.status === 'skipped' ? 'skipped' : failure;
     writeFileSync(join(dir, 'captions.json'), JSON.stringify({
-      title: testInfo.title, steps,
+      title: testInfo.title, steps, endMs,
       closing: { expected: ann('expected') ?? 'see the test title', actual },
     }));
     try {

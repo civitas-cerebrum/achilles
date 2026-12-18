@@ -307,8 +307,13 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   const name = basename(recording, extname(recording));
   const files = { vtt: join(dir, `${name}.vtt`), mp4: join(dir, `${name}.captioned.mp4`), manifest: join(dir, `${name}.captions.json`) };
   if (!force && existsSync(files.mp4)) throw Object.assign(new Error(`${files.mp4} exists; pass --force to replace it`), { exit: 2 });
-  const dur = durationMs(ffmpeg, recording);
-  if (!dur) throw Object.assign(new Error(`${recording} is not a readable video`), { exit: 2 });
+  const fileDur = durationMs(ffmpeg, recording);
+  if (!fileDur) throw Object.assign(new Error(`${recording} is not a readable video`), { exit: 2 });
+  // A phone sends no frames while its screen is still: when the screen did not change in the last seconds before the
+  // recording was stopped, the file ends at the last change. With `endMs` the footage lasts until the stop, the last
+  // frame held, which is what the screen showed; the closing card then never cuts the last step short.
+  const holdMs = Number.isInteger(captions.endMs) && captions.endMs > fileDur ? captions.endMs - fileDur : 0;
+  const dur = fileDur + holdMs;
   mkdirSync(dir, { recursive: true });
   const layout = layoutCues(captions, dur);
   const { cues, dropped, hurried } = layout;
@@ -322,7 +327,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   writeFileSync(ass, toAss(cues, size, band, font ? basename(font, extname(font)) : 'Arial'));
   const P = size.height + band.height; const navy = `0x${NAVY}`;
   const card = (ms, tag) => `color=c=${navy}:s=${size.width}x${P}:r=${OUT_FPS}:d=${ms / 1000},format=yuv420p,setsar=1[${tag}]`;
-  const graph = `${card(layout.titleMs, 'title')};[0:v]fps=${OUT_FPS}:round=up,pad=${size.width}:${P}:0:0:color=${navy},format=yuv420p,setsar=1[footage];${card(layout.closingMs, 'closing')};`
+  const graph = `${card(layout.titleMs, 'title')};[0:v]fps=${OUT_FPS}:round=up,${holdMs ? `tpad=stop_mode=clone:stop_duration=${holdMs / 1000},` : ''}pad=${size.width}:${P}:0:0:color=${navy},format=yuv420p,setsar=1[footage];${card(layout.closingMs, 'closing')};`
     + `[title][footage][closing]concat=n=3:v=1:a=0,subtitles=${filterPath(ass)}${font ? `:fontsdir=${filterPath(dirname(resolve(font)))}` : ''}[v]`;
   const audio = /Stream #[^\n]*Audio:/.test(run(ffmpeg, ['-hide_banner', '-i', recording]).stderr ?? '');
   // The title card, then the footage with the strip under it, then the closing card: cards added before and after,
@@ -335,7 +340,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
     '-map', '[v]', ...(audio ? ['-map', '[a]', '-c:a', 'aac'] : []), '-bf', '0',
     '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart',
     '-metadata', `title=${cleanText(captions.title).replace(/\n/g, ' ')}`, files.mp4]);
-  const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, title: cleanText(captions.title), label: captions.label ?? 'run', cues,
+  const manifest = { recording: resolve(recording), recordingVideoMd5: videoHash(ffmpeg, recording) ?? null, durationMs: dur, ...(holdMs ? { lastFrameHeldMs: holdMs } : {}), title: cleanText(captions.title), label: captions.label ?? 'run', cues,
     layout: { titleMs: layout.titleMs, footageStartMs: layout.footageStartMs, footageEndMs: layout.footageEndMs, closingMs: layout.closingMs, totalMs: layout.totalMs },
     band: { top: size.height, height: band.height, fontSize: band.fontSize, font: font ? resolve(font) : 'Arial (system)' }, vtt: files.vtt, mp4: null, checks: {} };
   if (dropped.length) {
