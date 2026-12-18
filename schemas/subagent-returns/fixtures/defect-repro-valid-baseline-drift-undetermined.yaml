@@ -26,6 +26,9 @@ baseline:
     command: git merge-base --is-ancestor 9b07e3d origin/main
     exit: 0
     against: 2c4e8a1
+  merge-base-build:
+    available: false
+    reason: no CI artifact of the merge-base and no local build tooling on this machine
   drift:
     merge-base: 5d1f0aa
     direction: behind

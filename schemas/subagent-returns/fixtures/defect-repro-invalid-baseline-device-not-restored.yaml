@@ -40,6 +40,7 @@ baseline:
   observed: 3
   restored: false
   identified-by: the same misplaced address in paragraph 3 on main, same screen text
+  signature-match: full
   install-grant:
     brief: .achilles/runs/qa-x/briefs/repro-d2.md
     line: "Main build: you may install the main debug build in place of the PR build on this device, then reinstall the PR build."

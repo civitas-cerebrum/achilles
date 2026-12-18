@@ -40,6 +40,7 @@ baseline:
   observed: 4
   reason: main already drops the date of birth; the PR also moves the address into the birth-month blank
   identified-by: the same misplaced address in paragraph 3 on main, same screen text
+  signature-match: full
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

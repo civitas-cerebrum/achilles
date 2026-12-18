@@ -14,6 +14,7 @@ baseline:
   result: reproduced
   origin: pre-existing
   criterion: "AC1: closing the payment tab returns to checkout"
+  criterion-reading: still-works
   method: live
   platform: android
   change-build: com.example.app 5.12.0 (build 51203), PR build
@@ -47,6 +48,7 @@ baseline:
   attempts: 4
   observed: 4
   identified-by: the same status message on the same screen after closing the payment tab
+  signature-match: full
   evidence:
     - .achilles/runs/qa-x/repro-d3/main-status.png
   restored: true

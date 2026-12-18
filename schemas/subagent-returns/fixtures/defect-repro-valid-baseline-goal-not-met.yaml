@@ -14,6 +14,7 @@ baseline:
   result: reproduced
   origin: goal-not-met
   criterion: "AC1: the legacy return link no longer opens the old checkout"
+  criterion-reading: change-goal
   method: live
   platform: android
   change-build: com.example.app 5.12.0 (build 51203), PR build
@@ -39,6 +40,7 @@ baseline:
   attempts: 4
   observed: 4
   identified-by: the legacy return link opens the old checkout screen, its title text matching the change build's
+  signature-match: full
   evidence:
     - .achilles/runs/qa-x/repro-d2/main-legacy-link.png
   goal: "AC1: the legacy return link no longer opens the old checkout"

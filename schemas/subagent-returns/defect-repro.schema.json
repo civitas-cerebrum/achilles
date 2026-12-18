@@ -216,7 +216,8 @@
             },
             "days": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "description": "Days between the build's commit date and the merge-base's, either way, rounded up (3.01 is 4)."
             },
             "overlap": {
               "type": "object",
@@ -364,9 +365,10 @@
               "enum": [
                 "embedded",
                 "ci-metadata",
-                "deployment-record"
+                "deployment-record",
+                "local-build"
               ],
-              "description": "embedded: the build's own metadata; ci-metadata: the CI run that built it (needs both SHA-256 values, equal); deployment-record: the environment's deployment history (web)."
+              "description": "embedded: the build's own metadata; ci-metadata: the CI run that built it (needs both SHA-256 values, equal); deployment-record: the environment's deployment history (web). local-build: built from a clean checkout of main-commit (needs command and clean: true)."
             },
             "ref": {
               "type": "string",
@@ -380,6 +382,15 @@
             "installed-sha256": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"
+            },
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "description": "local-build: the build command run."
+            },
+            "clean": {
+              "type": "boolean",
+              "description": "local-build: git status --porcelain was empty before the build, and git rev-parse HEAD equalled main-commit."
             }
           },
           "allOf": [
@@ -412,6 +423,37 @@
                   }
                 }
               }
+            },
+            {
+              "type": "object",
+              "if": {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "local-build"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "required": [
+                  "command",
+                  "clean"
+                ],
+                "properties": {
+                  "command": {
+                    "type": "string"
+                  },
+                  "clean": {
+                    "type": "boolean",
+                    "const": true
+                  }
+                }
+              }
             }
           ],
           "description": "Where main-commit was read; never the name the tool was asked for."
@@ -425,6 +467,49 @@
           "type": "string",
           "minLength": 1,
           "description": "For a pre-existing defect that maps to a criterion: why that criterion does not ask this change to fix it."
+        },
+        "criterion-reading": {
+          "type": "string",
+          "enum": [
+            "change-goal",
+            "still-works"
+          ],
+          "description": "How the criterion was read: what this change is to do, or behaviour it must keep."
+        },
+        "signature-match": {
+          "type": "string",
+          "enum": [
+            "full",
+            "partial",
+            "none"
+          ],
+          "description": "Whether main shows the defect's claim against its oracle (not just its title)."
+        },
+        "signature-diff": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For partial and none: the part of the signature that differs on main."
+        },
+        "claim-reproduced": {
+          "type": "boolean",
+          "description": "For partial: the claim itself, checked against its oracle, reproduces on main."
+        },
+        "merge-base-build": {
+          "type": "object",
+          "required": [
+            "available",
+            "reason"
+          ],
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "description": "When related overlap or age left the origin undetermined: whether a build of the merge-base could be had, and why not."
         }
       },
       "allOf": [
@@ -808,10 +893,14 @@
           "then": {
             "type": "object",
             "required": [
-              "identified-by"
+              "identified-by",
+              "signature-match"
             ],
             "properties": {
               "identified-by": {
+                "type": "string"
+              },
+              "signature-match": {
                 "type": "string"
               }
             }
@@ -1001,6 +1090,149 @@
                 "not": {
                   "const": "none"
                 }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "criterion"
+            ],
+            "properties": {
+              "criterion": {
+                "type": "string",
+                "not": {
+                  "const": "none"
+                }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "criterion-reading"
+            ],
+            "properties": {
+              "criterion-reading": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "origin"
+            ],
+            "properties": {
+              "origin": {
+                "type": "string",
+                "const": "pre-existing"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "criterion-reading": {
+                "type": "string",
+                "not": {
+                  "const": "change-goal"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "signature-match"
+            ],
+            "properties": {
+              "signature-match": {
+                "type": "string",
+                "enum": [
+                  "partial",
+                  "none"
+                ]
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "signature-diff"
+            ],
+            "properties": {
+              "signature-diff": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "signature-match"
+            ],
+            "properties": {
+              "signature-match": {
+                "type": "string",
+                "const": "none"
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "string",
+                "not": {
+                  "const": "reproduced"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "if": {
+            "type": "object",
+            "required": [
+              "signature-match",
+              "origin"
+            ],
+            "properties": {
+              "signature-match": {
+                "type": "string",
+                "const": "partial"
+              },
+              "origin": {
+                "type": "string",
+                "not": {
+                  "const": "undetermined"
+                }
+              }
+            }
+          },
+          "then": {
+            "type": "object",
+            "required": [
+              "claim-reproduced"
+            ],
+            "properties": {
+              "claim-reproduced": {
+                "type": "boolean",
+                "const": true
               }
             }
           }

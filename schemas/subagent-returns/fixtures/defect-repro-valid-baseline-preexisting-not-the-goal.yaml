@@ -14,6 +14,7 @@ baseline:
   result: reproduced
   origin: pre-existing
   criterion: "AC3: the payment tab closes after a cancelled payment"
+  criterion-reading: still-works
   not-the-goal: "AC3 asks the tab to close, which it does; the status shown afterwards is not in this ticket"
   method: live
   platform: android
@@ -48,6 +49,7 @@ baseline:
   attempts: 4
   observed: 4
   identified-by: the same status message on the same screen after closing the payment tab
+  signature-match: full
   evidence:
     - .achilles/runs/qa-x/repro-d3/main-status.png
   restored: true

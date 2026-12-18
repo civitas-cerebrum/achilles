@@ -432,7 +432,8 @@ export function mainProofGaps(b: Record<string, unknown>, origin: string): strin
   if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}/.test(str(b['main-commit-date']))) gaps.push('the main build gives no date for its commit (baseline.main-commit-date)')
   const src = (b['main-commit-source'] ?? {}) as Record<string, unknown>
   const kind = str(src.kind)
-  if (!['embedded', 'ci-metadata', 'deployment-record'].includes(kind) || !str(src.ref).trim()) gaps.push(`the main build does not say where its commit was read (baseline.main-commit-source: kind embedded, ci-metadata or deployment-record, and ref) (${BASELINE_REF} §"The main build")`)
+  if (!['embedded', 'ci-metadata', 'deployment-record', 'local-build'].includes(kind) || !str(src.ref).trim()) gaps.push(`the main build does not say where its commit was read (baseline.main-commit-source: kind embedded, ci-metadata, deployment-record or local-build, and ref) (${BASELINE_REF} §"The main build")`)
+  else if (kind === 'local-build' && (!str(src.command).trim() || src.clean !== true)) gaps.push('a local build of main that does not record its build command and a clean checkout of main-commit (main-commit-source.command, clean: true: git status --porcelain empty, git rev-parse HEAD equal to main-commit)')
   else if (kind === 'ci-metadata') {
     const art = str(src['artifact-sha256']).toLowerCase()
     const inst = str(src['installed-sha256']).toLowerCase()
@@ -461,10 +462,16 @@ export function mainProofGaps(b: Record<string, unknown>, origin: string): strin
   const bad = hunks.filter(h => !h || typeof h !== 'object' || !str((h as Record<string, unknown>).file).trim() || !str((h as Record<string, unknown>).summary).trim())
   if (bad.length > 0) gaps.push('an overlap hunk with no file or no summary (drift.overlap.hunks: file and a one-line summary each)')
   if (hunks.length > 0 && (typeof ov.related !== 'boolean' || !str(ov.reason).trim())) gaps.push(`${hunks.length} hunk(s) between the build and the merge-base touch the root-cause files, with no judgement whether they change the defect's code path (drift.overlap.related and reason) (${BASELINE_REF} §"The main build")`)
+  if (!Number.isInteger(days)) gaps.push(`drift.days ${days} is not a whole number: round the time between the two commit dates up (3.01 is 4)`)
   const far = days > MAX_DRIFT_DAYS
-  if (origin !== 'undetermined' && (far || ov.related === true)) {
-    const where = direction === 'ahead' ? `${ahead} commits ahead of` : `${behind} commits behind`
-    gaps.push(`a main build ${days} days and ${where} the merge-base${ov.related === true ? ', with commits that change the defect\'s code path,' : ''} cannot classify it: the origin is undetermined (${BASELINE_REF} §"The main build")`)
+  const where = direction === 'ahead' ? `${ahead} commits ahead of` : `${behind} commits behind`
+  if (origin !== 'undetermined' && (far || ov.related === true))
+    gaps.push(`a main build ${days} days and ${where} the merge-base${ov.related === true ? ', with commits that change the defect\'s code path,' : ''} cannot classify it: install a build of the merge-base instead, or the origin is undetermined (${BASELINE_REF} §"Which build, in order")`)
+  else if (origin === 'undetermined' && (far || ov.related === true) && direction !== 'same') {
+    const mb = (b['merge-base-build'] ?? {}) as Record<string, unknown>
+    if (typeof b['merge-base-build'] !== 'object' || typeof mb.available !== 'boolean' || !str(mb.reason).trim())
+      gaps.push(`undetermined on a main build ${where} the merge-base, with no word on a build of the merge-base itself (baseline.merge-base-build: available, reason); the next step is that build, not stopping (${BASELINE_REF} §"Which build, in order")`)
+    else if (mb.available === true) gaps.push(`a build of the merge-base is available: install it and classify on it rather than stopping at undetermined on a build ${where} the merge-base (${BASELINE_REF} §"Which build, in order")`)
   }
   return gaps
 }
@@ -499,6 +506,9 @@ export async function baselineGaps(block: Record<string, unknown>, exists: (path
   const criterion = str(b.criterion).trim()
   if (seen && !criterion) gaps.push(`baseline.origin ${origin} names no criterion it maps to (baseline.criterion: the criterion or ticket goal, or none)`)
   if (origin === 'goal-not-met' && criterion.toLowerCase() === 'none') gaps.push('baseline.origin goal-not-met with criterion none: a goal not met maps to the criterion or ticket goal it misses')
+  const reading = str(b['criterion-reading'])
+  if (criterion && criterion.toLowerCase() !== 'none' && !['change-goal', 'still-works'].includes(reading)) gaps.push(`a criterion with no reading (baseline.criterion-reading: change-goal, what this change is to do; still-works, behaviour it must keep) (${BASELINE_REF} §"The record")`)
+  if (origin === 'pre-existing' && reading === 'change-goal') gaps.push(`baseline.origin pre-existing against a change-goal criterion (${criterion}): a goal the change set out to meet that fails on both builds is goal-not-met (${BASELINE_REF} §"The record")`)
   if (origin === 'pre-existing' && criterion && criterion.toLowerCase() !== 'none' && !str(b['not-the-goal']).trim())
     gaps.push(`baseline.origin pre-existing for a defect that maps to ${criterion}: when the change set out to do this, it is goal-not-met; otherwise say why that criterion is not this change's to meet (baseline.not-the-goal) (${BASELINE_REF} §"The record")`)
   if ((origin === 'introduced' || seen) && !mainBuild) gaps.push(`baseline.origin ${origin} names no main build (baseline.main-build: URL and commit, or app id, version and build number)`)
@@ -520,6 +530,13 @@ export async function baselineGaps(block: Record<string, unknown>, exists: (path
   if (seen && live && verdict === 'bug') {
     if (!(ba >= ra)) gaps.push(`baseline.origin ${origin} on ${Number.isNaN(ba) ? 'no' : ba} attempt(s) on main against ${ra} on the change build; main needs at least as many for the rates to compare (${BASELINE_REF} §"Attempts on main")`)
     else if (origin === 'pre-existing' && ra > 0 && ba > 0 && bo / ba < ro / ra / 2) gaps.push(`baseline.origin pre-existing at ${bo}/${ba} on main against ${ro}/${ra} on the change build: under half the rate, so the change made it more frequent (worsened), or the counts cannot tell (undetermined) (${BASELINE_REF} §"Attempts on main")`)
+  }
+  const sig = str(b['signature-match'])
+  if (live && result === 'reproduced') {
+    if (!['full', 'partial', 'none'].includes(sig)) gaps.push(`a reproduction on main with no signature match (baseline.signature-match: full, partial or none, matched on the claim and its oracle, not the title) (${BASELINE_REF} §"Is it this defect?")`)
+    else if (sig === 'none') gaps.push('signature-match none: what failed on main is not this defect, so the result is not reproduced')
+    else if (sig === 'partial' && origin !== 'undetermined' && b['claim-reproduced'] !== true) gaps.push(`a partial signature match on main classified ${origin}: undetermined, unless the claim itself reproduces against its oracle (claim-reproduced: true) (${BASELINE_REF} §"Is it this defect?")`)
+    if ((sig === 'partial' || sig === 'none') && !str(b['signature-diff']).trim()) gaps.push(`signature-match ${sig} without the part that differs (baseline.signature-diff)`)
   }
   if (live && result === 'reproduced' && !str(b['identified-by']).trim()) gaps.push(`a reproduction on main that does not say how the failure was confirmed to be this defect (baseline.identified-by) (${BASELINE_REF} §"Is it this defect?")`)
 

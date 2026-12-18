@@ -505,9 +505,9 @@ test('a bug or real-in-source verdict is recorded only with its baseline on the 
   }
   await ok({}, 'introduced')
   const MAIN_SHOT = ['.achilles/runs/x/repro/04.png']
-  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT, criterion: 'none', 'identified-by': 'the same blank on main' } }, 'pre-existing')
-  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'worsened', observed: 2, evidence: MAIN_SHOT, criterion: 'none', 'identified-by': 'the same blank on main', reason: 'main drops one field; the PR drops two' } }, 'worsened')
-  await ok({ baseline: { ...DEVICE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT, criterion: 'none', 'identified-by': 'the same blank on main' } }, 'pre-existing')
+  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT, criterion: 'none', 'identified-by': 'the same blank on main', 'signature-match': 'full' } }, 'pre-existing')
+  await ok({ baseline: { ...WEB_BASELINE, result: 'reproduced', origin: 'worsened', observed: 2, evidence: MAIN_SHOT, criterion: 'none', 'identified-by': 'the same blank on main', 'signature-match': 'full', reason: 'main drops one field; the PR drops two' } }, 'worsened')
+  await ok({ baseline: { ...DEVICE, result: 'reproduced', origin: 'pre-existing', observed: 4, evidence: MAIN_SHOT, criterion: 'none', 'identified-by': 'the same blank on main', 'signature-match': 'full' } }, 'pre-existing')
   await ok({ baseline: DEVICE }, 'introduced')
   await ok({ baseline: { ...DEVICE, platform: 'ios', result: 'not-reachable', attempts: 1 } }, 'introduced')
   await ok({ reproduction: { attempts: 3, observed: 1, 'identified-by': 'paragraph 3, the claimed blank' }, baseline: { ...WEB_BASELINE, attempts: 9 } }, 'introduced')
@@ -529,7 +529,7 @@ test('baseline attempts: as many as the change build when it always showed, enou
 
 test('baselineGaps, called directly: goal not met, the main build proven and close to the merge-base, counts on both builds, the failure identified, the device grant', async () => {
   const exists = async (p: string) => p === '.achilles/runs/x/repro/main-04.png' || p === GRANT.brief
-  const SEEN = { ...WEB_BASELINE, result: 'reproduced', observed: 4, criterion: 'none', 'identified-by': 'the same blank on main', evidence: ['.achilles/runs/x/repro/main-04.png'] }
+  const SEEN = { ...WEB_BASELINE, result: 'reproduced', observed: 4, criterion: 'none', 'identified-by': 'the same blank on main', 'signature-match': 'full', evidence: ['.achilles/runs/x/repro/main-04.png'] }
   const DEVICE = { ...WEB_BASELINE, platform: 'android', 'main-build': 'com.example.app (51190), main debug build', restored: true, 'install-grant': GRANT }
   const gaps = (baseline: Record<string, unknown> | undefined, extra: Record<string, unknown> = {}) => baselineGaps({ ...BUG, ...extra, baseline }, exists)
   const one = async (baseline: Record<string, unknown> | undefined, needle: string, extra: Record<string, unknown> = {}) => expect((await gaps(baseline, extra)).join('\n')).toContain(needle)
@@ -537,7 +537,7 @@ test('baselineGaps, called directly: goal not met, the main build proven and clo
   // The clean cases need nothing more; a cited capture must exist.
   expect(await gaps(WEB_BASELINE)).toEqual([])
   expect(await gaps(DEVICE)).toEqual([])
-  expect(await gaps({ ...SEEN, origin: 'goal-not-met', goal: 'AC1: the legacy link no longer opens checkout', criterion: 'AC1' })).toEqual([])
+  expect(await gaps({ ...SEEN, origin: 'goal-not-met', goal: 'AC1: the legacy link no longer opens checkout', criterion: 'AC1', 'criterion-reading': 'change-goal' })).toEqual([])
   expect(await gaps({ ...SEEN, origin: 'pre-existing' })).toEqual([])
   expect(await gaps(undefined, { verdict: 'not-a-bug' })).toEqual([])
   await one({ ...SEEN, origin: 'pre-existing', evidence: ['.achilles/runs/x/repro/gone.png'] }, 'gone.png does not exist')
@@ -559,10 +559,18 @@ test('baselineGaps, called directly: goal not met, the main build proven and clo
   await one({ ...SEEN, origin: 'pre-existing', drift: { ...AHEAD, overlap: { hunks: HUNKS } } }, 'with no judgement whether they change')
   await one({ ...SEEN, origin: 'pre-existing', drift: { ...AHEAD, overlap: { hunks: [{ file: 'x.kt' }], related: false, reason: 'r' } } }, 'no file or no summary')
   await one({ ...WEB_BASELINE, drift: { ...AHEAD, overlap: { hunks: HUNKS, related: true, reason: 'rewrites the status mapping' } } }, '14 commits ahead of the merge-base, with commits that change')
+  // 3 and 4 (live test 3): related overlap at the tip sends the run to the merge-base build, not to undetermined.
+  const RELATED = { ...AHEAD, ahead: 52, overlap: { hunks: HUNKS, related: true, reason: 'a later change rewrites the string the defect names' } }
+  const STALE_UND = { ...SEEN, origin: 'undetermined', reason: 'baseline not checked: related overlap at the tip', drift: RELATED }
+  await one(STALE_UND, 'no word on a build of the merge-base itself')
+  await one({ ...STALE_UND, 'merge-base-build': { available: true, reason: 'CI built 5d1f0aa' } }, 'install it and classify on it')
+  expect(await gaps({ ...STALE_UND, 'merge-base-build': { available: false, reason: 'no CI artifact for the merge-base and no local build tooling' } })).toEqual([])
+  // 2. days are whole, rounded up.
+  await one({ ...WEB_BASELINE, drift: { ...AHEAD, days: 3.99 } }, 'not a whole number')
   // Either direction: a build ahead of the merge-base is measured and limited too.
   await one({ ...SEEN, origin: 'pre-existing', drift: { ...AHEAD, days: 45 } }, '45 days and 14 commits ahead of')
   await one({ ...SEEN, origin: 'pre-existing', drift: { ...DRIFT_NONE, 'merge-base': '5d1f0aa', direction: 'behind', behind: 900, days: 912 } }, '912 days and 900 commits behind')
-  expect(await gaps({ ...WEB_BASELINE, origin: 'undetermined', reason: 'baseline not checked: build 912 days behind', drift: { ...DRIFT_NONE, 'merge-base': '5d1f0aa', direction: 'behind', behind: 900, days: 912 } })).toEqual([])
+  expect(await gaps({ ...WEB_BASELINE, origin: 'undetermined', reason: 'baseline not checked: build 912 days behind', 'merge-base-build': { available: false, reason: 'the merge-base build is no longer in CI and the app cannot be built locally' }, drift: { ...DRIFT_NONE, 'merge-base': '5d1f0aa', direction: 'behind', behind: 900, days: 912 } })).toEqual([])
   await one({ ...WEB_BASELINE, drift: { ...AHEAD, direction: 'behind' } }, 'drift.direction says behind')
   await one({ ...WEB_BASELINE, drift: { ...AHEAD, behind: 3 } }, 'not on main\'s line')
   await one({ ...WEB_BASELINE, drift: { ...DRIFT_NONE, 'merge-base': '5d1f0aa' } }, 'is not the merge-base 5d1f0aa')
@@ -578,9 +586,25 @@ test('baselineGaps, called directly: goal not met, the main build proven and clo
   await one({ ...DEVICE, 'main-commit-source': { ...CI, 'installed-sha256': 'b'.repeat(64) } }, 'is not the file installed')
   await one({ ...DEVICE, 'main-commit-source': { kind: 'ci-metadata', ref: 'run 1' } }, 'no SHA-256 of the CI artifact')
   await one({ ...DEVICE, 'main-commit-source': undefined }, 'does not say where its commit was read')
+  // 1. A local build: its proof is a clean checkout of the commit and the command.
+  const LOCAL = { kind: 'local-build', ref: 'a checkout of 9b07e3d', command: './gradlew assembleDebug', clean: true }
+  expect(await gaps({ ...DEVICE, 'main-commit-source': LOCAL })).toEqual([])
+  await one({ ...DEVICE, 'main-commit-source': { ...LOCAL, clean: false } }, 'a clean checkout of main-commit')
+  await one({ ...DEVICE, 'main-commit-source': { ...LOCAL, command: undefined } }, 'does not record its build command')
+  // 5. The signature is matched on the claim: partial stays undetermined unless the claim reproduces.
+  await one({ ...SEEN, origin: 'pre-existing', 'signature-match': undefined }, 'no signature match')
+  await one({ ...SEEN, origin: 'pre-existing', 'signature-match': 'partial', 'signature-diff': 'the body is reworded' }, 'a partial signature match on main classified pre-existing')
+  expect(await gaps({ ...SEEN, origin: 'pre-existing', 'signature-match': 'partial', 'signature-diff': 'the body is reworded', 'claim-reproduced': true })).toEqual([])
+  expect(await gaps({ ...SEEN, origin: 'undetermined', reason: 'baseline not checked: partial signature', 'signature-match': 'partial', 'signature-diff': 'the body is reworded' })).toEqual([])
+  await one({ ...SEEN, origin: 'pre-existing', 'signature-match': 'partial', 'claim-reproduced': true }, 'without the part that differs')
+  await one({ ...SEEN, origin: 'pre-existing', 'signature-match': 'none', 'signature-diff': 'another error' }, 'is not this defect')
+  // 6. Criterion reading: still-works failing on both is pre-existing with a reason; change-goal is goal-not-met.
+  expect(await gaps({ ...SEEN, origin: 'pre-existing', criterion: 'AC2: the cancel path returns to checkout cleanly', 'criterion-reading': 'still-works', 'not-the-goal': 'AC2 is a still-works criterion; the ticket does not set out to fix the cancel path' })).toEqual([])
+  await one({ ...SEEN, origin: 'pre-existing', criterion: 'AC2', 'not-the-goal': 'r' }, 'a criterion with no reading')
+  await one({ ...SEEN, origin: 'pre-existing', criterion: 'AC1', 'criterion-reading': 'change-goal', 'not-the-goal': 'r' }, 'against a change-goal criterion')
   // 4. A pre-existing defect that maps to a criterion is the change's goal unless said otherwise.
   await one({ ...SEEN, origin: 'pre-existing', criterion: 'AC1: the legacy return link no longer opens checkout' }, 'it is goal-not-met')
-  expect(await gaps({ ...SEEN, origin: 'pre-existing', criterion: 'AC3', 'not-the-goal': 'AC3 asks the tab to close; the status after it is not in this ticket' })).toEqual([])
+  expect(await gaps({ ...SEEN, origin: 'pre-existing', criterion: 'AC3', 'criterion-reading': 'still-works', 'not-the-goal': 'AC3 asks the tab to close; the status after it is not in this ticket' })).toEqual([])
   await one({ ...SEEN, origin: 'pre-existing', criterion: undefined }, 'names no criterion')
   await one({ ...SEEN, origin: 'goal-not-met', goal: 'AC1', criterion: 'none' }, 'goal-not-met with criterion none')
   // 4. Seen on main: as many attempts as the change build, at a comparable rate.
