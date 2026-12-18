@@ -30,8 +30,9 @@
 // read differs from the expected caption, or the video changed since its frames were taken.
 //
 // WHERE THE CAPTIONS COME FROM: a device video's <base>.captions.json (achilles-caption: cues with their
-// times), or a storyboard video's <name>.json (achilles-video: the steps' start times and the closing). A
-// video with neither has no recorded captions: it cannot be watched for them (exit 2), and is not cited.
+// times), a storyboard video's <name>.json (achilles-video: the steps' start times and the closing), or an API
+// flow video's <name>.json (achilles-flow's flow.json, or the bundle's video.json copied from it: the beats). A
+// video with none has no recorded captions: it cannot be watched for them (exit 2), and is not cited.
 //
 // Exit 0 written (or --check passed); 1 --check found problems; 2 bad input or no ffmpeg.
 import { createHash } from 'node:crypto';
@@ -87,6 +88,14 @@ export function captionPoints(video, durationMs) {
   const story = join(dir, `${name}.json`);
   if (existsSync(story)) {
     const m = JSON.parse(readFileSync(story, 'utf8'));
+    if (m.schema === 'achilles/flow-video@1' && Array.isArray(m.beats)) {
+      // achilles-flow's API flow video (flow.json, or the bundle's video.json copied from it): one still per beat (the
+      // title card, one per API call, the closing card), each unchanged for its time, so the middle of a beat shows it
+      const kind = { title: 'title', call: 'step', closing: 'closing' };
+      const points = m.beats.filter((b) => b.caption && Number.isFinite(b.atMs) && Number.isFinite(b.durationMs))
+        .map((b) => ({ atMs: Math.round(b.atMs + b.durationMs / 2), caption: clean(b.caption), kind: kind[b.kind] ?? 'step' }));
+      return { source: 'achilles-flow', manifest: story, points };
+    }
     if (Array.isArray(m.steps) && m.video) {
       // each distinct caption: looked at at the end of its step, once the action ran and settled (the player shows a
       // caption before its action, so earlier the screen still shows the step before); the last step, with no next
@@ -122,7 +131,7 @@ export function watchVideo(video, { by = 'author', force = false, ffmpeg = ffmpe
   const info = probe(ffmpeg, video);
   if (!info.durationMs || !info.width) throw Object.assign(new Error(`${video} is not a readable video`), { exit: 2 });
   const caps = captionPoints(video, info.durationMs);
-  if (!caps || !caps.points.length) throw Object.assign(new Error(`${video}: no captions manifest beside it (<base>.captions.json from achilles-caption, or <name>.json from achilles-video): a video with no recorded captions cannot be watched for them, and is not cited`), { exit: 2 });
+  if (!caps || !caps.points.length) throw Object.assign(new Error(`${video}: no captions manifest beside it (<base>.captions.json from achilles-caption, <name>.json from achilles-video, or achilles-flow's flow.json as <name>.json): a video with no recorded captions cannot be watched for them, and is not cited`), { exit: 2 });
   const dir = dirname(resolve(video));
   const name = basename(video).replace(/\.mp4$/i, '');
   const file = join(dir, `${name}.watch-${by}.json`);

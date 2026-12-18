@@ -176,8 +176,10 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   step did); for a title or closing card, or the setup line, in the middle of its time; always the frame on screen at that moment, decoded
   the way a plain player decodes it (a caption track is never rendered, so a caption that exists only as a
   track is not on the frame). A device video also gets each caption band at full resolution (`NN-band.png`).
-  The captions and times come from the manifest beside the video (`<base>.captions.json` or the storyboard's
-  `<name>.json`); a video with neither has no recorded captions and is not cited.
+  The captions and times come from the manifest beside the video (`<base>.captions.json`, the storyboard's
+  `<name>.json`, or an API flow video's `flow.json`, kept as `video.json` beside a bundle's `video.mp4`; a flow
+  video's frames are taken in the middle of each beat, since each beat is one still); a video with none has no
+  recorded captions and is not cited.
 - **The watcher opens every frame** (each is a PNG) and fills its `seen`: `captionVisible`,
   `captionAsRead` (word for word, from the frame), `captionMatches`, `screenMatches`, `note`. Never from the
   caption list alone.
