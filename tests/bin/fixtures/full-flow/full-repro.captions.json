@@ -1,0 +1,63 @@
+{
+  "title": "ABC-1-D4 on web, UK staging: PayPal payment cancelled, order page says \"Paid by PayPal\" (order <id>)",
+  "label": "run",
+  "steps": [
+    {
+      "caption": "Step 1: Open the shop (staging), signed out, and click \"Log in\"",
+      "atMs": 300
+    },
+    {
+      "caption": "Step 2: Log in with the test account: email, then the one-time code",
+      "atMs": 7452
+    },
+    {
+      "caption": "Step 3: Signed in; set the delivery address (a test address)",
+      "atMs": 15621
+    },
+    {
+      "caption": "Step 4: Pick a restaurant (a test restaurant), add 3 x an item to the basket and go to checkout",
+      "atMs": 22978
+    },
+    {
+      "caption": "Step 5: Checkout: confirm the contact details and the delivery address",
+      "atMs": 68035
+    },
+    {
+      "caption": "Step 6: Choose PayPal as the payment method (not saved to the account)",
+      "atMs": 74844
+    },
+    {
+      "caption": "Step 7: Click \"Order and pay\": the shop creates the order and opens PayPal",
+      "atMs": 81265
+    },
+    {
+      "caption": "Step 8: On PayPal, do not log in or pay: find \"Cancel and return to the shop\" (highlighted)",
+      "atMs": 100591
+    },
+    {
+      "caption": "Step 9: Click it: back on checkout, \"You cancelled your payment. You weren't charged.\"",
+      "atMs": 108499
+    },
+    {
+      "caption": "Step 10: Open this order's page /orders/<id>",
+      "atMs": 117669
+    },
+    {
+      "caption": "Step 11: Order page tagline alternates \"Thanks for your order\" / \"You asked for delivery\"; \"Delivery takes 35 - 50 mins\"",
+      "atMs": 121827
+    },
+    {
+      "caption": "Step 12: Same page: \"Paid by PayPal\" with the total, but nothing was paid",
+      "atMs": 133134
+    },
+    {
+      "caption": "Step 13: Order API for the same order, read right after: status AwaitingPayment",
+      "atMs": 139446
+    }
+  ],
+  "closing": {
+    "verdict": "reproduced",
+    "expected": "After leaving PayPal with \"Cancel and return to the shop\" (nothing paid), the order page must not say the order is paid or confirmed.",
+    "actual": "Order <id>: checkout said \"You cancelled your payment. You weren't charged.\", yet /orders/<id> shows \"Thanks for your order\", \"Delivery takes 35 - 50 mins\" and \"Paid by PayPal \u00a344.49\"; order API status AwaitingPayment."
+  }
+}

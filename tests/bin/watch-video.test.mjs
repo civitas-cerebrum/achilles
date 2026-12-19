@@ -21,7 +21,9 @@ const captions = {
   steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'open the basket', atMs: 3000 }],
   closing: { expected: 'PayPal is offered.', actual: 'PayPal is listed.', verdict: 'passed' },
 };
-const clean = (f) => ({ captionVisible: true, captionAsRead: f.caption, captionMatches: true, screenMatches: true, note: 'checked' });
+// each frame's note says what that frame shows, in words of its own (a bulk-filled "checked" on every frame is refused)
+let looked = 0;
+const clean = (f) => ({ captionVisible: true, captionAsRead: f.caption, captionMatches: true, screenMatches: true, note: `look ${++looked}: the screen shows ${String(f.caption).split('\n')[0].slice(0, 40)}` });
 
 test('readSimilarity: the caption as read must say what the caption says', () => {
   assert.equal(readSimilarity('Step 2: open the basket', 'Step 2: open the basket'), 1);
@@ -185,6 +187,22 @@ test('a device video captioned by achilles-caption: frames and bands to watch, a
   assert.equal(before.status, 1);
   assert.match(before.stderr, /not watched/);
   // watched clean: passes
+  // --steps: the watch file lists each step for the watcher to map to its frame, and the video is held to the steps
+  writeFileSync(join(d, 'record.json'), JSON.stringify({ steps: ['Open the app', 'Open the basket'] }));
+  const st = spawnSync(process.execPath, [CLI, video, '--by', 'reproducer', '--steps', join(d, 'record.json')], { encoding: 'utf8' });
+  assert.equal(st.status, 0, st.stderr);
+  const sw = JSON.parse(readFileSync(join(d, 'recording.captioned.watch-reproducer.json'), 'utf8'));
+  assert.deepEqual(sw.reproduction, [{ step: 'Open the app', frame: null, seen: null, note: '' }, { step: 'Open the basket', frame: null, seen: null, note: '' }]);
+  sw.frames = sw.frames.map((f) => ({ ...f, seen: clean(f) }));
+  writeFileSync(join(d, 'recording.captioned.watch-reproducer.json'), JSON.stringify(sw));
+  assert.match(spawnSync(process.execPath, [CLI, '--check', join(d, 'recording.captioned.watch-reproducer.json')], { encoding: 'utf8' }).stderr, /reproduction step "Open the app": no frame named/);
+  sw.reproduction = [{ step: 'Open the app', frame: 2, seen: true, note: 'the test pattern, app open' }, { step: 'Open the basket', frame: 3, seen: true, note: 'the basket step on the pattern' }];
+  writeFileSync(join(d, 'recording.captioned.watch-reproducer.json'), JSON.stringify(sw));
+  assert.equal(spawnSync(process.execPath, [CLI, '--check', join(d, 'recording.captioned.watch-reproducer.json')], { encoding: 'utf8' }).status, 0);
+  // steps the video does not show: named when the frames are taken
+  writeFileSync(join(d, 'acts.json'), JSON.stringify(['Open the app', 'Tap Pay', 'See the order paid']));
+  const acts = spawnSync(process.execPath, [CLI, video, '--by', 'reproducer', '--force', '--steps', join(d, 'acts.json')], { encoding: 'utf8' });
+  assert.match(acts.stderr, /warning: recording\.captions\.json: the video does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Tap Pay" \(an action\)/);
   w.frames = w.frames.map((f) => ({ ...f, seen: clean(f) }));
   writeFileSync(file, JSON.stringify(w));
   const after = spawnSync(process.execPath, [CLI, '--check', file], { encoding: 'utf8' });
@@ -315,3 +333,29 @@ test('failedCheck comes from the manifest: a storyboard expectation that did not
   writeFileSync(join(d, 'rec.captions.json'), JSON.stringify({ closing: { verdict: 'failed' }, checks: { captionsBurned: true }, cues: layoutCues(c, 10000).cues }));
   assert.deepEqual(captionPoints(join(d, 'rec.captioned.mp4'), 20000).points.map((p) => Boolean(p.failedCheck)), [false, false, true, false, false]);
 });
+
+test('live: bulk-filled observations are refused: every frame\'s note names what it shows, in its own words', () => {
+  const frames = [{ n: 1, atMs: 500, caption: 'Step 1: open the app' }, { n: 2, atMs: 3500, caption: 'Step 2: tap Pay' }, { n: 3, atMs: 6000, caption: '✓ PASSED\nExpected: paid\nActual: paid', kind: 'closing', verdict: 'passed' }];
+  const bulk = frames.map((f) => ({ ...f, seen: { captionVisible: true, captionAsRead: f.caption, captionMatches: true, screenMatches: true, note: 'watched by the live tester on the contact sheet' } }));
+  const p = checkWatch({ video: '/v.mp4', videoSha256: 'h', frames: bulk }, { fileHash: () => 'h' });
+  assert.match(p.join('\n'), /frame 2 .*seen\.note is the same as frame 1's \("watched by the live tester on the contact sheet"\): say what this frame shows/);
+  assert.match(p.join('\n'), /frame 3 .*seen\.note is the same as frame 1's/);
+  const thin = frames.map((f, i) => ({ ...f, seen: { captionVisible: true, captionAsRead: f.caption, captionMatches: true, screenMatches: true, note: ['ok', f.caption, 'fine'][i] } }));
+  const t = checkWatch({ video: '/v.mp4', videoSha256: 'h', frames: thin }, { fileHash: () => 'h' }).join('\n');
+  assert.match(t, /frame 1 .*seen\.note names nothing seen \("ok"\)/);
+  assert.match(t, /frame 2 .*seen\.note repeats the caption/);
+});
+
+test('--steps: the watch record maps each reproduction step to the frame that shows it, and --check refuses a step with no frame or not seen', () => {
+  const frames = [{ n: 1, atMs: 500, caption: 'Step 1: open checkout' }, { n: 2, atMs: 3500, caption: 'Step 2: tap Pay' }, { n: 3, atMs: 6000, caption: '✓ PASSED\nExpected: paid\nActual: paid', kind: 'closing', verdict: 'passed' }].map((f) => ({ ...f, seen: clean(f) }));
+  const base = { video: '/v.mp4', videoSha256: 'h', frames };
+  const reproduction = [{ step: 'Open checkout', frame: 1, seen: true, note: 'checkout with the basket total' }, { step: 'Tap Pay', frame: 2, seen: true, note: 'the Pay button pressed, spinner' }];
+  assert.deepEqual(checkWatch({ ...base, reproduction }, { fileHash: () => 'h' }), []);
+  const unset = checkWatch({ ...base, reproduction: [reproduction[0], { step: 'Tap Pay', frame: null, seen: null, note: '' }] }, { fileHash: () => 'h' }).join('\n');
+  assert.match(unset, /reproduction step "Tap Pay": no frame named/);
+  const missing = checkWatch({ ...base, reproduction: [reproduction[0], { step: 'Tap Pay', frame: 2, seen: false, note: 'the video goes straight to the result' }] }, { fileHash: () => 'h' }).join('\n');
+  assert.match(missing, /reproduction step "Tap Pay" is not shown \(frame 2\): the video goes straight to the result/);
+  const order = checkWatch({ ...base, reproduction: [{ ...reproduction[0], frame: 2 }, { ...reproduction[1], frame: 1 }] }, { fileHash: () => 'h' }).join('\n');
+  assert.match(order, /reproduction step "Tap Pay" is shown at frame 1, before the step before it \(frame 2\)/);
+});
+

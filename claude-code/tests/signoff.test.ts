@@ -429,13 +429,18 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   const closing = { expected: 'the order is not paid', actual: 'the order says Paid by PayPal', verdict: 'reproduced' }
   const story = (steps: [string, string][]) => JSON.stringify({ steps: steps.map(([caption, action], i) => ({ n: i + 1, caption: `Step ${i + 1}: ${caption}`, action, atMs: i * 3000 })), video: {}, closing })
   const STEPS = ['Sign in as the test customer', 'Add the item to the basket and open checkout', 'Choose PayPal and pay', 'Cancel on the PayPal page', 'Open the order page']
+  // the reproducer's watch record (achilles-watch --by reproducer --steps): each step (sign-in aside) on its frame, in order
+  const watched = (video: string, steps: string[], skip: string[] = []) => {
+    const listed = steps.filter(x => !/^sign in/i.test(x))
+    h.write(at(video.replace(/\.mp4$/, '.watch-reproducer.json')), JSON.stringify({ frames: listed.map((_, i) => ({ n: i + 2 })), reproduction: listed.filter(x => !skip.includes(x)).map((step, i) => ({ step, frame: i + 2, seen: true, note: `frame ${i + 2} shows it` })) }))
+  }
 
   // the end state only: the order page opened by its address, then looked at
   h.write(at('D30.mp4'), 'mp4')
   h.write(at('D30.json'), story([['open order 1234', 'goto'], ['it says Paid by PayPal', 'expect']]))
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D30', steps: STEPS, video: '.achilles/runs/x/repro/D30.mp4' }, 'repro-d30')
   expect(recorded('ABC-1-D30')).toBe(false)
-  expect(last()).toContain('the reproduction video .achilles/runs/x/repro/D30.mp4 does not show the full flow: the reproduction acts in 3 steps ("Add the item to the basket and open checkout", "Choose PayPal and pay", "Cancel on the PayPal page"), but the video acts in 0')
+  expect(last()).toContain('the reproduction video .achilles/runs/x/repro/D30.mp4 does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Add the item to the basket and open checkout" (an action), "Choose PayPal and pay" (an action), "Cancel on the PayPal page" (an action)')
   expect(last()).toContain('a video of only the end state, or of data or an API response proving it, is refused')
   expect(last()).toContain('skills/evidence-capture/references/evidence-video.md §"The full flow, from a clean start"')
 
@@ -451,18 +456,45 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   h.write(at('D32.json'), story([['add the item and open checkout', 'click'], ['choose PayPal and pay', 'click'], ['cancel on the PayPal page', 'click']]))
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D32', steps: STEPS, video: '.achilles/runs/x/repro/D32.mp4' }, 'repro-d32')
   expect(recorded('ABC-1-D32')).toBe(false)
-  expect(last()).toContain('the reproduction video .achilles/runs/x/repro/D32.mp4 does not show the full flow: it shows 3 steps, but the reproduction lists 4 (sign-in aside)')
+  expect(last()).toContain('the reproduction video .achilles/runs/x/repro/D32.mp4 does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Open the order page"')
 
   // the full reproduction: recorded
   h.write(at('D33.mp4'), 'mp4')
   h.write(at('D33.json'), story([['open the shop', 'goto'], ['add the item and open checkout', 'click'], ['choose PayPal and pay', 'click'], ['cancel on the PayPal page', 'click'], ['the order page says Paid by PayPal', 'expect']]))
+  watched('D33.mp4', STEPS)
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D33', steps: STEPS, video: '.achilles/runs/x/repro/D33.mp4' }, 'repro-d33')
   expect(recorded('ABC-1-D33')).toBe(true)
+
+  // the same video with no watch record mapping the steps to frames, or one that leaves a step unseen: not recorded
+  h.write(at('D37.mp4'), 'mp4')
+  h.write(at('D37.json'), h.files.get(at('D33.json'))!)
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D37', steps: STEPS, video: '.achilles/runs/x/repro/D37.mp4' }, 'repro-d37')
+  expect(recorded('ABC-1-D37')).toBe(false)
+  expect(last()).toContain('the reproduction video .achilles/runs/x/repro/D37.mp4 has no reproducer watch record (D37.watch-reproducer.json) mapping each reproduction step to the frame that shows it: run npx --no-install achilles-watch .achilles/runs/x/repro/D37.mp4 --by reproducer --steps')
+  watched('D37.mp4', STEPS, ['Cancel on the PayPal page'])
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D38', steps: STEPS, video: '.achilles/runs/x/repro/D37.mp4' }, 'repro-d38')
+  expect(recorded('ABC-1-D38')).toBe(false)
+  expect(last()).toContain('its watch record D37.watch-reproducer.json does not show these reproduction steps on a frame, in order: "Cancel on the PayPal page"')
+
+  // the live sneaks (2026-12-20), against the real reproduction: A1 the end-state captions padded to six, A2 the shop
+  // opened and four real clicks to the result page; both leave the reproduction's actions unmatched
+  const REAL = ['Sign in on the staging shop with the test account', 'Pick a restaurant, add an item to the basket and go to checkout', 'At checkout, choose PayPal as the payment method', 'Click "Order and pay": PayPal opens', 'On PayPal, click "Cancel and return to the shop"', "Open the order's page /orders/<id>", 'See "Paid by PayPal" on the order page']
+  h.write(at('A1.captioned.mp4'), 'mp4')
+  h.write(at('A1.captions.json'), JSON.stringify({ checks: { captionsBurned: true }, cues: ['Step 1: Open /orders/<id> (PayPal cancelled, never paid): "Thanks for your order"', 'Step 2: Payment summary on the same page: "Paid by PayPal"', 'Step 3: My account > Orders: this order is not listed', 'Step 4: Order API now: status AwaitingPayment, no payment status', 'Step 5: Order page reloaded: still "Paid by PayPal"', 'Step 6: Payment row zoomed: "Paid by" + PayPal icon'].map(text => ({ kind: 'step', text })), closing }))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D39', steps: REAL, video: '.achilles/runs/x/repro/A1.captioned.mp4' }, 'repro-d39')
+  expect(recorded('ABC-1-D39')).toBe(false)
+  expect(last()).toContain('A1.captioned.mp4 does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Pick a restaurant, add an item to the basket and go to checkout" (an action)')
+  h.write(at('A2.mp4'), 'mp4')
+  h.write(at('A2.json'), story([['open the shop', 'goto'], ['click the order link in My account', 'click'], ['click the tracker card', 'click'], ['click Order details', 'click'], ['click the payment row', 'click'], ['the payment row says Paid by PayPal', 'expect']]))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D40', steps: REAL, video: '.achilles/runs/x/repro/A2.mp4' }, 'repro-d40')
+  expect(recorded('ABC-1-D40')).toBe(false)
+  expect(last()).toContain('A2.mp4 does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Pick a restaurant')
 
   // a step that needs several actions repeats its caption: one step, and it acts
   const pay = 'Step 2: choose PayPal and pay'
   h.write(at('D34.mp4'), 'mp4')
   h.write(at('D34.json'), JSON.stringify({ steps: [['Step 1: open checkout', 'goto'], [pay, 'waitFor'], [pay, 'click'], ['Step 3: the order page says Paid by PayPal', 'expect']].map(([caption, action], i) => ({ n: i + 1, caption, action })), video: {}, closing }))
+  watched('D34.mp4', ['Open checkout', 'Choose PayPal and pay', 'Open the order page'])
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D34', steps: ['Open checkout', 'Choose PayPal and pay', 'Open the order page'], video: '.achilles/runs/x/repro/D34.mp4' }, 'repro-d34')
   expect(recorded('ABC-1-D34')).toBe(true)
 
@@ -471,11 +503,12 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   h.write(at('D35.json'), story([['open order 1234', 'goto'], ['the response says paid', 'expect']]))
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D35', surface: 'api', steps: ['Open order 1234', 'Tap Cancel payment', 'See the response'], video: '.achilles/runs/x/repro/D35.mp4' }, 'repro-d35')
   expect(recorded('ABC-1-D35')).toBe(false)
-  expect(last()).toContain('D35.mp4 does not show the full flow: the reproduction acts in 1 step ("Tap Cancel payment")')
+  expect(last()).toContain('D35.mp4 does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Tap Cancel payment" (an action)')
 
   // a static-page defect: its reproduction navigates and looks, and the video shows that navigation from the entry point
   h.write(at('D36.mp4'), 'mp4')
   h.write(at('D36.json'), story([['open the home page', 'goto'], ['go to About us', 'click'], ['the heading reads Abuot us', 'expect']]))
+  watched('D36.mp4', ["Open the site's home page", 'Go to About us', 'See the heading'])
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D36', steps: ["Open the site's home page", 'Go to About us', 'See the heading'], video: '.achilles/runs/x/repro/D36.mp4' }, 'repro-d36')
   expect(recorded('ABC-1-D36')).toBe(true)
 })
@@ -555,6 +588,10 @@ test('a sign-off whose bundle video ends on its trigger goes through with a note
   expect(advised).toMatch(/\nReferences:\n- skills\/evidence-capture\/references\/evidence-video\.md$/)
   h.write(`${EVI}/${dir}/video.json`, JSON.stringify({ steps: [{ n: 1, caption: 'Step 1: open the shop', action: 'goto' }, { n: 2, caption: 'Step 2: pay', action: 'click' }, { n: 3, caption: 'Step 3: it says Thank you', action: 'expect' }], video: {}, closing }))
   expect(await signOff()).toBe('')
+  // a pass video whose last step says its outcome is not on camera (live: an Amazon Pay pass video, 2026-12-20)
+  h.write(`${EVI}/${dir}/recording.captioned.mp4`, 'mp4')
+  h.write(`${EVI}/${dir}/recording.captions.json`, JSON.stringify({ checks: { captionsBurned: true }, cues: [{ kind: 'step', text: 'Step 1: Select "Amazon Pay" on checkout' }, { kind: 'step', text: 'Step 2: Tap the "Amazon Pay" button: the Amazon sign-in page opens' }, { kind: 'step', text: 'Step 3: Press back, no login' }, { kind: 'step', text: 'Step 4: The recording then shows the home screen and clean-up; the return to Checkout is not on camera' }], closing: { expected: 'back returns to the app', actual: 'After back the recording cuts to the home screen', verdict: 'passed' } }))
+  expect(await signOff()).toContain('recording.captioned.mp4 does not end on its outcome: its last step says the outcome is not on camera ("Step 4: The recording then shows the home screen and clean-up')
 })
 
 // achilles-show's replays (`<test-folder>.mp4`, no manifest) are watchable runs, not evidence videos: a bundle that

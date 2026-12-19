@@ -1,0 +1,30 @@
+{
+  "title": "ABC-114 · [SENTINEL ABC-1-D3] [D3-x-close] PayPal: closing the PayPal tab with X returns to checkout without a payment claim @known-defect",
+  "steps": [
+    {
+      "caption": "Step 1: Select PayPal on checkout",
+      "atMs": 33205
+    },
+    {
+      "caption": "Step 2: Tap \"Pay with PayPal\": the PayPal sandbox page opens",
+      "atMs": 40355
+    },
+    {
+      "caption": "Step 3: Close the PayPal tab with X",
+      "atMs": 45000
+    },
+    {
+      "caption": "Step 4: Check Checkout for no \"Payment Pending\" claim: the dialog appears (D3)",
+      "atMs": 48600
+    },
+    {
+      "caption": "Step 5: After the test: the app restarts and the basket is emptied (clean-up)",
+      "atMs": 56400
+    }
+  ],
+  "closing": {
+    "expected": "The PayPal tab closes and Checkout shows again with no claim that the payment might have been processed; PayPal still selectable.",
+    "actual": "D3: \"Payment Pending - Your payment might have been processed, but we couldn't confirm it yet...\" shown over Checkout after X. The test.fail() sentinel failed as expected.",
+    "verdict": "reproduced"
+  }
+}

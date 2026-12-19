@@ -127,22 +127,35 @@ claiming "Paid by PayPal" (owner review, 2026-12-19). The rule applies to web an
 - **An API defect** sent by a UI flow is shown through that flow, then the request and response on the evidence page.
   An API flow video (`achilles-flow`) is its own flow: its calls, from the first, are its steps.
 
-What checks it, from the steps each tool records. A step acts when some clause of it is not opening or reaching a
-page, signing in, looking ("verify", "see", "check that", ...) or describing what is on screen ("it says Paid"): "Open
-the basket and tap Checkout" acts, "Open the order page" does not. In a storyboard, `click`, `fill`, `press`, `select`,
-`check`, `uncheck`, `upload` and `download` act; `goto` never does. A step whose actions repeat its caption is one
-step, and it acts when any of them does.
+What checks it, from the steps each tool records.
 
-- **Against the reproduction** (the sign-off hook, which has the defect's `steps`): the video must act in at least as
-  many steps as the reproduction does, and show at least as many steps (a sign-in step aside). A defect confirmation
-  whose video fails this is not recorded.
-- **Without it** (`achilles-video --check`, which exits 1, and a recording, which warns; `achilles-caption`'s `fullFlow`
-  check and its `--check`; `achilles-watch --check`; the sign-off note on a bundle's evidence video): a storyboard whose
-  action ends the video, with no step after it showing the outcome, is refused, unless the run stopped on that action.
+- **What acts.** A step acts only when it says an explicit action: a storyboard's `click`, `fill`, `press`, `select`,
+  `check`, `uncheck`, `upload` or `download`, or a caption or reproduction step with a clause that starts with an
+  acting verb ("click", "tap", "choose", "pick", "add", "submit", "cancel", "close", "press back", ...). Everything else
+  observes: opening a page, looking, and describing what is on screen ('Payment summary on the same page: "Paid by
+  PayPal"'). A step whose actions repeat its caption is one step, and it acts when any of them does.
+- **Against the reproduction's steps** (the sign-off hook, from the defect's `steps`; any tool given
+  `--steps <record.json>`, a JSON array of the steps or an object with `steps`): each step (a sign-in aside) is
+  matched, in order, by a video step about the same thing (they share a word of what the step is about: "basket",
+  "checkout", "PayPal", "cancel") that acts where the step acts. The unmatched steps are named. The reproduction's
+  actions come before the first video step showing its outcome. So a video padded with more captions of the result,
+  or one that clicks its way to the result page through other controls, is refused.
+- **The outcome on camera.** A video whose last caption or closing card says the outcome is not on camera ("the return
+  to Checkout is not on camera", "the recording cuts to the home screen") is refused, a pass video as much as a
+  defect's.
+- **Without the steps** only the video itself is judged: a storyboard whose action ends it, with no step after it
+  showing the outcome, is refused, unless the run stopped on that action.
 
-The check reads captions and verbs, not pixels, and a pass video's scenario steps are not given to the tools. The
-watcher and the reviewer compare the frames with the steps: the first step's frame must show the flow's starting point,
-and the frames together must show every step of the reproduction or the scenario (§"Watching a video").
+Where: `achilles-video --check [--steps <record.json>]` exits 1 (a recording warns); `achilles-caption` fails its
+`fullFlow` check (and `--check`); `achilles-watch --check` refuses the video. The sign-off hook does not record a defect
+confirmation whose video fails, or that has no reproducer watch record mapping every reproduction step to a frame
+(`achilles-watch <video> --by reproducer --steps <record.json>`: §"Watching a video"), and notes a bundle's evidence
+video that fails.
+
+What no tool can check: that the record's steps are the defect's steps. A record reworded as navigation only ("open
+the shop", "go to checkout with PayPal", "open PayPal", ...) is matched by navigation captions. The reviewer
+(`probe-visual`) compares the record's steps with the ticket or the claim, word for word where it acts, and finds the
+video wanting when the record has dropped or softened an action.
 
 ## The quality bar
 
@@ -274,7 +287,13 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   does the first step's frame show the flow's starting point (the app or page as a user starts it, not the result
   page)? Does every step of the reproduction or the flow appear in the frames, in order, up to the outcome? When
   the answer is no, set `screenMatches: false` on the frame and name the missing start or step in `note`
-  (§"The full flow, from a clean start").
+  (§"The full flow, from a clean start"). Each `note` says what that frame shows, in words of its own: a note copied
+  to another frame, the caption repeated, or fewer than three words is refused by `--check` (a bulk-filled watch
+  passed every frame of an end-state video, live 2026-12-20).
+- **`--steps <record.json>`** (the defect's `steps`, or the scenario's): the watch file lists each step with `frame`,
+  `seen` and `note` to fill: the `n` of the frame that shows it, whether it is seen, and what the frame shows of it.
+  `--check` refuses a step with no frame, not seen, or shown before the step before it, and holds the video to the
+  steps. A reproducer watches its video this way (`--by reproducer`); the sign-off hook reads that record.
 - **`--check` fails** when a frame has no verdict, any answer is false, the caption as read differs from the
   expected one, or the video changed after its frames were taken; and when the video ends on no closing card, its
   closing card states no run verdict, or the closing card's `captionAsRead` does not open with the verdict's words; and

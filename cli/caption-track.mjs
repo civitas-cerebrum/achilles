@@ -4,6 +4,7 @@
 //   npx --no-install achilles-caption <recording.mp4> <captions.json>            writes <name>.vtt and <name>.captioned.mp4
 //   npx --no-install achilles-caption <recording.mp4> <captions.json> --force    replace an earlier result
 //   npx --no-install achilles-caption <captions.json> --check                    validate the captions only (exit 1: no verdict, or not the full flow)
+//   ... --steps <record.json>     hold the steps to the reproduction's (or the scenario's) steps (lib/full-flow.mjs)
 //   npx --no-install achilles-caption --help
 //
 // WHY. A web reproduction is played by achilles-video, which shows its captions while it records. A native
@@ -67,13 +68,13 @@ import { createRequire } from 'node:module';
 import Ajv from 'ajv/dist/2020.js';
 import { actualColour, EXPECTED_COLOUR, verdictLine, VERDICTS } from './lib/verdict.mjs';
 import { subtitleTrackProblem } from './lib/burned.mjs';
-import { captionsFlowSteps, flowProblem } from './lib/full-flow.mjs';
+import { captionsFlowSteps, flowProblem, readSteps } from './lib/full-flow.mjs';
 
 const require = createRequire(import.meta.url);
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'caption-track.schema.json');
 const READABLE_MS = 500;
-const USAGE = `achilles-caption <recording.mp4> <captions.json> [--out <dir>] [--force] [--font <file.ttf>]
-achilles-caption <captions.json> --check
+const USAGE = `achilles-caption <recording.mp4> <captions.json> [--out <dir>] [--force] [--font <file.ttf>] [--steps <record.json>]
+achilles-caption <captions.json> --check [--steps <record.json>]
 
 Captions a device recording (title, "Step N:" captions, Expected / Actual) in a band drawn below its footage,
 so every player shows them, without covering or changing the footage: <name>.vtt, <name>.captioned.mp4 and
@@ -101,8 +102,8 @@ export function checkCaptions(c) {
  * recorded verdict then shows Expected and Actual with no verdict line, never a guessed one), but it fails the
  * `fullFlow` or `verdictShown` check and is not cited. Returns a list of problems.
  */
-export function evidenceProblems(c) {
-  const flow = flowProblem(captionsFlowSteps(c));
+export function evidenceProblems(c, reproduction) {
+  const flow = flowProblem(captionsFlowSteps(c), reproduction, c?.closing);
   return [...(flow ? [`/steps: ${flow}`] : []), ...verdictProblems(c)];
 }
 function verdictProblems(c) {
@@ -538,7 +539,7 @@ function lateResults(ffmpeg, file, size, cues) {
 }
 
 /** Writes the caption files for one recording. Returns the manifest. */
-export function captionRecording(recording, captions, { out, force = false, ffmpeg = ffmpegBinary(), font = process.env.ACHILLES_CAPTION_FONT || null } = {}) {
+export function captionRecording(recording, captions, { out, force = false, ffmpeg = ffmpegBinary(), font = process.env.ACHILLES_CAPTION_FONT || null, steps } = {}) {
   if (font && !existsSync(font)) throw Object.assign(new Error(`${font}: no such font file`), { exit: 2 });
   if (!ffmpeg) throw Object.assign(new Error('no ffmpeg: install the optional dependency ffmpeg-static, or put ffmpeg on PATH'), { exit: 2 });
   if (!drawsCaptions(ffmpeg)) throw Object.assign(new Error(`${ffmpeg} cannot draw captions: it has no subtitles filter (built without libass). Install the optional dependency ffmpeg-static (npm install, scripts enabled: it ships with libass), or put an ffmpeg built with libass first on PATH`), { exit: 2 });
@@ -641,7 +642,7 @@ export function captionRecording(recording, captions, { out, force = false, ffmp
   manifest.checks.verdictShown = Boolean(verdictLine(captions.closing.verdict));
   if (!manifest.checks.verdictShown) manifest.warnings = [...(manifest.warnings ?? []), ...verdictProblems(captions)];
   // the steps show the full flow, from a clean start through the actions to the outcome, never only the end state
-  const flow = flowProblem(captionsFlowSteps(captions));
+  const flow = flowProblem(captionsFlowSteps(captions), steps, captions.closing);
   manifest.checks.fullFlow = !flow;
   if (flow) manifest.warnings = [...(manifest.warnings ?? []), flow];
   manifest.status = manifest.mp4 && manifest.checks.decoded && manifest.checks.footageKept && manifest.checks.captionsBurned && manifest.checks.textFits && manifest.checks.noSubtitleTrack && manifest.checks.everyStepShown && manifest.checks.everyStepReadable && manifest.checks.verdictShown && manifest.checks.fullFlow ? 'ok' : 'failed';
@@ -654,7 +655,9 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   const flagValue = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
   const outDir = flagValue('--out');
   const font = flagValue('--font');
-  const pos = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--out' && argv[i - 1] !== '--font');
+  const pos = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--out' && argv[i - 1] !== '--font' && argv[i - 1] !== '--steps');
+  let steps;
+  try { steps = flagValue('--steps') ? readSteps(flagValue('--steps')) : undefined; } catch (e) { err(e.message); return 2; }
   const check = argv.includes('--check');
   const capFile = check ? pos[0] : pos[1];
   if (!capFile || (!check && !pos[0])) { err(USAGE); return 2; }
@@ -663,14 +666,14 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   const problems = checkCaptions(captions);
   if (problems.length) { err(`${capFile} does not validate:\n${problems.map((p) => `  - ${p}`).join('\n')}`); return 2; }
   if (check) {
-    const gaps = evidenceProblems(captions);
+    const gaps = evidenceProblems(captions, steps);
     if (gaps.length) { err(`${capFile}: valid captions, ${captions.steps.length} steps, but not evidence:\n${gaps.map((p) => `  - ${p}`).join('\n')}`); return 1; }
     out(`${capFile}: valid captions, ${captions.steps.length} steps, verdict ${captions.closing.verdict}`);
     return 0;
   }
   if (!existsSync(pos[0])) { err(`${pos[0]}: no such recording`); return 2; }
   try {
-    const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force'), ...(font ? { font } : {}) });
+    const m = captionRecording(pos[0], captions, { out: outDir, force: argv.includes('--force'), ...(font ? { font } : {}), ...(steps ? { steps } : {}) });
     out(`${m.status === 'ok' ? 'captioned' : 'captioned, but a check failed'}\n  ${m.mp4 ?? `(no mp4: ${m.checks.mux})`}\n  ${m.vtt}\n  footage kept: ${m.checks.footageKept}${m.footage ? ` (${m.footage.frames} frames at ${m.footage.fps} fps, PSNR ${m.footage.psnr} dB, ${m.footage.framesBelow} below ${FRAME_MIN_PSNR} dB, video ${(m.footage.durationMs / 1000).toFixed(1)} s = title ${(m.layout.titleMs / 1000).toFixed(1)} s + footage ${(m.durationMs / 1000).toFixed(1)} s + closing ${(m.layout.closingMs / 1000).toFixed(1)} s)` : ''}, decoded: ${m.checks.decoded}, captions burned: ${m.checks.captionsBurned}, text fits: ${m.checks.textFits}, no subtitle track: ${m.checks.noSubtitleTrack}, every step shown: ${m.checks.everyStepShown}, every step readable: ${m.checks.everyStepReadable}, verdict shown: ${m.checks.verdictShown}${m.closing.verdict ? ` (${verdictLine(m.closing.verdict).text})` : ''}, full flow: ${m.checks.fullFlow}${m.resultsSettled === false ? `, results settled: false (${m.lateResults.length} step${m.lateResults.length > 1 ? 's' : ''})` : ''}\n  next: watch it, npx --no-install achilles-watch ${m.mp4 ?? '<file>'}`);
     for (const b of m.blankCues ?? []) err(`no caption drawn: ${b} (no font found? pass --font <file.ttf>)`);
     for (const w of [...(m.warnings ?? []), ...(m.lateResults ?? []).map((x) => x.warning)]) err(`warning: ${w}`);
