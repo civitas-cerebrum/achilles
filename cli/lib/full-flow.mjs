@@ -2,17 +2,18 @@
 //
 // A defect's video is its full reproduction, from a clean start (the app or page opened, signed in as needed) through
 // every step to the wrong result; a pass video is the full successful flow ending on the expected result. A video
-// that only opens the result page and looks at it, or shows data or an API response proving the result, is refused:
+// that only opens the result page a user reaches by acting, and looks at it, or shows data or an API response proving the result, is refused:
 // a reproduction video that only opened an existing unpaid order's page, instead of checkout, PayPal, cancel and then
 // the order page claiming "Paid by PayPal", proved nothing about how the order got there (owner review, 2026-12-19).
 //
-// What is checked, from the steps the tools already record (no vision): the first step is the start; some later step
-// acts (a storyboard's click, fill, press, select, check, uncheck, upload or download; a device caption that is not
-// worded as an observation); and a storyboard's first action is followed by a step showing its outcome, unless the run
-// stopped on that action (its failure is then the outcome on screen); a caption may name its outcome with its action. A later `goto` opens a page by its address, which no user
-// does to get through a flow, so it is not an action. Device captions carry no verb: only one worded as looking
-// (verify, check, observe, see, ...) is taken as an observation, so a caption-only video that opens the result screen
-// through other "open" steps still passes here; achilles-watch's frames and the reviewer catch that.
+// What is checked, from the steps the tools record (no vision), against the steps the video demonstrates as written
+// (the reproduction's `steps`, where the check has them: the sign-off hook): the video acts (a storyboard's click,
+// fill, press, select, check, uncheck, upload or download, never a `goto`; a caption that is not worded as opening,
+// looking or describing) in at least as many steps as the reproduction does, and shows at least as many steps. A
+// reproduction that only navigates and looks (a static-page defect) is shown by that navigation; one that acts is never
+// shown by opening its result by its address. Without the reproduction (achilles-video --check, achilles-caption,
+// achilles-watch) only the video is judged: a storyboard whose action ends it, with no outcome after it, is refused.
+// What the reproduction says the caption-only check cannot: the watcher and the reviewer compare the frames with it.
 //
 // API flow videos (achilles-flow) are not judged: their flow is the API calls, each one a beat.
 //
@@ -35,8 +36,22 @@ export function actionKind(action) {
   if (LOOKS.has(action)) return 'observe';
   return 'other';
 }
-/** A caption's part in the flow, when no verb was recorded: observe when worded as looking, otherwise act. */
-export const captionKind = (caption) => (OBSERVES.test(stripStep(caption)) ? 'observe' : 'act');
+// opening or reaching a page or screen, as a user navigates: not an action that brings a result about
+const NAVIGATES = /^(open|opens|go to|go back to|navigate to|visit|launch|load|return to|switch to|scroll to)\b/i;
+const SIGN_IN = /^(sign|log)[ -]?in\b|^login\b/i;
+// a clause that describes what is there ("it says Paid", "the order shows Paid") rather than tells the user to act
+const DESCRIBES = /^(it|its|the|this|that|there|a|an|nothing|no|each|every|which|where)\b/i;
+/**
+ * Whether a step, as a reproduction or a caption words it, acts: some clause of it is not opening or reaching a page,
+ * signing in, looking ("verify", "see", "check that", ...) or describing what is on screen. "Open the basket and tap
+ * Checkout" acts; "Open the order page; it says Paid" does not.
+ */
+export function stepActs(text) {
+  return stripStep(text).split(/\s*(?:\band\b|\bthen\b|[;,:])\s*/i).map((c) => c.trim()).filter(Boolean)
+    .some((c) => !(NAVIGATES.test(c) || SIGN_IN.test(c) || OBSERVES.test(c) || DESCRIBES.test(c)));
+}
+/** A caption's part in the flow, when no verb was recorded: act, observe (worded as looking) or open. */
+export const captionKind = (caption) => (stepActs(caption) ? 'act' : OBSERVES.test(stripStep(caption)) ? 'observe' : 'open');
 // a caption's step, which may name its action and its outcome in one ("tap Pay; the order shows Paid")
 const fromCaption = (caption) => ({ caption: String(caption), kind: captionKind(caption), worded: true });
 
@@ -94,23 +109,30 @@ export function manifestFlowSteps(m) {
 
 /**
  * Why `steps` ([{ caption, kind, failed?, worded?, outcome? }]) do not show the full flow, or undefined when they do.
- * A step read from a caption (`worded`) may name its outcome with its action, and a step that looks after acting under
- * the same caption (`outcome`) shows it, so only a recorded action that ends the video with neither is refused as a
- * trigger with no outcome after it.
+ * Held to `reproduction`, the steps the video demonstrates as written (a defect's `steps`, a scenario's steps; a
+ * sign-in aside, since it is off camera): the video acts in at least as many steps as the reproduction does, so a
+ * reproduction that checks out, submits or cancels is never shown by opening its result; and it shows at least as many
+ * steps. A reproduction that only navigates and looks (a static-page defect: a typo, a broken layout, a missing label)
+ * is shown by that navigation. Without a reproduction only the video itself is judged: a recorded action that ends it,
+ * with no step after it, is a trigger with no outcome (a caption, `worded`, may name its outcome with its action, and a
+ * step that looks after acting under the same caption, `outcome`, shows it).
  */
-export function flowProblem(steps) {
+export function flowProblem(steps, reproduction) {
   if (!steps || !steps.length) return undefined;
+  const short = (s) => `"${String(s.caption ?? s).split('\n')[0].slice(0, 100)}"`;
   const first = steps.findIndex((s, i) => i > 0 && s.kind === 'act');
-  const short = (s) => `"${String(s.caption).split('\n')[0].slice(0, 100)}"`;
+  const listed = Array.isArray(reproduction) ? reproduction.filter((x) => typeof x === 'string' && !SIGN_IN.test(stripStep(x))) : [];
+  const acting = listed.filter(stepActs);
+  const acts = steps.filter((s) => s.kind === 'act').length;
   let why;
-  if (steps.length === 1) why = `it shows only its first step (${short(steps[0])}): no step acts to bring about the result it shows`;
-  else if (first < 0) why = `after its first step (${short(steps[0])}) it only observes or opens pages by their address (${steps.length} step${steps.length > 1 ? 's' : ''}): no step acts to bring about the result it shows`;
-  else if (first === steps.length - 1 && !steps[first].failed && !steps[first].worded && !steps[first].outcome) why = `it ends on the step that triggers the outcome (${short(steps[first])}) and shows no step after it with the outcome`;
+  if (acts < acting.length) why = `the reproduction acts in ${acting.length} step${acting.length > 1 ? 's' : ''} (${acting.map(short).join(', ')}), but the video acts in ${acts}: it skips the actions that bring the result about, or only opens the result`;
+  else if (steps.length < listed.length) why = `it shows ${steps.length} step${steps.length > 1 ? 's' : ''}, but the reproduction lists ${listed.length} (sign-in aside): every step of the reproduction appears in its video, one caption each`;
+  else if (first > 0 && first === steps.length - 1 && !steps[first].failed && !steps[first].worded && !steps[first].outcome) why = `it ends on the step that triggers the outcome (${short(steps[first])}) and shows no step after it with the outcome`;
   return why && `the video does not show the full flow: ${why}. ${RULE_TEXT} (${FULL_FLOW_RULE})`;
 }
 
 /** flowProblem for a video's manifest, prefixed with the manifest's name; undefined when it shows the flow or is not judged. */
-export function manifestFlowProblem(m, name = 'the manifest') {
-  const p = flowProblem(manifestFlowSteps(m));
+export function manifestFlowProblem(m, name = 'the manifest', reproduction) {
+  const p = flowProblem(manifestFlowSteps(m), reproduction);
   return p && `${name}: ${p}`;
 }

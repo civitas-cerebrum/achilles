@@ -34,7 +34,7 @@ import { commands, nestedCommand } from './shell'
 // a defect that reaches the tracker without an independent confirmation. A bundle's evidence video that ends on a
 // closing card stating no run verdict (closing.verdict in the manifest beside the MP4) is advice, not a refusal: the
 // video can be captioned again and re-attached, so it is not irreversible (CONTRIBUTING: advise by default); so is one whose
-// steps show only the end state, not the full flow. A reproducer's verdict (the
+// steps end on an action with no outcome after it. A reproducer's verdict (the
 // standard defect evidence, its defect-repro JSON block) is recorded by the adapter at the
 // reproducer's turn end; a bug or rework filing must cite a defect id recorded as `bug`, and a
 // sign-off is refused while a sentinel of the ticket, or a verdict comment reporting defects, has
@@ -174,7 +174,8 @@ export async function videoVerdictProblem($: EngineInterface, mp4: string, shown
 }
 
 // An evidence video shows the full flow it demonstrates, from a clean start through every step to the outcome, never only
-// the end state (a result page opened and looked at) nor the data proving it. The same rule and words as
+// the end state of a flow that acts (a result page opened and looked at) nor the data proving it, held to the
+// reproduction's own steps where they are given (a static-page defect is shown by navigating). The same rule and words as
 // cli/lib/full-flow.mjs, read from the steps the manifest records: achilles-video's steps (with their action), or
 // achilles-caption's step cues. An API flow video (achilles-flow) and a manifest that records no steps are not judged.
 const FLOW_RULE = `${VIDEO_REF} §"The full flow, from a clean start"`
@@ -195,7 +196,16 @@ function distinctSteps(steps: FlowStep[]): FlowStep[] {
   }
   return out
 }
-const worded = (caption: string): FlowStep => ({ caption, kind: FLOW_OBSERVES.test(caption.replace(/^step\s*\d+\s*[:.)-]?\s*/i, '').trim()) ? 'observe' : 'act', worded: true })
+const FLOW_NAVIGATES = /^(open|opens|go to|go back to|navigate to|visit|launch|load|return to|switch to|scroll to)\b/i
+const FLOW_SIGN_IN = /^(sign|log)[ -]?in\b|^login\b/i
+const FLOW_DESCRIBES = /^(it|its|the|this|that|there|a|an|nothing|no|each|every|which|where)\b/i
+const stripStep = (t: string) => t.replace(/^step\s*\d+\s*[:.)-]?\s*/i, '').trim()
+/** Whether a step acts: some clause of it is not opening a page, signing in, looking or describing (cli/lib/full-flow.mjs stepActs). */
+export function stepActs(text: string): boolean {
+  return stripStep(text).split(/\s*(?:\band\b|\bthen\b|[;,:])\s*/i).map(c => c.trim()).filter(Boolean)
+    .some(c => !(FLOW_NAVIGATES.test(c) || FLOW_SIGN_IN.test(c) || FLOW_OBSERVES.test(c) || FLOW_DESCRIBES.test(c)))
+}
+const worded = (caption: string): FlowStep => ({ caption, kind: stepActs(caption) ? 'act' : FLOW_OBSERVES.test(stripStep(caption)) ? 'observe' : 'open', worded: true })
 const actionKind = (a: string): FlowStep['kind'] => (a === 'goto' ? 'open' : FLOW_ACTS.has(a) ? 'act' : a === 'expect' || a === 'waitFor' ? 'observe' : 'other')
 
 /** The steps a video manifest records, as the flow sees them; undefined when it records none or is an API flow video. */
@@ -217,14 +227,17 @@ export function manifestFlowSteps(m: unknown): FlowStep[] | undefined {
 }
 
 /** Why a video's steps do not show the full flow (cli/lib/full-flow.mjs flowProblem), or undefined. */
-export function flowProblem(steps: FlowStep[] | undefined): string | undefined {
+export function flowProblem(steps: FlowStep[] | undefined, reproduction?: unknown): string | undefined {
   if (!steps?.length) return undefined
+  const short = (s: string) => `"${s.split('\n')[0]!.slice(0, 100)}"`
   const first = steps.findIndex((s, i) => i > 0 && s.kind === 'act')
-  const short = (s: FlowStep) => `"${s.caption.split('\n')[0]!.slice(0, 100)}"`
+  const listed = Array.isArray(reproduction) ? reproduction.filter((x): x is string => typeof x === 'string' && !FLOW_SIGN_IN.test(stripStep(x))) : []
+  const acting = listed.filter(stepActs)
+  const acts = steps.filter(s => s.kind === 'act').length
   let why: string | undefined
-  if (steps.length === 1) why = `it shows only its first step (${short(steps[0]!)}): no step acts to bring about the result it shows`
-  else if (first < 0) why = `after its first step (${short(steps[0]!)}) it only observes or opens pages by their address (${steps.length} steps): no step acts to bring about the result it shows`
-  else if (first === steps.length - 1 && !steps[first]!.failed && !steps[first]!.worded && !steps[first]!.outcome) why = `it ends on the step that triggers the outcome (${short(steps[first]!)}) and shows no step after it with the outcome`
+  if (acts < acting.length) why = `the reproduction acts in ${acting.length} step${acting.length > 1 ? 's' : ''} (${acting.map(short).join(', ')}), but the video acts in ${acts}: it skips the actions that bring the result about, or only opens the result`
+  else if (steps.length < listed.length) why = `it shows ${steps.length} step${steps.length > 1 ? 's' : ''}, but the reproduction lists ${listed.length} (sign-in aside): every step of the reproduction appears in its video, one caption each`
+  else if (first > 0 && first === steps.length - 1 && !steps[first]!.failed && !steps[first]!.worded && !steps[first]!.outcome) why = `it ends on the step that triggers the outcome (${short(steps[first]!.caption)}) and shows no step after it with the outcome`
   return why && `does not show the full flow: ${why}. ${FLOW_TEXT} (${FLOW_RULE})`
 }
 
@@ -535,13 +548,9 @@ export async function evidenceGaps($: EngineInterface, cwd: string, block: Recor
         const m = await readJson<{ closing?: { verdict?: string } }>($, videoManifestPath(at(video)))
         const v = m?.closing?.verdict
         if (v !== 'reproduced' && v !== 'failed') gaps.push(`the reproduction video ${video} ends on "${v}", but the verdict is bug: a bug's video shows the defect reproduced (✗ DEFECT REPRODUCED), or a verification failing (✗ FAILED) (${VERDICT_RULE})`)
-        // it shows the full reproduction, from a clean start to the wrong result, and every step the reproduction lists
-        // (a sign-in is off camera, so it is not counted)
-        const steps = manifestFlowSteps(m)
-        const flow = flowProblem(steps)
-        const listed = Array.isArray(block.steps) ? block.steps.filter(x => typeof x === 'string' && !/\b(sign|log)[ -]?in\b|\blogin\b/i.test(x)).length : 0
+        // it shows every step of the reproduction as written, acting where it acts (a sign-in is off camera, not counted)
+        const flow = flowProblem(manifestFlowSteps(m), block.steps)
         if (flow) gaps.push(`the reproduction video ${video} ${flow}`)
-        else if (steps && steps.length < listed) gaps.push(`the reproduction video ${video} shows ${steps.length} steps, but the reproduction lists ${listed} (sign-in aside): every step of the reproduction appears in its video, one caption each, from the first to the wrong result; record it again with every step (${FLOW_RULE})`)
       }
     }
   }

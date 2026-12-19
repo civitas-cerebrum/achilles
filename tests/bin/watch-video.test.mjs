@@ -98,12 +98,12 @@ test('a storyboard video: one look per distinct caption at the end of its step, 
   assert.match(old.verdictProblem, /old\.json: the closing card shows no verdict/);
 });
 
-test('a video whose steps show only the end state is named at watch time and refused by --check, with the full-flow rule', () => {
+test('a video that ends on its trigger with no outcome is named at watch time and refused by --check, with the full-flow rule', () => {
   const d = mkdtempSync(join(tmpdir(), 'watch-flow-'));
   const closing = { expected: 'The order is not paid.', actual: 'The order says Paid by PayPal.', verdict: 'reproduced' };
-  writeFileSync(join(d, 'end.json'), JSON.stringify({ name: 'end', video: {}, steps: [{ n: 1, caption: 'Step 1: open order 1234', action: 'goto', atMs: 0 }, { n: 2, caption: 'Step 2: it says Paid by PayPal', action: 'expect', atMs: 3000 }], closing }));
+  writeFileSync(join(d, 'end.json'), JSON.stringify({ name: 'end', video: {}, steps: [{ n: 1, caption: 'Step 1: open order 1234', action: 'goto', atMs: 0 }, { n: 2, caption: 'Step 2: it says Paid by PayPal', action: 'click', atMs: 3000 }], closing }));
   const end = captionPoints(join(d, 'end.mp4'), 12000);
-  assert.match(end.flowProblem, /^end\.json: the video does not show the full flow: after its first step \("Step 1: open order 1234"\) it only observes/);
+  assert.match(end.flowProblem, /^end\.json: the video does not show the full flow: it ends on the step that triggers the outcome \("Step 2: it says Paid by PayPal"\)/);
   writeFileSync(join(d, 'full.json'), JSON.stringify({ name: 'full', video: {}, steps: [{ n: 1, caption: 'Step 1: open checkout', action: 'goto', atMs: 0 }, { n: 2, caption: 'Step 2: pay with PayPal, then cancel', action: 'click', atMs: 3000 }, { n: 3, caption: 'Step 3: the order says Paid by PayPal', action: 'expect', atMs: 6000 }], closing }));
   assert.equal(captionPoints(join(d, 'full.mp4'), 12000).flowProblem, null);
   // --check: every frame watched and matching, the verdict read first, and still refused for the missing flow

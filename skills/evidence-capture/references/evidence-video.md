@@ -107,38 +107,42 @@ spec (an `adb shell screenrecord` capture, a `playwright-cli` video).
 
 ## The full flow, from a clean start
 
-An evidence video shows the full flow it demonstrates, from a clean start through every step to the outcome. For a
-defect, that is the full reproduction, ending on the wrong result; for a pass, the full successful flow, ending on the
-expected result. A video that shows only the end state, or only data or an API response proving it, is refused. A
-reproduction video that opened an existing unpaid order's page and showed "Paid by PayPal" was rejected: the video had
-to show checkout, then PayPal, then cancel, then the order page claiming "Paid by PayPal" (owner review, 2026-12-19).
-The rule applies to web and device videos alike.
+An evidence video shows every step of the flow it demonstrates, as written (a defect's `steps`, a scenario's steps),
+from a clean start to the outcome. For a defect, that is the full reproduction, ending on the wrong result; for a pass,
+the full successful flow, ending on the expected result. A video that shows only the end state of a flow that acts, or
+only data or an API response proving it, is refused. A reproduction video that opened an existing unpaid order's page
+and showed "Paid by PayPal" was rejected: the video had to show checkout, then PayPal, then cancel, then the order page
+claiming "Paid by PayPal" (owner review, 2026-12-19). The rule applies to web and device videos alike.
 
-- **A clean start.** The first step is where a user starts the flow: the app launched or the page opened, signed
-  in as needed. The login stays off camera (`auth`, or the device fixture's setup), so the first screen after it is
-  the start. A deep link straight to the result page is not a start.
-- **Every step, then the outcome.** Every step of the reproduction or of the flow appears in order, one caption each
-  (§"The quality bar"), and the last steps show the result. An evidence page or an API capture adds proof after
-  the flow. It never replaces the flow.
-- **An API flow video** (`achilles-flow`) is its own flow: its calls, from the first, are its steps.
+- **A clean start.** The first step is where a user starts the flow: the app launched or the site's entry point
+  opened, signed in as needed. The login stays off camera (`auth`, or the device fixture's setup), so the first
+  screen after it is the start.
+- **Every step, then the outcome.** Every step of the reproduction or the scenario appears in order, one caption each
+  (§"The quality bar"), and the last steps show the result. A page a user reaches by acting (an order page after
+  checkout) is reached by those actions, never by a deep link. A page a user reaches by navigating is reached that way:
+  where the steps say to click through, the video clicks through. An evidence page or an API capture adds proof after
+  the flow; it never replaces it.
+- **A static-page defect** (a typo, a broken layout, a missing label) is fully reproduced by navigating to the page
+  from a clean start as a user does, then looking: its steps are navigation and looking, and so is its video.
+- **An API defect** sent by a UI flow is shown through that flow, then the request and response on the evidence page.
+  An API flow video (`achilles-flow`) is its own flow: its calls, from the first, are its steps.
 
-What checks it, from the steps each tool records. The first step is taken as the start. A later step must act: a
-storyboard's `click`, `fill`, `press`, `select`, `check`, `uncheck`, `upload` or `download` (a later `goto` opens a page
-by its address and does not count), or a device caption not worded as an observation ("verify", "check that",
-"observe", "see", ...). A step whose actions repeat its caption is one step, and it acts when any of them does. A
-storyboard's first action must be followed by a step that shows its outcome, unless the run stopped on that action. A video that fails this is not evidence:
+What checks it, from the steps each tool records. A step acts when some clause of it is not opening or reaching a
+page, signing in, looking ("verify", "see", "check that", ...) or describing what is on screen ("it says Paid"): "Open
+the basket and tap Checkout" acts, "Open the order page" does not. In a storyboard, `click`, `fill`, `press`, `select`,
+`check`, `uncheck`, `upload` and `download` act; `goto` never does. A step whose actions repeat its caption is one
+step, and it acts when any of them does.
 
-- `achilles-video --check` exits 1 for such a storyboard, and a recording of one prints a warning;
-- `achilles-caption` fails its `fullFlow` check (exit 1; `--check` on the captions also exits 1);
-- `achilles-watch --check` refuses the video;
-- the sign-off hook does not record a defect confirmation whose video fails the check, or whose video shows fewer
-  steps than the reproduction's `steps` lists (a sign-in step aside), and adds a note when a bundle's evidence
-  video fails it.
+- **Against the reproduction** (the sign-off hook, which has the defect's `steps`): the video must act in at least as
+  many steps as the reproduction does, and show at least as many steps (a sign-in step aside). A defect confirmation
+  whose video fails this is not recorded.
+- **Without it** (`achilles-video --check`, which exits 1, and a recording, which warns; `achilles-caption`'s `fullFlow`
+  check and its `--check`; `achilles-watch --check`; the sign-off note on a bundle's evidence video): a storyboard whose
+  action ends the video, with no step after it showing the outcome, is refused, unless the run stopped on that action.
 
-The check reads captions and verbs, not pixels. A video that reaches the result screen through other "open" steps
-("open the app", "open Orders", "open order 1234", "see Paid") passes it. The watcher and the reviewer catch that:
-the first step's frame must show the flow's starting point, and the frames together must show every step of the
-flow (§"Watching a video").
+The check reads captions and verbs, not pixels, and a pass video's scenario steps are not given to the tools. The
+watcher and the reviewer compare the frames with the steps: the first step's frame must show the flow's starting point,
+and the frames together must show every step of the reproduction or the scenario (§"Watching a video").
 
 ## The quality bar
 

@@ -435,7 +435,7 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   h.write(at('D30.json'), story([['open order 1234', 'goto'], ['it says Paid by PayPal', 'expect']]))
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D30', steps: STEPS, video: '.achilles/runs/x/repro/D30.mp4' }, 'repro-d30')
   expect(recorded('ABC-1-D30')).toBe(false)
-  expect(last()).toContain('the reproduction video .achilles/runs/x/repro/D30.mp4 does not show the full flow: after its first step ("Step 1: open order 1234") it only observes or opens pages by their address')
+  expect(last()).toContain('the reproduction video .achilles/runs/x/repro/D30.mp4 does not show the full flow: the reproduction acts in 3 steps ("Add the item to the basket and open checkout", "Choose PayPal and pay", "Cancel on the PayPal page"), but the video acts in 0')
   expect(last()).toContain('a video of only the end state, or of data or an API response proving it, is refused')
   expect(last()).toContain('skills/evidence-capture/references/evidence-video.md §"The full flow, from a clean start"')
 
@@ -448,10 +448,10 @@ test('a bug’s reproduction video must show the full reproduction, not only the
 
   // a flow, but fewer steps than the reproduction lists (the sign-in is off camera, so it is not counted)
   h.write(at('D32.mp4'), 'mp4')
-  h.write(at('D32.json'), story([['open checkout', 'goto'], ['pay with PayPal', 'click'], ['open the order page', 'goto']]))
+  h.write(at('D32.json'), story([['add the item and open checkout', 'click'], ['choose PayPal and pay', 'click'], ['cancel on the PayPal page', 'click']]))
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D32', steps: STEPS, video: '.achilles/runs/x/repro/D32.mp4' }, 'repro-d32')
   expect(recorded('ABC-1-D32')).toBe(false)
-  expect(last()).toContain('the reproduction video .achilles/runs/x/repro/D32.mp4 shows 3 steps, but the reproduction lists 4 (sign-in aside)')
+  expect(last()).toContain('the reproduction video .achilles/runs/x/repro/D32.mp4 does not show the full flow: it shows 3 steps, but the reproduction lists 4 (sign-in aside)')
 
   // the full reproduction: recorded
   h.write(at('D33.mp4'), 'mp4')
@@ -466,13 +466,18 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D34', steps: ['Open checkout', 'Choose PayPal and pay', 'Open the order page'], video: '.achilles/runs/x/repro/D34.mp4' }, 'repro-d34')
   expect(recorded('ABC-1-D34')).toBe(true)
 
-  // the rule is general: an API defect's video is not only an address opened and an evidence page with the response;
-  // it shows the flow that sends the request (owner rule, 2026-12-19)
+  // an API defect sent by a UI flow: the video shows that flow, not an address opened and the response
   h.write(at('D35.mp4'), 'mp4')
-  h.write(at('D35.json'), story([['open the order API response', 'goto'], ['the response says paid', 'expect']]))
-  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D35', surface: 'api', steps: ['Open the order'], video: '.achilles/runs/x/repro/D35.mp4' }, 'repro-d35')
+  h.write(at('D35.json'), story([['open order 1234', 'goto'], ['the response says paid', 'expect']]))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D35', surface: 'api', steps: ['Open order 1234', 'Tap Cancel payment', 'See the response'], video: '.achilles/runs/x/repro/D35.mp4' }, 'repro-d35')
   expect(recorded('ABC-1-D35')).toBe(false)
-  expect(last()).toContain('D35.mp4 does not show the full flow')
+  expect(last()).toContain('D35.mp4 does not show the full flow: the reproduction acts in 1 step ("Tap Cancel payment")')
+
+  // a static-page defect: its reproduction navigates and looks, and the video shows that navigation from the entry point
+  h.write(at('D36.mp4'), 'mp4')
+  h.write(at('D36.json'), story([['open the home page', 'goto'], ['go to About us', 'click'], ['the heading reads Abuot us', 'expect']]))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D36', steps: ["Open the site's home page", 'Go to About us', 'See the heading'], video: '.achilles/runs/x/repro/D36.mp4' }, 'repro-d36')
+  expect(recorded('ABC-1-D36')).toBe(true)
 })
 
 // The closing-card verdict is advice, not a refusal (CONTRIBUTING: advise by default, deny only the irreversible): a
@@ -530,7 +535,7 @@ test('a sign-off whose bundle video ends on a closing card with no verdict goes 
 })
 
 // A pass video likewise shows the whole successful flow; at sign-off it is advice (the video can be recorded again).
-test('a sign-off whose bundle video shows only the end state goes through with a note naming the full-flow rule; a full flow signs off in silence', async ($, on) => {
+test('a sign-off whose bundle video ends on its trigger goes through with a note naming the full-flow rule; a full flow signs off in silence', async ($, on) => {
   const h = engine(on)
   const session = mock.session(on)
   const { orchestrator } = await setup($, h)
@@ -543,10 +548,10 @@ test('a sign-off whose bundle video shows only the end state goes through with a
     return notes(session, orchestrator).slice(n).join('\n')
   }
   const closing = { expected: 'Thank you', actual: 'Thank you', verdict: 'passed' }
-  h.write(`${EVI}/${dir}/video.json`, JSON.stringify({ steps: [{ n: 1, caption: 'Step 1: open the confirmation page', action: 'goto' }, { n: 2, caption: 'Step 2: it says Thank you', action: 'expect' }], video: {}, closing }))
+  h.write(`${EVI}/${dir}/video.json`, JSON.stringify({ steps: [{ n: 1, caption: 'Step 1: open the shop', action: 'goto' }, { n: 2, caption: 'Step 2: pay', action: 'click' }], video: {}, closing }))
   const advised = await signOff()
   expect(advised).toMatch(/^achilles: Record each evidence video below again so it shows the whole flow/)
-  expect(advised).toContain('video.mp4 does not show the full flow: after its first step ("Step 1: open the confirmation page") it only observes')
+  expect(advised).toContain('video.mp4 does not show the full flow: it ends on the step that triggers the outcome ("Step 2: pay")')
   expect(advised).toMatch(/\nReferences:\n- skills\/evidence-capture\/references\/evidence-video\.md$/)
   h.write(`${EVI}/${dir}/video.json`, JSON.stringify({ steps: [{ n: 1, caption: 'Step 1: open the shop', action: 'goto' }, { n: 2, caption: 'Step 2: pay', action: 'click' }, { n: 3, caption: 'Step 3: it says Thank you', action: 'expect' }], video: {}, closing }))
   expect(await signOff()).toBe('')
