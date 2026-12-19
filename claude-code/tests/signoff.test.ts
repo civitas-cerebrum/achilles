@@ -458,6 +458,21 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   h.write(at('D33.json'), story([['open the shop', 'goto'], ['add the item and open checkout', 'click'], ['choose PayPal and pay', 'click'], ['cancel on the PayPal page', 'click'], ['the order page says Paid by PayPal', 'expect']]))
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D33', steps: STEPS, video: '.achilles/runs/x/repro/D33.mp4' }, 'repro-d33')
   expect(recorded('ABC-1-D33')).toBe(true)
+
+  // a step that needs several actions repeats its caption: one step, and it acts
+  const pay = 'Step 2: choose PayPal and pay'
+  h.write(at('D34.mp4'), 'mp4')
+  h.write(at('D34.json'), JSON.stringify({ steps: [['Step 1: open checkout', 'goto'], [pay, 'waitFor'], [pay, 'click'], ['Step 3: the order page says Paid by PayPal', 'expect']].map(([caption, action], i) => ({ n: i + 1, caption, action })), video: {}, closing }))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D34', steps: ['Open checkout', 'Choose PayPal and pay', 'Open the order page'], video: '.achilles/runs/x/repro/D34.mp4' }, 'repro-d34')
+  expect(recorded('ABC-1-D34')).toBe(true)
+
+  // the rule is general: an API defect's video is not only an address opened and an evidence page with the response;
+  // it shows the flow that sends the request (owner rule, 2026-12-19)
+  h.write(at('D35.mp4'), 'mp4')
+  h.write(at('D35.json'), story([['open the order API response', 'goto'], ['the response says paid', 'expect']]))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D35', surface: 'api', steps: ['Open the order'], video: '.achilles/runs/x/repro/D35.mp4' }, 'repro-d35')
+  expect(recorded('ABC-1-D35')).toBe(false)
+  expect(last()).toContain('D35.mp4 does not show the full flow')
 })
 
 // The closing-card verdict is advice, not a refusal (CONTRIBUTING: advise by default, deny only the irreversible): a

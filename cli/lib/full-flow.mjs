@@ -24,7 +24,8 @@ const RULE_TEXT = 'an evidence video shows the whole flow it demonstrates, from 
 const ACTS = new Set(['click', 'fill', 'press', 'select', 'check', 'uncheck', 'upload', 'download']);
 const LOOKS = new Set(['expect', 'waitFor']);
 // a caption worded as looking at the screen, not acting on it ("Step 2: verify ...", "observe ...", "see ...")
-const OBSERVES = /^(verify|verifies|check|checks|observe|observes|see|sees|expect|expects|assert|note|notice|look|read|wait|inspect|view|compare|confirm that)\b/i;
+// ("check out with PayPal", "check the box", "view basket" and "read the code and enter it" act: "check that" looks)
+const OBSERVES = /^(verify|verifies|observe|observes|see|sees|expect|expects|assert|asserts|note|notice|look|inspect|compare|wait|confirm that|checks? that)\b/i;
 const stripStep = (t) => String(t).replace(/^step\s*\d+\s*[:.)-]?\s*/i, '').trim();
 
 /** A storyboard action verb's part in the flow: open (goto), act, observe (expect, waitFor) or other (scroll, pause). */
@@ -40,7 +41,22 @@ export const captionKind = (caption) => (OBSERVES.test(stripStep(caption)) ? 'ob
 const fromCaption = (caption) => ({ caption: String(caption), kind: captionKind(caption), worded: true });
 
 const numbered = (caption, i) => (/^step\s*\d+/i.test(caption) ? caption : `Step ${i + 1}: ${caption}`);
-const distinct = (steps) => steps.filter((s, i) => i === 0 || s.caption !== steps[i - 1].caption);
+/**
+ * One step per caption: a step that needs several actions repeats its caption exactly (evidence-video.md), so a run of
+ * the same caption is one step. It acts when any of its actions acts, and shows its outcome when it looks after acting.
+ */
+function distinct(steps) {
+  const out = [];
+  for (const s of steps) {
+    const prev = out.at(-1);
+    if (!prev || prev.caption !== s.caption) { out.push({ ...s }); continue; }
+    if (prev.kind === 'act' && s.kind === 'observe') prev.outcome = true;
+    if (s.kind === 'act') prev.kind = 'act';
+    if (s.failed) prev.failed = true;
+    if (!s.worded) delete prev.worded;
+  }
+  return out;
+}
 
 /** A storyboard's steps (schemas/evidence-video.schema.json), as the flow sees them. */
 export function storyboardFlowSteps(board) {
@@ -77,9 +93,10 @@ export function manifestFlowSteps(m) {
 }
 
 /**
- * Why `steps` ([{ caption, kind, failed?, worded? }]) do not show the full flow, or undefined when they do. A step
- * read from a caption (`worded`) may name its outcome with its action, so only a recorded action (a storyboard's) that
- * ends the video is refused as a trigger with no outcome after it.
+ * Why `steps` ([{ caption, kind, failed?, worded?, outcome? }]) do not show the full flow, or undefined when they do.
+ * A step read from a caption (`worded`) may name its outcome with its action, and a step that looks after acting under
+ * the same caption (`outcome`) shows it, so only a recorded action that ends the video with neither is refused as a
+ * trigger with no outcome after it.
  */
 export function flowProblem(steps) {
   if (!steps || !steps.length) return undefined;
@@ -88,7 +105,7 @@ export function flowProblem(steps) {
   let why;
   if (steps.length === 1) why = `it shows only its first step (${short(steps[0])}): no step acts to bring about the result it shows`;
   else if (first < 0) why = `after its first step (${short(steps[0])}) it only observes or opens pages by their address (${steps.length} step${steps.length > 1 ? 's' : ''}): no step acts to bring about the result it shows`;
-  else if (first === steps.length - 1 && !steps[first].failed && !steps[first].worded) why = `it ends on the step that triggers the outcome (${short(steps[first])}) and shows no step after it with the outcome`;
+  else if (first === steps.length - 1 && !steps[first].failed && !steps[first].worded && !steps[first].outcome) why = `it ends on the step that triggers the outcome (${short(steps[first])}) and shows no step after it with the outcome`;
   return why && `the video does not show the full flow: ${why}. ${RULE_TEXT} (${FULL_FLOW_RULE})`;
 }
 

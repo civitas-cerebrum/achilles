@@ -180,8 +180,21 @@ export async function videoVerdictProblem($: EngineInterface, mp4: string, shown
 const FLOW_RULE = `${VIDEO_REF} §"The full flow, from a clean start"`
 const FLOW_TEXT = "an evidence video shows the whole flow it demonstrates, from a clean start (the app or page opened, signed in as needed) through every step to the outcome: a defect's full reproduction ending on the wrong result, a pass's full flow ending on the expected result; a video of only the end state, or of data or an API response proving it, is refused. Record the flow again from its first step"
 const FLOW_ACTS = new Set(['click', 'fill', 'press', 'select', 'check', 'uncheck', 'upload', 'download'])
-const FLOW_OBSERVES = /^(verify|verifies|check|checks|observe|observes|see|sees|expect|expects|assert|note|notice|look|read|wait|inspect|view|compare|confirm that)\b/i
-type FlowStep = { caption: string; kind: 'open' | 'act' | 'observe' | 'other'; failed?: boolean; worded?: boolean }
+const FLOW_OBSERVES = /^(verify|verifies|observe|observes|see|sees|expect|expects|assert|asserts|note|notice|look|inspect|compare|wait|confirm that|checks? that)\b/i
+type FlowStep = { caption: string; kind: 'open' | 'act' | 'observe' | 'other'; failed?: boolean; worded?: boolean; outcome?: boolean }
+/** One step per caption: a run of the same caption (a step with several actions) acts when any action does. */
+function distinctSteps(steps: FlowStep[]): FlowStep[] {
+  const out: FlowStep[] = []
+  for (const s of steps) {
+    const prev = out[out.length - 1]
+    if (!prev || prev.caption !== s.caption) { out.push({ ...s }); continue }
+    if (prev.kind === 'act' && s.kind === 'observe') prev.outcome = true
+    if (s.kind === 'act') prev.kind = 'act'
+    if (s.failed) prev.failed = true
+    if (!s.worded) delete prev.worded
+  }
+  return out
+}
 const worded = (caption: string): FlowStep => ({ caption, kind: FLOW_OBSERVES.test(caption.replace(/^step\s*\d+\s*[:.)-]?\s*/i, '').trim()) ? 'observe' : 'act', worded: true })
 const actionKind = (a: string): FlowStep['kind'] => (a === 'goto' ? 'open' : FLOW_ACTS.has(a) ? 'act' : a === 'expect' || a === 'waitFor' ? 'observe' : 'other')
 
@@ -199,7 +212,7 @@ export function manifestFlowSteps(m: unknown): FlowStep[] | undefined {
       parts.forEach((p, i) => out.push({ ...worded(p), ...(q.failedCheck && i === parts.length - 1 ? { failed: true } : {}) }))
     }
   }
-  out = out.filter((s, i) => i === 0 || s.caption !== out[i - 1]!.caption)
+  out = distinctSteps(out)
   return out.length ? out : undefined
 }
 
@@ -211,7 +224,7 @@ export function flowProblem(steps: FlowStep[] | undefined): string | undefined {
   let why: string | undefined
   if (steps.length === 1) why = `it shows only its first step (${short(steps[0]!)}): no step acts to bring about the result it shows`
   else if (first < 0) why = `after its first step (${short(steps[0]!)}) it only observes or opens pages by their address (${steps.length} steps): no step acts to bring about the result it shows`
-  else if (first === steps.length - 1 && !steps[first]!.failed && !steps[first]!.worded) why = `it ends on the step that triggers the outcome (${short(steps[first]!)}) and shows no step after it with the outcome`
+  else if (first === steps.length - 1 && !steps[first]!.failed && !steps[first]!.worded && !steps[first]!.outcome) why = `it ends on the step that triggers the outcome (${short(steps[first]!)}) and shows no step after it with the outcome`
   return why && `does not show the full flow: ${why}. ${FLOW_TEXT} (${FLOW_RULE})`
 }
 

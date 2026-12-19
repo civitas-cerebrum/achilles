@@ -124,9 +124,9 @@ The rule applies to web and device videos alike.
 
 What checks it, from the steps each tool records. The first step is taken as the start. A later step must act: a
 storyboard's `click`, `fill`, `press`, `select`, `check`, `uncheck`, `upload` or `download` (a later `goto` opens a page
-by its address and does not count), or a device caption not worded as an observation ("verify", "check", "observe",
-"see", ...). A storyboard's first action must be followed by a step that shows its outcome, unless the run stopped on
-that action. A video that fails this is not evidence:
+by its address and does not count), or a device caption not worded as an observation ("verify", "check that",
+"observe", "see", ...). A step whose actions repeat its caption is one step, and it acts when any of them does. A
+storyboard's first action must be followed by a step that shows its outcome, unless the run stopped on that action. A video that fails this is not evidence:
 
 - `achilles-video --check` exits 1 for such a storyboard, and a recording of one prints a warning;
 - `achilles-caption` fails its `fullFlow` check (exit 1; `--check` on the captions also exits 1);

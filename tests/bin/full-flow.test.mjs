@@ -72,3 +72,25 @@ test('achilles-caption: captions that show only the end state are not evidence',
   assert.match(evidenceProblems(END_STATE_CAPTIONS).join('\n'), /does not show the full flow/);
   assert.deepEqual(evidenceProblems(FULL_CAPTIONS), []);
 });
+
+test('a step whose several actions repeat its caption counts as one step that acts, and as showing its outcome when it checks it', () => {
+  // evidence-video.md: a step that needs several actions repeats its caption exactly, so it is held once
+  const pay = 'Step 2: choose PayPal and pay';
+  const board = { steps: [{ caption: 'Step 1: open checkout', goto: '/checkout' }, { caption: pay, waitFor: { text: 'PayPal' } }, { caption: pay, click: { text: 'Pay' } }, { caption: 'Step 3: the order says Paid', expect: { text: 'Paid' } }] };
+  assert.equal(flowProblem(storyboardFlowSteps(board)), undefined);
+  const manifest = { steps: board.steps.map((s, i) => ({ n: i + 1, caption: s.caption, action: Object.keys(s).find((k) => k !== 'caption') })), video: {} };
+  assert.equal(manifestFlowProblem(manifest, 'm.json'), undefined);
+  // the last step clicks, then checks its result under the same caption: it shows its outcome
+  const last = { steps: [{ caption: 'Step 1: open checkout', goto: '/checkout' }, { caption: pay, click: { text: 'Pay' } }, { caption: pay, expect: { text: 'Paid' } }] };
+  assert.equal(flowProblem(storyboardFlowSteps(last)), undefined);
+  // repeating a caption over opening and looking still acts nowhere
+  const look = { steps: [{ caption: 'Step 1: open the order', goto: '/orders/1' }, { caption: 'Step 2: it says Paid', goto: '/orders/1/payment' }, { caption: 'Step 2: it says Paid', expect: { text: 'Paid' } }] };
+  assert.match(flowProblem(storyboardFlowSteps(look)), /it only observes/);
+});
+
+test('a caption is an observation only when worded as one: "check out" and "check the box" act, "check that" looks', () => {
+  const caps = (second) => captionsFlowSteps({ steps: [{ caption: 'Step 1: open the app', atMs: 0 }, { caption: second, atMs: 3000 }, { caption: 'Step 3: verify the order says Paid', atMs: 6000 }], closing: {} });
+  for (const acts of ['Step 2: check out with PayPal', 'Step 2: check the Save card box', 'Step 2: view basket and tap Pay', 'Step 2: read the code from the SMS and enter it']) assert.equal(flowProblem(caps(acts)), undefined, acts);
+  for (const looks of ['Step 2: check that the order is listed', 'Step 2: observe the order line', 'Step 2: see that the order is there', 'Step 2: verify the total']) assert.match(flowProblem(caps(looks)), /it only observes/, looks);
+});
+
