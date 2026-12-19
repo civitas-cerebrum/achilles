@@ -360,7 +360,9 @@ export const test = base.extend<{ caption: (text: string) => Promise<void> }>({
 ```
 
 In the spec, `await caption('Step 2: open the basket and tap Checkout')` comes right before that step's
-actions, in the ticket's words: the captions are the test's `step` annotations, in the same order and numbering, and
+actions, in the ticket's words. The recording shows the full flow, from the app as a user starts it through every
+step to the outcome, never only the end state: a test that opens the result screen and looks at it fails
+`achilles-caption`'s `fullFlow` check (evidence-video.md §"The full flow, from a clean start"). The captions are the test's `step` annotations, in the same order and numbering, and
 the closing card's expected result is its `expected` annotation ([TB-I5](../../achilles-orchestrator/references/test-baseline.md#tb-i5)).
 It is awaited: it returns once the caption has had its reading time. Each step's
 caption stays on through its result: the next `caption()`, and the stop after the last step, first hold the screen

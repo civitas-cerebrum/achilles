@@ -30,6 +30,8 @@
 // read differs from the expected caption, or the video changed since its frames were taken; and when the closing
 // card states no run verdict ("✓ PASSED", "✗ FAILED", ...: the manifest's closing.verdict), or the watcher's
 // captionAsRead for the closing card does not open with the verdict's words (the reader must see it, not infer it).
+// It fails too when the video's steps show only the end state, not the full flow it demonstrates from a clean start
+// (lib/full-flow.mjs: the manifest's steps; an API flow video is not judged).
 // One exception: in a run whose closing card says FAILED, the frame of the step the manifest records as the failing
 // one (`failedCheck`: a storyboard expectation that did not hold, a failed flow call, a captions file's
 // closing.failedStep) may have screenMatches false, with a note saying what the screen shows: its caption states what
@@ -49,6 +51,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { manifestVerdictProblem, verdictLine } from './lib/verdict.mjs';
 import { burnedManifestProblem, subtitleTrackProblem } from './lib/burned.mjs';
+import { manifestFlowProblem } from './lib/full-flow.mjs';
 
 const require = createRequire(import.meta.url);
 const USAGE = `achilles-watch <video.mp4> [--by <role>] [--force]
@@ -91,7 +94,7 @@ export function captionPoints(video, durationMs) {
     const at = (q) => ((q.kind ?? 'step') === 'step' ? Math.max(q.startMs, q.endMs - 400) : (q.startMs + q.endMs) / 2);
     // a closing card shortened to what is read within its hold draws `cardText`: that is the caption to read on it
     const points = (m.cues ?? []).map((q) => ({ atMs: Math.round(at(q)), caption: clean(q.cardText ?? q.text), kind: q.kind ?? 'step', ...(q.failedCheck ? { failedCheck: true } : {}), ...(q.kind === 'closing' ? { verdict: q.verdict ?? m.closing?.verdict ?? null } : {}) }));
-    return { source: 'achilles-caption', manifest: device, points, band: m.band ?? null, verdictProblem: manifestVerdictProblem(m, basename(device)), burnProblem: burnedManifestProblem(m, basename(device)) };
+    return { source: 'achilles-caption', manifest: device, points, band: m.band ?? null, verdictProblem: manifestVerdictProblem(m, basename(device)), burnProblem: burnedManifestProblem(m, basename(device)), flowProblem: manifestFlowProblem(m, basename(device)) ?? null };
   }
   const story = join(dir, `${name}.json`);
   if (existsSync(story)) {
@@ -118,7 +121,7 @@ export function captionPoints(video, durationMs) {
       });
       const v = verdictLine(m.closing?.verdict);
       if (m.closing) points.push({ atMs: Math.max(0, durationMs - 1500), caption: clean(`${v ? `${v.text}\n` : ''}Expected: ${m.closing.expected}\nActual: ${m.closing.actual}`), kind: 'closing', verdict: m.closing.verdict ?? null });
-      return { source: 'achilles-video', manifest: story, points, verdictProblem: manifestVerdictProblem(m, basename(story)) };
+      return { source: 'achilles-video', manifest: story, points, verdictProblem: manifestVerdictProblem(m, basename(story)), flowProblem: manifestFlowProblem(m, basename(story)) ?? null };
     }
   }
   return null;
@@ -176,8 +179,10 @@ export function watchVideo(video, { by = 'author', force = false, ffmpeg = ffmpe
   const watch = {
     video: resolve(video), videoSha256: sha256(video), by, takenAt: new Date().toISOString(), source: caps.source, captions: caps.manifest,
     size: { width: info.width, height: info.height, durationMs: info.durationMs },
-    howToWatch: 'Open every frame (and its band) and fill "seen" from what is on it, never from the caption list: captionVisible, captionAsRead (word for word, the closing card\'s verdict line included), captionMatches, screenMatches, note. Then: achilles-watch --check <this file>.',
+    howToWatch: 'Open every frame (and its band) and fill "seen" from what is on it, never from the caption list: captionVisible, captionAsRead (word for word, the closing card\'s verdict line included), captionMatches, screenMatches, note. The first step\'s frame shows the flow\'s starting point (the app or page as a user starts it, not the result page), and the frames together show every step of the flow to its outcome; a frame that does not, screenMatches false with a note. Then: achilles-watch --check <this file>.',
     ...(caps.verdictProblem ? { verdictProblem: caps.verdictProblem } : {}),
+    // steps that show only the end state, not the full flow from a clean start (lib/full-flow.mjs)
+    ...(caps.flowProblem ? { flowProblem: caps.flowProblem } : {}),
     // captions a reader's player does not draw: a subtitle track, or a manifest that does not show them burned in
     ...((caps && (subtitles || caps.burnProblem)) ? { burnProblems: [subtitleTrackProblem(subtitles, basename(video)), caps.burnProblem].filter(Boolean) } : {}),
     frames,
@@ -215,6 +220,7 @@ export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f)
   if (!now) out.push(`${watch.video} is gone`);
   else if (now !== watch.videoSha256) out.push(`${watch.video} changed after its frames were taken: watch it again (achilles-watch --force)`);
   for (const p of watch.burnProblems ?? []) out.push(p);
+  if (watch.flowProblem) out.push(watch.flowProblem);
   // the closing card states the run's verdict, first and largest: a card without one is no evidence (a frame taken
   // before this rule has no `kind`; its caption opens with "Expected:" when the card had no verdict line)
   const closings = watch.frames.filter((f) => f.kind === 'closing' || (!f.kind && /^Expected: /.test(String(f.caption))));
@@ -271,6 +277,7 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
     out(`${w.frames.length} frames to watch (${w.source})\n  ${dirname(w.frames[0].frame)}\n  ${w.file}\nOpen each frame, fill its "seen", then: npx --no-install achilles-watch --check ${w.file}`);
     if (w.verdictProblem) err(`warning: ${w.verdictProblem}; --check will fail on it`);
     for (const p of w.burnProblems ?? []) err(`warning: ${p}; --check will fail on it`);
+    if (w.flowProblem) err(`warning: ${w.flowProblem}; --check will fail on it`);
     return 0;
   } catch (e) { err(e.message); return e.exit ?? 2; }
 }

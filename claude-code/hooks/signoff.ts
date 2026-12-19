@@ -33,7 +33,8 @@ import { commands, nestedCommand } from './shell'
 // credential, on every sign-off surface, because a published credential cannot be unpublished; and
 // a defect that reaches the tracker without an independent confirmation. A bundle's evidence video that ends on a
 // closing card stating no run verdict (closing.verdict in the manifest beside the MP4) is advice, not a refusal: the
-// video can be captioned again and re-attached, so it is not irreversible (CONTRIBUTING: advise by default). A reproducer's verdict (the
+// video can be captioned again and re-attached, so it is not irreversible (CONTRIBUTING: advise by default); so is one whose
+// steps show only the end state, not the full flow. A reproducer's verdict (the
 // standard defect evidence, its defect-repro JSON block) is recorded by the adapter at the
 // reproducer's turn end; a bug or rework filing must cite a defect id recorded as `bug`, and a
 // sign-off is refused while a sentinel of the ticket, or a verdict comment reporting defects, has
@@ -170,6 +171,54 @@ export async function videoVerdictProblem($: EngineInterface, mp4: string, shown
   if (/\.captioned\.mp4$/i.test(mp4) && m.checks?.captionsBurned !== true)
     return `${shown}: its captions are not shown burned into the picture (${name}: checks.captionsBurned is not true${m.checks && 'captionTrack' in m.checks ? '; it records only the old captionTrack check' : ''}): a subtitle track alone is drawn by no reader's player (Test Lab, Jira); render them into the picture with npx --no-install achilles-caption (${VIDEO_REF} §"Device recordings")`
   return undefined
+}
+
+// An evidence video shows the full flow it demonstrates, from a clean start through every step to the outcome, never only
+// the end state (a result page opened and looked at) nor the data proving it. The same rule and words as
+// cli/lib/full-flow.mjs, read from the steps the manifest records: achilles-video's steps (with their action), or
+// achilles-caption's step cues. An API flow video (achilles-flow) and a manifest that records no steps are not judged.
+const FLOW_RULE = `${VIDEO_REF} §"The full flow, from a clean start"`
+const FLOW_TEXT = "an evidence video shows the whole flow it demonstrates, from a clean start (the app or page opened, signed in as needed) through every step to the outcome: a defect's full reproduction ending on the wrong result, a pass's full flow ending on the expected result; a video of only the end state, or of data or an API response proving it, is refused. Record the flow again from its first step"
+const FLOW_ACTS = new Set(['click', 'fill', 'press', 'select', 'check', 'uncheck', 'upload', 'download'])
+const FLOW_OBSERVES = /^(verify|verifies|check|checks|observe|observes|see|sees|expect|expects|assert|note|notice|look|read|wait|inspect|view|compare|confirm that)\b/i
+type FlowStep = { caption: string; kind: 'open' | 'act' | 'observe' | 'other'; failed?: boolean; worded?: boolean }
+const worded = (caption: string): FlowStep => ({ caption, kind: FLOW_OBSERVES.test(caption.replace(/^step\s*\d+\s*[:.)-]?\s*/i, '').trim()) ? 'observe' : 'act', worded: true })
+const actionKind = (a: string): FlowStep['kind'] => (a === 'goto' ? 'open' : FLOW_ACTS.has(a) ? 'act' : a === 'expect' || a === 'waitFor' ? 'observe' : 'other')
+
+/** The steps a video manifest records, as the flow sees them; undefined when it records none or is an API flow video. */
+export function manifestFlowSteps(m: unknown): FlowStep[] | undefined {
+  const v = m as { schema?: unknown; steps?: { caption?: unknown; action?: unknown; error?: unknown }[]; cues?: { kind?: unknown; text?: unknown; failedCheck?: unknown }[] } | undefined
+  if (!v || v.schema === 'achilles/flow-video@1') return undefined
+  let out: FlowStep[] = []
+  if (Array.isArray(v.steps) && v.steps.length) {
+    out = v.steps.filter(s => typeof s.caption === 'string' && s.caption).map(s => ({ ...(typeof s.action === 'string' ? { caption: String(s.caption), kind: actionKind(s.action) } : worded(String(s.caption))), ...(s.error ? { failed: true } : {}) }))
+  } else if (Array.isArray(v.cues)) {
+    for (const q of v.cues.filter(x => (x.kind ?? 'step') === 'step')) {
+      const parts: string[] = []
+      for (const l of String(q.text ?? '').split('\n')) if (!parts.length || /^step\s+\d+/i.test(l)) parts.push(l); else parts[parts.length - 1] += `\n${l}`
+      parts.forEach((p, i) => out.push({ ...worded(p), ...(q.failedCheck && i === parts.length - 1 ? { failed: true } : {}) }))
+    }
+  }
+  out = out.filter((s, i) => i === 0 || s.caption !== out[i - 1]!.caption)
+  return out.length ? out : undefined
+}
+
+/** Why a video's steps do not show the full flow (cli/lib/full-flow.mjs flowProblem), or undefined. */
+export function flowProblem(steps: FlowStep[] | undefined): string | undefined {
+  if (!steps?.length) return undefined
+  const first = steps.findIndex((s, i) => i > 0 && s.kind === 'act')
+  const short = (s: FlowStep) => `"${s.caption.split('\n')[0]!.slice(0, 100)}"`
+  let why: string | undefined
+  if (steps.length === 1) why = `it shows only its first step (${short(steps[0]!)}): no step acts to bring about the result it shows`
+  else if (first < 0) why = `after its first step (${short(steps[0]!)}) it only observes or opens pages by their address (${steps.length} steps): no step acts to bring about the result it shows`
+  else if (first === steps.length - 1 && !steps[first]!.failed && !steps[first]!.worded) why = `it ends on the step that triggers the outcome (${short(steps[first]!)}) and shows no step after it with the outcome`
+  return why && `does not show the full flow: ${why}. ${FLOW_TEXT} (${FLOW_RULE})`
+}
+
+/** What an evidence MP4's steps lack to show the full flow; undefined when they show it, or record none. */
+export async function videoFlowProblem($: EngineInterface, mp4: string, shown = mp4): Promise<string | undefined> {
+  const p = flowProblem(manifestFlowSteps(await readJson<unknown>($, videoManifestPath(mp4))))
+  return p && `${shown} ${p}`
 }
 
 async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: string[]; console: string[]; any: boolean; mp4: boolean; mp4s: string[] }> {
@@ -332,6 +381,10 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
     const verdicts = (await Promise.all(cited.map(f => videoVerdictProblem($, f, f.slice(top.length + 1))))).filter((s): s is string => Boolean(s))
     if (verdicts.length > 0)
       await note($, agentId, `Caption or record each evidence video below again so its closing card states the run's verdict, replace it in the bundle and on the ticket, and check it with npx --no-install achilles-watch. The evidence bundle ${bundle.slice(top.length + 1)} holds an evidence video whose closing card does not state the run's verdict, so its reader has to compare Expected and Actual:\n${verdicts.map(s => `  - ${s}`).join('\n')}\nReferences:\n- ${VIDEO_REF}`)
+    // and each shows the whole flow it demonstrates, not only its end state (advice, for the same reason)
+    const flows = (await Promise.all(cited.map(f => videoFlowProblem($, f, f.slice(top.length + 1))))).filter((s): s is string => Boolean(s))
+    if (flows.length > 0)
+      await note($, agentId, `Record each evidence video below again so it shows the whole flow, from a clean start (the app or page opened, signed in as needed) through every step to the outcome, replace it in the bundle and on the ticket, and check it with npx --no-install achilles-watch. The evidence bundle ${bundle.slice(top.length + 1)} holds an evidence video that shows only the end state:\n${flows.map(s => `  - ${s}`).join('\n')}\nReferences:\n- ${VIDEO_REF}`)
   }
   const unconfirmed = await unconfirmedForSignoff($, top, key, surface)
   if (unconfirmed.length > 0)
@@ -466,8 +519,16 @@ export async function evidenceGaps($: EngineInterface, cwd: string, block: Recor
       const problem = await videoVerdictProblem($, at(video), video)
       if (problem) gaps.push(problem)
       else {
-        const v = (await readJson<{ closing?: { verdict?: string } }>($, videoManifestPath(at(video))))?.closing?.verdict
+        const m = await readJson<{ closing?: { verdict?: string } }>($, videoManifestPath(at(video)))
+        const v = m?.closing?.verdict
         if (v !== 'reproduced' && v !== 'failed') gaps.push(`the reproduction video ${video} ends on "${v}", but the verdict is bug: a bug's video shows the defect reproduced (✗ DEFECT REPRODUCED), or a verification failing (✗ FAILED) (${VERDICT_RULE})`)
+        // it shows the full reproduction, from a clean start to the wrong result, and every step the reproduction lists
+        // (a sign-in is off camera, so it is not counted)
+        const steps = manifestFlowSteps(m)
+        const flow = flowProblem(steps)
+        const listed = Array.isArray(block.steps) ? block.steps.filter(x => typeof x === 'string' && !/\b(sign|log)[ -]?in\b|\blogin\b/i.test(x)).length : 0
+        if (flow) gaps.push(`the reproduction video ${video} ${flow}`)
+        else if (steps && steps.length < listed) gaps.push(`the reproduction video ${video} shows ${steps.length} steps, but the reproduction lists ${listed} (sign-in aside): every step of the reproduction appears in its video, one caption each, from the first to the wrong result; record it again with every step (${FLOW_RULE})`)
       }
     }
   }

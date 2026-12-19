@@ -20,8 +20,9 @@ Every evidence verdict carries a captioned MP4. It is part of the evidence, not 
 
 - **every confirmed defect** (`bug`), whatever its surface: the reproducer records its reproduction
   ([`../../defect-confirmation/SKILL.md`](../../defect-confirmation/SKILL.md)). A defect that never
-  reaches the screen (an API, backend or data defect) is shown through the evidence page: the request
-  and the response, the stored record, the log line, with the decisive value highlighted;
+  reaches the screen (an API, backend or data defect) is shown through the evidence page, after the flow that
+  triggers it (§"The full flow, from a clean start"): the request and the response, the stored record, the log
+  line, with the decisive value highlighted;
 - **every evidence run**, passed, fixed or failed: the bundle's `video.mp4`
   ([`bundle-and-summary.md`](bundle-and-summary.md)), with `kind: verification` for a pass or a fix;
 - a "show me" run whose reader wants to watch the flow.
@@ -103,6 +104,41 @@ spec (an `adb shell screenrecord` capture, a `playwright-cli` video).
   `achilles-caption` before it is cited: a captions file with its steps' start times and a `closing` with the
   verdict the run recorded (§"Device recordings"). An MP4 with no manifest beside it (`<name>.json` from
   achilles-video, `<base>.captions.json` from achilles-caption) has no checkable verdict and is refused as evidence.
+
+## The full flow, from a clean start
+
+An evidence video shows the full flow it demonstrates, from a clean start through every step to the outcome. For a
+defect, that is the full reproduction, ending on the wrong result; for a pass, the full successful flow, ending on the
+expected result. A video that shows only the end state, or only data or an API response proving it, is refused. A
+reproduction video that opened an existing unpaid order's page and showed "Paid by PayPal" was rejected: the video had
+to show checkout, then PayPal, then cancel, then the order page claiming "Paid by PayPal" (owner review, 2026-12-19).
+The rule applies to web and device videos alike.
+
+- **A clean start.** The first step is where a user starts the flow: the app launched or the page opened, signed
+  in as needed. The login stays off camera (`auth`, or the device fixture's setup), so the first screen after it is
+  the start. A deep link straight to the result page is not a start.
+- **Every step, then the outcome.** Every step of the reproduction or of the flow appears in order, one caption each
+  (§"The quality bar"), and the last steps show the result. An evidence page or an API capture adds proof after
+  the flow. It never replaces the flow.
+- **An API flow video** (`achilles-flow`) is its own flow: its calls, from the first, are its steps.
+
+What checks it, from the steps each tool records. The first step is taken as the start. A later step must act: a
+storyboard's `click`, `fill`, `press`, `select`, `check`, `uncheck`, `upload` or `download` (a later `goto` opens a page
+by its address and does not count), or a device caption not worded as an observation ("verify", "check", "observe",
+"see", ...). A storyboard's first action must be followed by a step that shows its outcome, unless the run stopped on
+that action. A video that fails this is not evidence:
+
+- `achilles-video --check` exits 1 for such a storyboard, and a recording of one prints a warning;
+- `achilles-caption` fails its `fullFlow` check (exit 1; `--check` on the captions also exits 1);
+- `achilles-watch --check` refuses the video;
+- the sign-off hook does not record a defect confirmation whose video fails the check, or whose video shows fewer
+  steps than the reproduction's `steps` lists (a sign-in step aside), and adds a note when a bundle's evidence
+  video fails it.
+
+The check reads captions and verbs, not pixels. A video that reaches the result screen through other "open" steps
+("open the app", "open Orders", "open order 1234", "see Paid") passes it. The watcher and the reviewer catch that:
+the first step's frame must show the flow's starting point, and the frames together must show every step of the
+flow (§"Watching a video").
 
 ## The quality bar
 
@@ -193,7 +229,8 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
   `everyStepReadable` (every step on screen for its reading time, 400 ms plus 400 ms a word, at least 2 s, as a
   storyboard holds its captions; footage is never slowed after the fact, so the test holds each step while
   recording: `await caption(…)`, platform-steps.md §"Captioned recording"), `verdictShown` (the closing card states
-  the run's verdict: `closing.verdict` is recorded).
+  the run's verdict: `closing.verdict` is recorded), `fullFlow` (the steps show the full flow, not only the end
+  state: §"The full flow, from a clean start").
   `status` is `ok` only when all hold. Then watch it (below) before citing it.
 - **Each step's result on screen:** a step's caption must stay on through what the step did, or the viewer (and
   `achilles-watch`, which looks 400 ms before the next caption) sees the screen before it: on three of four live
@@ -229,12 +266,17 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   recorded captions and is not cited.
 - **The watcher opens every frame** (each is a PNG) and fills its `seen`: `captionVisible`,
   `captionAsRead` (word for word, from the frame; on the closing card, its verdict line first), `captionMatches`,
-  `screenMatches`, `note`. Never from the caption list alone.
+  `screenMatches`, `note`. Never from the caption list alone. Two more questions decide the video as a whole:
+  does the first step's frame show the flow's starting point (the app or page as a user starts it, not the result
+  page)? Does every step of the reproduction or the flow appear in the frames, in order, up to the outcome? When
+  the answer is no, set `screenMatches: false` on the frame and name the missing start or step in `note`
+  (§"The full flow, from a clean start").
 - **`--check` fails** when a frame has no verdict, any answer is false, the caption as read differs from the
   expected one, or the video changed after its frames were taken; and when the video ends on no closing card, its
   closing card states no run verdict, or the closing card's `captionAsRead` does not open with the verdict's words; and
   when the video's captions are not in its picture: it carries a subtitle track, or its achilles-caption manifest
-  does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough). Six
+  does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough); and when
+  the video's steps show only the end state (§"The full flow, from a clean start"). Six
   PAYEX-3357 "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed
   bare frames. `achilles-video --verify` refuses an MP4 with a subtitle track, and the sign-off hook notes a
   `.captioned.mp4` whose manifest does not show the captions burned in. A failed watch is a finding: no caption on

@@ -56,9 +56,15 @@ test('run through a symlink (as npx runs node_modules/.bin), the command still r
 
 test('--check validates without a browser; --help exits 0', () => {
   const d = mkdtempSync(join(tmpdir(), 'ev-'))
-  writeFileSync(join(d, 'ok.json'), JSON.stringify(base))
+  const flow = [{ caption: 'Open the page', goto: '/' }, { caption: 'Pay', click: { text: 'Pay' } }, { caption: 'It says Paid', expect: { text: 'Paid' } }]
+  writeFileSync(join(d, 'ok.json'), JSON.stringify({ ...base, steps: flow }))
   writeFileSync(join(d, 'bad.json'), JSON.stringify({ ...base, steps: [{ caption: 'x', goto: '/', click: { text: 'y' } }] }))
   assert.equal(spawnSync(process.execPath, [CLI, join(d, 'ok.json'), '--check'], { encoding: 'utf8' }).status, 0)
+  // valid, but only the end state: the result page opened by its address and looked at is not evidence (exit 1)
+  writeFileSync(join(d, 'end.json'), JSON.stringify({ ...base, steps: [{ caption: 'Open the order', goto: '/orders/1' }, { caption: 'It says Paid', expect: { text: 'Paid' } }] }))
+  const end = spawnSync(process.execPath, [CLI, join(d, 'end.json'), '--check'], { encoding: 'utf8' })
+  assert.equal(end.status, 1)
+  assert.match(end.stderr, /valid storyboard, 2 steps, but not evidence:\n  - the video does not show the full flow: after its first step \("Step 1: Open the order"\) it only observes/)
   const bad = spawnSync(process.execPath, [CLI, join(d, 'bad.json'), '--check'], { encoding: 'utf8' })
   assert.equal(bad.status, 2)
   assert.match(bad.stderr, /more than one action/)

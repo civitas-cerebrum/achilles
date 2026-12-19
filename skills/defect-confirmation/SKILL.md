@@ -53,7 +53,10 @@ with what is missing. Do not fill the gap from the suite.
    [`../evidence-capture/references/evidence-video.md`](../evidence-capture/references/evidence-video.md)).
    Write `<run dir>/<defect-id>.video.json`: an off-camera login, one captioned step per reproduction
    step (the same steps as your return), an evidence page with the decisive text highlighted, and the
-   expected and actual result. Its closing card opens with the verdict the run showed (✗ DEFECT REPRODUCED,
+   expected and actual result. The video is the full reproduction from a clean start to the wrong result:
+   for an order wrongly marked paid, checkout, then the payment, then the cancel, then the order page, never only
+   that order's page opened afterwards (evidence-video.md §"The full flow, from a clean start"). A video that shows only the end
+   state, or fewer steps than your `steps`, is refused and your confirmation is not recorded. Its closing card opens with the verdict the run showed (✗ DEFECT REPRODUCED,
    ✓ NOT REPRODUCED or ⊘ BLOCKED: evidence-video.md §"The verdict on the closing card"); a `bug` needs
    ✗ DEFECT REPRODUCED. Record it, then check the manifest (`status: "ok"`, the expectations,
    `closing.verdict`, `decoded: true`), run `npx --no-install achilles-video --verify <run dir>/<defect-id>.mp4`, then watch it:
