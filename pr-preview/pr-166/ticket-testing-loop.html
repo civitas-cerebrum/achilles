@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The ticket testing loop — Achilles</title>
+  <meta name="description" content="How Achilles verifies one ticket from intake to sign-off: which agent is dispatched at each step, what each check proves, and the exits that stop a run before a ticket is called done." />
+  <meta property="og:title" content="The ticket testing loop — Achilles" />
+  <meta property="og:description" content="Every step of verify-change, the agent behind it, and the gates a ticket passes before sign-off." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://civitas-cerebrum.github.io/achilles/ticket-testing-loop.html" />
+  <meta property="og:image" content="https://civitas-cerebrum.github.io/achilles/apple-touch-icon.png" />
+  <meta name="twitter:card" content="summary" />
+  <link rel="canonical" href="https://civitas-cerebrum.github.io/achilles/ticket-testing-loop.html" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Fraunces:opsz,wght@9..144,400&display=swap" rel="stylesheet">
+<style>
+/* Achilles / Civitas Cerebrum brand, single dark theme. layout: brand bar, title, three entry cards, one tall flowchart (exits left, spine centre, checks right), brand footer */
+:root{
+  --bg:#0a0a0b; --bg-2:#0f0f11; --card:#16161a; --border:rgba(255,255,255,.09);
+  --emerald:#10b981; --emerald-bright:#34d399; --purple:#a855f7;
+  --white:#f5f5f7; --muted:#8a8a96; --bone:#faf7ef;
+  --stop:#f87171; --ask:#fcd34d;
+  --c-orc:#b4b4c0; --c-ins:#60a5fa; --c-rep:#e879f9; --c-aut:#34d399; --c-rev:#a78bfa; --c-doc:#fdba74;
+  --font:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  --display:"Fraunces",Georgia,serif;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+/* site-wide neural background, same as index, for-teams and agentic-qa */
+#neural-canvas{position:fixed;top:0;left:0;width:100vw;height:220vh;z-index:0;opacity:.5;pointer-events:none;will-change:transform;--parallax-y:0px;transform:translate3d(0,var(--parallax-y),0) scale(1.2)}
+@media (prefers-reduced-motion: reduce){#neural-canvas{display:none}}
+html{-webkit-text-size-adjust:100%;background:var(--bg)}
+body{margin:0;color:var(--white);font-family:var(--font);font-size:16px;line-height:1.6;
+  background:radial-gradient(ellipse 70% 420px at 50% 0,rgba(16,185,129,.10),transparent 70%),var(--bg)}
+main{position:relative;z-index:1;max-width:1180px;margin:0 auto;padding:28px 20px 48px;display:flex;flex-direction:column;gap:30px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:10px;color:inherit;text-decoration:none}
+.nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.pill-nav{color:var(--emerald-bright);border:1px solid rgba(16,185,129,.45);border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;text-decoration:none;background:rgba(16,185,129,.08);transition:background .2s,box-shadow .2s}
+a.pill-nav:hover{background:rgba(16,185,129,.16);box-shadow:0 0 12px rgba(16,185,129,.18)}
+.pill-nav.is-current{background:rgba(16,185,129,.16);border-color:var(--emerald)}
+.nav-cta{background:linear-gradient(135deg,#059669,#9333ea);color:#fff;border-radius:8px;padding:8px 20px;font-size:14px;font-weight:600;text-decoration:none}
+@media (max-width:900px){.pill-nav{display:none}}
+footer a{color:var(--muted);text-decoration:none}
+footer a:hover{color:var(--white)}
+a:focus-visible{outline:2px solid var(--emerald);outline-offset:3px;border-radius:4px}
+.flinks{display:flex;gap:18px;flex-wrap:wrap;margin-top:4px}
+.mark{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#faf7ef,#e9e4d6);display:flex;align-items:center;justify-content:center;box-shadow:0 0 12px rgba(249,246,238,.22)}
+.wm{font-family:var(--display);font-size:18px;line-height:1.1;letter-spacing:-.01em}
+.wm small{display:block;font-family:var(--font);font-size:11px;color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.grad{background:linear-gradient(135deg,var(--emerald) 0%,var(--purple) 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.kicker{font-family:var(--mono);font-size:.75rem;font-weight:600;letter-spacing:.08em;color:var(--emerald-bright);margin:0 0 8px}
+h1{font-family:var(--display);font-weight:400;font-size:2.6rem;line-height:1.05;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+h2{font-family:var(--display);font-weight:400;font-size:1.35rem;margin:0 0 12px}
+p{margin:0;max-width:68ch}
+.lede{color:var(--muted)}
+code{font-family:var(--mono);font-size:.86em;color:var(--emerald-bright)}
+.entries{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.entries li{background:rgba(22,22,26,.72);backdrop-filter:blur(2px);border:1px solid var(--border);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:4px;font-size:.875rem}
+.entries .k{font-family:var(--mono);font-weight:600;font-size:.72rem;letter-spacing:.06em;color:var(--emerald-bright)}
+.entries strong{font-weight:600;font-size:.98rem}
+.entries span{color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:.8125rem;color:var(--muted);margin:0 0 14px;padding:0;list-style:none}
+.legend b{display:inline-block;font-weight:500;border-radius:9px;padding:0 9px;font-size:.75rem;margin-right:6px;border:1px solid currentColor;background:color-mix(in srgb,currentColor 16%,transparent)}
+figure{margin:0}
+.scroll{overflow-x:auto;background:rgba(15,15,17,.88);backdrop-filter:blur(3px);border:1px solid var(--border);border-radius:14px;padding:16px 10px}
+.scroll svg{display:block;width:100%;min-width:980px;height:auto;font-family:var(--font)}
+figcaption{color:var(--muted);font-size:.875rem;margin-top:10px;max-width:80ch}
+footer{border-top:1px solid var(--border);padding-top:18px;display:flex;flex-direction:column;gap:6px;font-size:.8125rem;color:var(--muted)}
+footer .fl{font-family:var(--display);font-size:1.25rem;line-height:1.2}
+/* diagram */
+.node{fill:var(--card);stroke:rgba(255,255,255,.14);stroke-width:1.25}
+.node.gate{stroke:var(--emerald);stroke-width:1.5}
+.node.term{stroke:rgba(245,245,247,.55);stroke-width:1.5}
+.ntitle{font-size:13.5px;font-weight:600;fill:var(--white)}
+.note{font-size:12.5px;fill:#d4d4dc}
+.eyebrow{font-family:var(--mono);font-size:10.5px;font-weight:600;letter-spacing:.08em;fill:var(--emerald-bright)}
+.chip{fill-opacity:.16;stroke-opacity:.7;stroke-width:1}
+.chipt{font-size:10.5px;font-weight:500}
+.c-orc,.c-pipe,.c-hum{fill:var(--c-orc);stroke:var(--c-orc)} .t-orc,.t-pipe,.t-hum{fill:var(--c-orc)}
+.c-ins{fill:var(--c-ins);stroke:var(--c-ins)} .t-ins{fill:var(--c-ins)}
+.c-rep{fill:var(--c-rep);stroke:var(--c-rep)} .t-rep{fill:var(--c-rep)}
+.c-aut{fill:var(--c-aut);stroke:var(--c-aut)} .t-aut{fill:var(--c-aut)}
+.c-rev{fill:var(--c-rev);stroke:var(--c-rev)} .t-rev{fill:var(--c-rev)}
+.c-doc{fill:var(--c-doc);stroke:var(--c-doc)} .t-doc{fill:var(--c-doc)}
+.edge{stroke:var(--muted);stroke-width:1.4;fill:none}
+.edge.exit,.edge.loop{stroke-dasharray:4 3}
+.ahead{fill:var(--muted)}
+.lbl{font-size:11px;fill:var(--muted)}
+.pill{fill:var(--card);stroke-width:1.4}
+.pill.stop{stroke:var(--stop)} .pill.ask{stroke:var(--ask)}
+.pcode{font-family:var(--mono);font-size:11px;font-weight:600}
+.pcode.stop{fill:var(--stop)} .pcode.ask{fill:var(--ask)}
+.ptxt{font-size:11px;fill:#d4d4dc}
+</style>
+</head>
+<body>
+<canvas id="neural-canvas"></canvas>
+<main>
+<div class="top">
+<a class="brand" href="index.html" aria-label="Achilles home">
+  <div class="mark"><svg width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path fill="#050505" d="M23.08 19.87Q22.95 20.97 22.43 21.91Q21.92 22.85 21.09 23.54Q20.25 24.23 19.15 24.62Q18.05 25.00 16.73 25.00Q14.32 25.00 12.55 23.89Q10.78 22.77 9.82 20.80Q8.85 18.82 8.85 16.20Q8.85 14.17 9.44 12.48Q10.03 10.80 11.10 9.57Q12.17 8.34 13.64 7.67Q15.11 7.00 16.88 7.00Q18.11 7.00 18.93 7.28Q19.74 7.57 20.17 7.85Q20.60 8.14 20.67 8.14Q20.80 8.14 21.02 7.85Q21.24 7.57 21.45 7.28Q21.66 7.00 21.71 7.00Q21.75 7.00 21.78 7.03Q21.81 7.06 21.83 7.16L23.13 11.75Q23.16 11.83 23.14 11.89Q23.12 11.95 23.06 11.96Q23.00 11.97 22.94 11.93Q22.89 11.90 22.84 11.80Q22.21 10.18 21.38 9.18Q20.55 8.19 19.54 7.72Q18.53 7.26 17.37 7.26Q16.11 7.26 15.06 7.79Q14.01 8.32 13.23 9.34Q12.45 10.35 12.02 11.83Q11.60 13.30 11.60 15.21Q11.60 18.05 12.41 20.00Q13.23 21.95 14.68 22.95Q16.12 23.96 18.03 23.96Q20.00 23.96 21.28 22.84Q22.55 21.72 22.97 19.84Q22.98 19.80 23.00 19.78Q23.01 19.76 23.03 19.77Q23.07 19.77 23.08 19.80Q23.10 19.83 23.08 19.87Z"/></svg></div>
+  <div class="wm">Achilles<small>by Civitas Cerebrum</small></div>
+</a>
+<nav class="nav" aria-label="Site"><a class="pill-nav" href="for-teams.html">Orchestration</a><a class="pill-nav" href="agentic-qa.html">Agentic QA</a><span class="pill-nav is-current" aria-current="page">Ticket loop</span><a class="nav-cta" href="https://www.npmjs.com/package/@civitas-cerebrum/achilles" target="_blank" rel="noopener">Get Started</a></nav>
+</div>
+
+<header>
+  <p class="kicker">WORKFLOW · VERIFY-CHANGE</p>
+  <h1>Ticket testing <span class="grad">loop</span></h1>
+  <p class="lede">How Achilles takes one ticket from intake to sign-off: which agent is dispatched at each step, what that step proves, and where a run stops instead of calling the ticket done.</p>
+</header>
+
+<section aria-labelledby="h-entry">
+  <h2 id="h-entry">Three ways in, one method</h2>
+  <ul class="entries">
+    <li><span class="k">ENTRY A · TICKET-DRIVEN</span><strong>A ticket or a PR awaiting sign-off</strong><span>Criteria come word for word from the ticket and its parent. The negative control is an environment without the fix.</span></li>
+    <li><span class="k">ENTRY B · DEV-TRIGGERED</span><strong>“I’ve finished this, can you test it”</strong><span>Criteria are derived from the change and confirmed with you first. The control is the merge-base, the strongest form.</span></li>
+    <li><span class="k">RE-VERIFICATION ROUND</span><strong>A fix commit for reported findings</strong><span>Existing tests re-run. Only what the fix diff changed is inspected, tested and probed again.</span></li>
+  </ul>
+</section>
+
+<section aria-labelledby="h-flow">
+  <h2 id="h-flow">One run, step by step</h2>
+  <ul class="legend" aria-label="Agents">
+    <li><b style="color:var(--c-orc)">Orchestrator</b>runs the loop, dispatches the rest</li>
+    <li><b style="color:var(--c-ins)">Inspector</b>looks, never edits</li>
+    <li><b style="color:var(--c-rep)">Reproducer</b>confirms one defect</li>
+    <li><b style="color:var(--c-aut)">Author</b>writes and runs tests</li>
+    <li><b style="color:var(--c-rev)">Reviewer</b>attacks the work</li>
+    <li><b style="color:var(--c-doc)">Doc-writer</b>writes the record</li>
+  </ul>
+  <figure>
+    <div class="scroll">
+<svg viewBox="0 0 1200 1656" role="img" aria-label="Flowchart of the ticket testing loop: intake, diff review, live inspection, defect confirmation, test writing, negative control, mutation run, adversarial review, compliance review, scoring, report and sign-off, with the agent dispatched at each step and the exits that stop the run.">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" class="ahead"/></marker></defs>
+<text x="330" y="30" class="eyebrow">VERIFY-CHANGE RUN</text>
+<text x="488.0" y="1482" text-anchor="end" class="eyebrow">SIGN-OFF</text>
+<line x1="500.0" y1="102" x2="500.0" y2="130" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="44" width="340" height="58" rx="29.0" class="node term"/>
+<text x="352" y="67" class="ntitle">Ticket handed to Achilles</text>
+<rect x="352" y="76" width="87" height="18" rx="9" class="chip c-orc"/><text x="395.5" y="89" text-anchor="middle" class="chipt t-orc">Orchestrator</text>
+<text x="772" y="61.0" class="note">delegate_qa or /achilles hands one ticket and its PR to the</text>
+<text x="772" y="77.0" class="note">orchestrator. It dispatches every expert below and never</text>
+<text x="772" y="93.0" class="note">judges its own work.</text>
+<line x1="500.0" y1="190" x2="500.0" y2="218" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="132" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="155" class="ntitle">1–3  Intake, PR state, worktree</text>
+<rect x="352" y="164" width="87" height="18" rx="9" class="chip c-orc"/><text x="395.5" y="177" text-anchor="middle" class="chipt t-orc">Orchestrator</text>
+<text x="772" y="149.0" class="note">Acceptance criteria are copied word for word from the ticket</text>
+<text x="772" y="165.0" class="note">and its parent. An unresolved change request on the PR counts</text>
+<text x="772" y="181.0" class="note">as a finding. The branch gets its own worktree.</text>
+<line x1="500.0" y1="278" x2="500.0" y2="306" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="220" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="243" class="ntitle">4  Diff review</text>
+<rect x="352" y="252" width="140" height="18" rx="9" class="chip c-ins"/><text x="422.0" y="265" text-anchor="middle" class="chipt t-ins">Inspector · read-only</text>
+<text x="772" y="245.0" class="note">Reads the diff and the changed source, and ranks the risks. It</text>
+<text x="772" y="261.0" class="note">says where to look, never what to assert.</text>
+<line x1="500.0" y1="366" x2="500.0" y2="394" class="edge" marker-end="url(#ah)"/>
+<polygon points="346,308 654,308 670,337.0 654,366 346,366 330,337.0" class="node gate"/>
+<text x="352" y="331" class="ntitle">4b  Does the ticket still apply?</text>
+<rect x="352" y="340" width="164" height="18" rx="9" class="chip c-ins"/><text x="434.0" y="353" text-anchor="middle" class="chipt t-ins">Inspector · one live look</text>
+<text x="772" y="325.0" class="note">Checks the behaviour was not superseded or reverted by a later</text>
+<text x="772" y="341.0" class="note">change. Then sets the depth: light (copy, layout) or full</text>
+<text x="772" y="357.0" class="note">(money, access, stored data, shared code).</text>
+<line x1="330" y1="337.0" x2="209" y2="337.0" class="edge exit" marker-end="url(#ah)"/>
+<text x="268.0" y="330.0" text-anchor="middle" class="lbl">premise gone</text>
+<rect x="16" y="315.0" width="190" height="44" rx="8" class="pill ask"/>
+<text x="111.0" y="334.0" text-anchor="middle" class="pcode ask">NEEDS_CONTEXT</text>
+<text x="111.0" y="350.0" text-anchor="middle" class="ptxt">Person decides what to verify</text>
+<line x1="500.0" y1="454" x2="500.0" y2="482" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="396" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="419" class="ntitle">5  Environment, then reuse first</text>
+<rect x="352" y="428" width="87" height="18" rx="9" class="chip c-orc"/><text x="395.5" y="441" text-anchor="middle" class="chipt t-orc">Orchestrator</text>
+<text x="772" y="413.0" class="note">Existing tests are mapped to the criteria. A test that already</text>
+<text x="772" y="429.0" class="note">answers a criterion is run, not rewritten. A re-test after a</text>
+<text x="772" y="445.0" class="note">fix runs existing tests only.</text>
+<line x1="330" y1="425.0" x2="209" y2="425.0" class="edge exit" marker-end="url(#ah)"/>
+<text x="268.0" y="418.0" text-anchor="middle" class="lbl">app unreachable</text>
+<rect x="16" y="403.0" width="190" height="44" rx="8" class="pill stop"/>
+<text x="111.0" y="422.0" text-anchor="middle" class="pcode stop">BLOCKED</text>
+<text x="111.0" y="438.0" text-anchor="middle" class="ptxt">Not a verdict; retried later</text>
+<line x1="500.0" y1="542" x2="500.0" y2="570" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="484" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="507" class="ntitle">6  Drive the live app</text>
+<rect x="352" y="516" width="69" height="18" rx="9" class="chip c-ins"/><text x="386.5" y="529" text-anchor="middle" class="chipt t-ins">Inspector</text>
+<text x="772" y="501.0" class="note">Walks every criterion in a browser. What it observes becomes</text>
+<text x="772" y="517.0" class="note">the assertions. It returns a replayable flow script per</text>
+<text x="772" y="533.0" class="note">criterion and per suspicion.</text>
+<line x1="500.0" y1="630" x2="500.0" y2="658" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="572" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="595" class="ntitle">7a  Confirm each suspected defect</text>
+<rect x="352" y="604" width="217" height="18" rx="9" class="chip c-rep"/><text x="460.5" y="617" text-anchor="middle" class="chipt t-rep">Reproducer · fresh, one per defect</text>
+<rect x="575" y="604" width="75" height="18" rx="9" class="chip c-doc"/><text x="612.5" y="617" text-anchor="middle" class="chipt t-doc">Doc-writer</text>
+<text x="772" y="581.0" class="note">Sees the claim, the criteria, the app and the source, never</text>
+<text x="772" y="597.0" class="note">the suite. Verdict: bug, real in source, spec ambiguity or not</text>
+<text x="772" y="613.0" class="note">a bug. Only a bug is reported. The doc-writer compiles the</text>
+<text x="772" y="629.0" class="note">defect audit.</text>
+<line x1="330" y1="601.0" x2="209" y2="601.0" class="edge exit" marker-end="url(#ah)"/>
+<text x="268.0" y="594.0" text-anchor="middle" class="lbl">spec ambiguity</text>
+<rect x="16" y="579.0" width="190" height="44" rx="8" class="pill ask"/>
+<text x="111.0" y="598.0" text-anchor="middle" class="pcode ask">NEEDS_CONTEXT</text>
+<text x="111.0" y="614.0" text-anchor="middle" class="ptxt">Product answers the question</text>
+<line x1="500.0" y1="718" x2="500.0" y2="746" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="660" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="683" class="ntitle">7  Write tests, capture evidence</text>
+<rect x="352" y="692" width="51" height="18" rx="9" class="chip c-aut"/><text x="377.5" y="705" text-anchor="middle" class="chipt t-aut">Author</text>
+<text x="772" y="677.0" class="note">One test per criterion, plus an expected-to-fail sentinel per</text>
+<text x="772" y="693.0" class="note">confirmed bug. Then the evidence bundle: a screenshot per</text>
+<text x="772" y="709.0" class="note">step, video and trace.</text>
+<line x1="500.0" y1="806" x2="500.0" y2="834" class="edge" marker-end="url(#ah)"/>
+<polygon points="346,748 654,748 670,777.0 654,806 346,806 330,777.0" class="node gate"/>
+<text x="352" y="771" class="ntitle">8  Negative control</text>
+<rect x="352" y="780" width="51" height="18" rx="9" class="chip c-aut"/><text x="377.5" y="793" text-anchor="middle" class="chipt t-aut">Author</text>
+<text x="772" y="765.0" class="note">The same suite runs on the merge-base, where the fix is</text>
+<text x="772" y="781.0" class="note">absent. Each criterion test must fail there. One that passes</text>
+<text x="772" y="797.0" class="note">on both sides proves nothing about the fix.</text>
+<line x1="330" y1="777.0" x2="209" y2="777.0" class="edge exit" marker-end="url(#ah)"/>
+<text x="268.0" y="770.0" text-anchor="middle" class="lbl">no control possible</text>
+<rect x="16" y="755.0" width="190" height="44" rx="8" class="pill ask"/>
+<text x="111.0" y="774.0" text-anchor="middle" class="pcode ask">UNVERIFIED</text>
+<text x="111.0" y="790.0" text-anchor="middle" class="ptxt">Run goes on; verdict says so</text>
+<line x1="500.0" y1="894" x2="500.0" y2="922" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="836" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="859" class="ntitle">8b  Mutation run</text>
+<rect x="352" y="868" width="51" height="18" rx="9" class="chip c-aut"/><text x="377.5" y="881" text-anchor="middle" class="chipt t-aut">Author</text>
+<text x="772" y="861.0" class="note">Breaks the code one line at a time, per criterion. Some test</text>
+<text x="772" y="877.0" class="note">must catch each break. Survivors go to the reviewers.</text>
+<line x1="500.0" y1="982" x2="500.0" y2="1010" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="924" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="947" class="ntitle">8b  Adversarial probes</text>
+<rect x="352" y="956" width="205" height="18" rx="9" class="chip c-rev"/><text x="454.5" y="969" text-anchor="middle" class="chipt t-rev">Reviewers · 4 fresh, in parallel</text>
+<text x="772" y="933.0" class="note">Six missions: surviving mutants, criteria and diff hunks with</text>
+<text x="772" y="949.0" class="note">no assertion, weak assertions, low-value tests, outcome versus</text>
+<text x="772" y="965.0" class="note">proxy, every screenshot. Must-fix goes to the author, then to</text>
+<text x="772" y="981.0" class="note">a fresh reviewer.</text>
+<line x1="330" y1="953.0" x2="209" y2="953.0" class="edge exit" marker-end="url(#ah)"/>
+<text x="268.0" y="946.0" text-anchor="middle" class="lbl">open after 2 cycles</text>
+<rect x="16" y="931.0" width="190" height="44" rx="8" class="pill ask"/>
+<text x="111.0" y="950.0" text-anchor="middle" class="pcode ask">DONE_WITH_CONCERNS</text>
+<text x="111.0" y="966.0" text-anchor="middle" class="ptxt">A third cycle is a human call</text>
+<path d="M670 938 C714 932 714 974 673 968" class="edge loop" marker-end="url(#ah)"/>
+<text x="708" y="957.0" class="lbl">fix, ≤ 2×</text>
+<line x1="500.0" y1="1070" x2="500.0" y2="1098" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="1012" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="1035" class="ntitle">Compliance review</text>
+<rect x="352" y="1044" width="110" height="18" rx="9" class="chip c-rev"/><text x="407.0" y="1057" text-anchor="middle" class="chipt t-rev">Reviewer · fresh</text>
+<text x="772" y="1029.0" class="note">Every test, sentinel and support file is read against the test</text>
+<text x="772" y="1045.0" class="note">baseline. A file the author changes afterwards is reviewed</text>
+<text x="772" y="1061.0" class="note">again.</text>
+<path d="M670 1026 C714 1020 714 1062 673 1056" class="edge loop" marker-end="url(#ah)"/>
+<text x="708" y="1045.0" class="lbl">fix</text>
+<line x1="500.0" y1="1158" x2="500.0" y2="1186" class="edge" marker-end="url(#ah)"/>
+<polygon points="346,1100 654,1100 670,1129.0 654,1158 346,1158 330,1129.0" class="node gate"/>
+<text x="352" y="1123" class="ntitle">8c + 8e  Score the testing</text>
+<rect x="352" y="1132" width="110" height="18" rx="9" class="chip c-rev"/><text x="407.0" y="1145" text-anchor="middle" class="chipt t-rev">Reviewer · fresh</text>
+<text x="772" y="1109.0" class="note">Scores the QA work 0–3 on understanding, discrimination,</text>
+<text x="772" y="1125.0" class="note">outcome fidelity, environment honesty, defect quality and</text>
+<text x="772" y="1141.0" class="note">self-scepticism. Also records stability: repeated green runs</text>
+<text x="772" y="1157.0" class="note">plus a can-fail proof.</text>
+<line x1="330" y1="1129.0" x2="209" y2="1129.0" class="edge exit" marker-end="url(#ah)"/>
+<text x="268.0" y="1122.0" text-anchor="middle" class="lbl">any 0, or ≤ 12 of 18</text>
+<rect x="16" y="1107.0" width="190" height="44" rx="8" class="pill stop"/>
+<text x="111.0" y="1126.0" text-anchor="middle" class="pcode stop">REWORK</text>
+<text x="111.0" y="1142.0" text-anchor="middle" class="ptxt">Fixed before the report ships</text>
+<line x1="500.0" y1="1246" x2="500.0" y2="1274" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="1188" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="1211" class="ntitle">8d  Commit or discard</text>
+<rect x="352" y="1220" width="87" height="18" rx="9" class="chip c-orc"/><text x="395.5" y="1233" text-anchor="middle" class="chipt t-orc">Orchestrator</text>
+<text x="772" y="1205.0" class="note">Discard is the default: the tests stay in the evidence bundle.</text>
+<text x="772" y="1221.0" class="note">A commit is proposed only for paths where a regression costs</text>
+<text x="772" y="1237.0" class="note">money or locks users out.</text>
+<line x1="330" y1="1217.0" x2="209" y2="1217.0" class="edge exit" marker-end="url(#ah)"/>
+<text x="268.0" y="1210.0" text-anchor="middle" class="lbl">worth committing</text>
+<rect x="16" y="1195.0" width="190" height="44" rx="8" class="pill ask"/>
+<text x="111.0" y="1214.0" text-anchor="middle" class="pcode ask">NEEDS_CONTEXT</text>
+<text x="111.0" y="1230.0" text-anchor="middle" class="ptxt">Person confirms the commit</text>
+<line x1="500.0" y1="1334" x2="500.0" y2="1362" class="edge" marker-end="url(#ah)"/>
+<rect x="330" y="1276" width="340" height="58" rx="8" class="node step"/>
+<text x="352" y="1299" class="ntitle">9  Report</text>
+<rect x="352" y="1308" width="75" height="18" rx="9" class="chip c-doc"/><text x="389.5" y="1321" text-anchor="middle" class="chipt t-doc">Doc-writer</text>
+<rect x="433" y="1308" width="110" height="18" rx="9" class="chip c-rev"/><text x="488.0" y="1321" text-anchor="middle" class="chipt t-rev">Reviewer · fresh</text>
+<text x="772" y="1293.0" class="note">The doc-writer drafts the short ticket comment: what was</text>
+<text x="772" y="1309.0" class="note">tested, screenshots, negative-control result, verdict. A last</text>
+<text x="772" y="1325.0" class="note">reviewer attacks the claims in the report itself.</text>
+<line x1="500.0" y1="1422" x2="500.0" y2="1494" class="edge" marker-end="url(#ah)"/>
+<text x="510.0" y="1447.0" class="lbl">DONE, receipt recorded</text>
+<rect x="330" y="1364" width="340" height="58" rx="29.0" class="node term"/>
+<text x="352" y="1387" class="ntitle">Run hands back a verdict</text>
+<rect x="352" y="1396" width="87" height="18" rx="9" class="chip c-orc"/><text x="395.5" y="1409" text-anchor="middle" class="chipt t-orc">Orchestrator</text>
+<text x="772" y="1381.0" class="note">DONE, or DONE_WITH_CONCERNS when confirmed bugs exist. The</text>
+<text x="772" y="1397.0" class="note">sign-off receipt is recorded from the reviewers’ reports. No</text>
+<text x="772" y="1413.0" class="note">expert may write it by hand.</text>
+<line x1="330" y1="1393.0" x2="209" y2="1393.0" class="edge exit" marker-end="url(#ah)"/>
+<text x="268.0" y="1386.0" text-anchor="middle" class="lbl">fail or open bug</text>
+<rect x="16" y="1371.0" width="190" height="44" rx="8" class="pill ask"/>
+<text x="111.0" y="1390.0" text-anchor="middle" class="pcode ask">RE-VERIFY</text>
+<text x="111.0" y="1406.0" text-anchor="middle" class="ptxt">Fix commit, then a scoped round</text>
+<line x1="500.0" y1="1554" x2="500.0" y2="1582" class="edge" marker-end="url(#ah)"/>
+<polygon points="346,1496 654,1496 670,1525.0 654,1554 346,1554 330,1525.0" class="node gate"/>
+<text x="352" y="1519" class="ntitle">Sign-off gate</text>
+<rect x="352" y="1528" width="87" height="18" rx="9" class="chip c-pipe"/><text x="395.5" y="1541" text-anchor="middle" class="chipt t-pipe">Harness hook</text>
+<text x="772" y="1513.0" class="note">Before the ticket moves to done or the PR is published, the</text>
+<text x="772" y="1529.0" class="note">hook checks for the sign-off receipt (negative control,</text>
+<text x="772" y="1545.0" class="note">mutations, reviewer scores) and the evidence bundle.</text>
+<line x1="330" y1="1525.0" x2="209" y2="1525.0" class="edge exit" marker-end="url(#ah)"/>
+<text x="268.0" y="1518.0" text-anchor="middle" class="lbl">no receipt or bundle</text>
+<rect x="16" y="1503.0" width="190" height="44" rx="8" class="pill stop"/>
+<text x="111.0" y="1522.0" text-anchor="middle" class="pcode stop">REFUSED</text>
+<text x="111.0" y="1538.0" text-anchor="middle" class="ptxt">Ticket cannot move to done</text>
+<rect x="330" y="1584" width="340" height="58" rx="29.0" class="node term"/>
+<text x="352" y="1607" class="ntitle">Ticket signed off</text>
+<rect x="352" y="1616" width="152" height="18" rx="9" class="chip c-hum"/><text x="428.0" y="1629" text-anchor="middle" class="chipt t-hum">Person moves the ticket</text>
+<text x="772" y="1609.0" class="note">Every criterion has a test that fails without the fix, every</text>
+<text x="772" y="1625.0" class="note">defect has a verdict, and the evidence is on the ticket.</text>
+</svg>
+    </div>
+    <figcaption>Solid arrows are the path to done. Dashed arrows on the left show where a run stops, waits for a person or carries a qualified verdict; dashed loops on the right send work back to the author. A re-verification round re-enters at the top, limited to the existing tests and what the fix changed. Emerald-edged shapes are gates. “Fresh” means a new agent instance that has not seen the work it judges, so nobody reviews their own output.</figcaption>
+  </figure>
+</section>
+
+<footer>
+  <p>A light run (copy, layout, nothing stored) keeps every gate but narrows the breadth: one mutant per criterion, one reviewer for the five code missions plus the screenshot review, and one fix cycle. Drawn from the <a href="https://github.com/civitas-cerebrum/achilles/blob/main/skills/achilles-orchestrator/workflows/verify-change.md" target="_blank" rel="noopener"><code>verify-change</code> workflow</a>.</p>
+  <div class="fl grad">Civitas Cerebrum</div>
+  <div>Achilles — Autonomous Quality Assurance for the agentic era</div>
+  <div class="flinks"><a href="https://github.com/civitas-cerebrum/achilles" target="_blank" rel="noopener">GitHub</a><a href="https://www.npmjs.com/package/@civitas-cerebrum/achilles" target="_blank" rel="noopener">npm</a><a href="index.html">Home</a><a href="for-teams.html">Orchestration</a><a href="agentic-qa.html">Doctrine</a></div>
+</footer>
+</main>
+<script>
+// ── NEURAL NETWORK CANVAS ────────────────────────────────────────────────
+(function () {
+  const canvas = document.getElementById('neural-canvas');
+  const ctx = canvas.getContext('2d');
+  let W, H, nodes, animId;
+
+  const EMERALD = 'rgba(16,185,129,';
+  const PURPLE  = 'rgba(168,85,247,';
+  const NODE_COUNT = 110;
+  const CONNECT_DIST = 160;
+  const PARALLAX_FACTOR = 0.1;
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    W = window.innerWidth;
+    H = window.innerHeight * 2.2;
+    canvas.width  = W * dpr;
+    canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function makeNode() {
+    return {
+      x: Math.random() * W,
+      y: Math.random() * H,
+      vx: (Math.random() - 0.5) * 0.35,
+      vy: (Math.random() - 0.5) * 0.35,
+      r: Math.random() * 2.2 + 1.2,
+      hue: Math.random() < 0.62 ? EMERALD : PURPLE,
+    };
+  }
+
+  function init() {
+    resize();
+    nodes = Array.from({ length: NODE_COUNT }, makeNode);
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i + 1; j < nodes.length; j++) {
+        const dx = nodes[i].x - nodes[j].x;
+        const dy = nodes[i].y - nodes[j].y;
+        const d  = Math.sqrt(dx * dx + dy * dy);
+        if (d < CONNECT_DIST) {
+          const alpha = (1 - d / CONNECT_DIST) * 0.35;
+          ctx.beginPath();
+          ctx.moveTo(nodes[i].x, nodes[i].y);
+          ctx.lineTo(nodes[j].x, nodes[j].y);
+          ctx.strokeStyle = nodes[i].hue + alpha + ')';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+      }
+    }
+
+    nodes.forEach(n => {
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+      ctx.fillStyle = n.hue + '0.7)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, n.r * 2.5, 0, Math.PI * 2);
+      ctx.fillStyle = n.hue + '0.12)';
+      ctx.fill();
+    });
+
+    nodes.forEach(n => {
+      n.x += n.vx;
+      n.y += n.vy;
+      if (n.x < 0 || n.x > W) n.vx *= -1;
+      if (n.y < 0 || n.y > H) n.vy *= -1;
+    });
+
+    animId = requestAnimationFrame(draw);
+  }
+
+  // Respect the OS "reduce motion" setting: render nothing rather than
+  // running an unbounded requestAnimationFrame loop behind the content.
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+  window.addEventListener('resize', () => { resize(); });
+  window.addEventListener('scroll', () => {
+    canvas.style.setProperty('--parallax-y', `${-window.scrollY * PARALLAX_FACTOR}px`);
+  }, { passive: true });
+  init();
+  draw();
+})();
+</script>
+</body>
+</html>
