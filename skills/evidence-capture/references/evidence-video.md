@@ -160,7 +160,7 @@ confirmation whose video fails, or that has no reproducer watch record mapping e
 video that fails.
 
 The watch record is the real gate; the text matching is a safety net. Sign-off takes only a record achilles-watch
-wrote for this video: by the reproducer, naming this video and its hash, its frames inside the video's length and their
+wrote for this video: by the reproducer, naming this video by its path, with the cited video's own hash (a copy of another video under its name is refused), its frames inside the video's length and their
 pictures on disk, and passing `achilles-watch --check` (the video unchanged since, a note of its own on every frame, the
 flow judged again by the rule as it is now). A file written by hand, marking every step "seen", is refused. What the
 frames show is still the reproducer's word: the reviewer watches them.

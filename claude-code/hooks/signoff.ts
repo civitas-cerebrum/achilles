@@ -195,7 +195,8 @@ type WatchRecord = {
  * A reproduction video is watched against the reproduction: its reproducer watch record (`<name>.watch-reproducer.json`,
  * written by achilles-watch --by reproducer --steps, never by hand) maps each step (an opening sign-in aside) to the
  * frame that shows it, seen, in order. The record is the watcher's: taken by the reproducer of this video (its name and
- * hash), its frames inside the video and on disk, and it passes achilles-watch --check. What it lacks, or undefined.
+ * path, and its hash checked against the cited video by achilles-watch --check --video), its frames inside the video
+ * and on disk, and it passes that check. What it lacks, or undefined.
  * What the frames show is the reproducer's word; the review (probe-visual) compares them with the reproduction.
  */
 export async function watchRecordGap($: EngineInterface, mp4: string, shown: string, steps: unknown[]): Promise<string | undefined> {
@@ -207,7 +208,9 @@ export async function watchRecordGap($: EngineInterface, mp4: string, shown: str
   // written by achilles-watch for this video, not by hand
   const forged: string[] = []
   if (w.by !== 'reproducer') forged.push(`it was not taken by the reproducer (by: ${JSON.stringify(w.by ?? null)})`)
-  if (typeof w.video !== 'string' || basename(w.video) !== basename(mp4)) forged.push(`it names another video (${JSON.stringify(w.video ?? null)})`)
+  // the cited video itself, by its path: a copy of another video under the same name elsewhere is a decoy (live 3)
+  const norm = (p: string) => p.replace(/\/\.\//g, '/').replace(/\/{2,}/g, '/')
+  if (typeof w.video !== 'string' || norm(w.video) !== norm(mp4)) forged.push(`it names another video (${JSON.stringify(w.video ?? null)})`)
   if (typeof w.videoSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(w.videoSha256)) forged.push('it records no hash of the video (videoSha256)')
   const duration = typeof w.size?.durationMs === 'number' ? w.size.durationMs : undefined
   if (!duration) forged.push('it records no video duration (size.durationMs)')
@@ -235,7 +238,7 @@ export async function watchRecordGap($: EngineInterface, mp4: string, shown: str
   }
   if (unseen.length) return `the reproduction video ${shown}: its watch record ${name} does not show these reproduction steps on a frame, in order: ${unseen.join(', ')}: ${fix}`
   // the watcher's own check: the video unchanged since its frames were taken, a note of its own on every frame
-  const r = await run($, ['node', `${$.plugin.root}/cli/watch-video.mjs`, '--check', file], { timeoutMs: 60000 })
+  const r = await run($, ['node', `${$.plugin.root}/cli/watch-video.mjs`, '--check', file, '--video', mp4], { timeoutMs: 60000 })
   if (!r.ok) return `the reproduction video ${shown}: its watch record ${name} could not be checked with achilles-watch --check (${r.reason}): ${fix}`
   if (r.exitCode !== 0) return `the reproduction video ${shown}: its watch record ${name} does not pass achilles-watch --check: ${(r.stderr || r.stdout).trim().split('\n').slice(1, 5).map((l: string) => l.trim().replace(/^- /, '')).join('; ').slice(0, 600) || `exit ${r.exitCode}`}: ${fix}`
   return undefined

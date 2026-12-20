@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -380,3 +381,24 @@ test('--check judges the flow again from the manifest and the record\'s steps: a
   assert.match(checkWatch(stale, { fileHash: () => 'h', readManifest: () => endOnly }).join('\n'), /v\.captions\.json: the video does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Open checkout", "Tap Pay" \(an action\)/);
 });
 
+
+test('--check --video <cited mp4>: a decoy record, taken of a copy of another video under the cited name, is refused (live 3, 2026-12-20)', () => {
+  const frames = [{ n: 1, atMs: 500, caption: 'Step 1: open checkout' }, { n: 2, atMs: 6000, caption: '✓ PASSED\nExpected: paid\nActual: paid', kind: 'closing', verdict: 'passed' }].map((f) => ({ ...f, seen: clean(f) }));
+  const d = mkdtempSync(join(tmpdir(), 'watch-decoy-'));
+  writeFileSync(join(d, 'cited.mp4'), 'the cited video');
+  const decoy = join(mkdtempSync(join(tmpdir(), 'watch-decoy-copy-')), 'cited.mp4');
+  writeFileSync(decoy, 'another video');
+  const hash = (f) => createHash('sha256').update(readFileSync(f)).digest('hex');
+  const record = { video: decoy, videoSha256: hash(decoy), by: 'reproducer', frames };
+  assert.deepEqual(checkWatch(record), []);
+  const t = checkWatch(record, { cited: join(d, 'cited.mp4') }).join('\n');
+  assert.match(t, /the record was taken of .*cited\.mp4, not of the cited video .*cited\.mp4/);
+  assert.match(t, /the cited video .*cited\.mp4 is not the one the record's frames were taken of \(its hash differs\)/);
+  // the record of the cited video itself passes
+  assert.deepEqual(checkWatch({ ...record, video: join(d, 'cited.mp4'), videoSha256: hash(join(d, 'cited.mp4')) }, { cited: join(d, 'cited.mp4') }), []);
+  const f = join(d, 'cited.watch-reproducer.json');
+  writeFileSync(f, JSON.stringify(record));
+  const r = spawnSync(process.execPath, [CLI, '--check', f, '--video', join(d, 'cited.mp4')], { encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /its hash differs/);
+});

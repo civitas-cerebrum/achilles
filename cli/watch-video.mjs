@@ -61,7 +61,7 @@ import { manifestFlowProblem, optionalSteps, readSteps } from './lib/full-flow.m
 
 const require = createRequire(import.meta.url);
 const USAGE = `achilles-watch <video.mp4> [--by <role>] [--force] [--steps <record.json>]
-achilles-watch --check <name>.watch-<role>.json
+achilles-watch --check <name>.watch-<role>.json [--video <the cited video.mp4>]
 
 Takes one frame per caption from the video as a plain player shows it, for the watcher to open and judge:
 caption visible, reading as written, and matching its screen. Fill each frame's "seen", then --check.
@@ -224,12 +224,19 @@ export function readsVerdictFirst(read, verdictWords) {
 }
 
 /** Checks a filled watch file. Returns a list of problems (empty: watched, every caption visible and matching). */
-export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f) : null), readManifest = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null) } = {}) {
+export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f) : null), readManifest = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null), cited } = {}) {
   const out = [];
   if (!watch || !Array.isArray(watch.frames) || !watch.frames.length) return ['no frames: run achilles-watch <video.mp4> first'];
   const now = fileHash(watch.video);
   if (!now) out.push(`${watch.video} is gone`);
   else if (now !== watch.videoSha256) out.push(`${watch.video} changed after its frames were taken: watch it again (achilles-watch --force)`);
+  // --video: the record is of the video cited, not of a copy of another one under its name (a decoy, live 3)
+  if (cited) {
+    if (typeof watch.video !== 'string' || realOf(watch.video) !== realOf(cited)) out.push(`the record was taken of ${watch.video}, not of the cited video ${cited}: watch the cited video (achilles-watch ${cited} --by <role>)`);
+    const held = fileHash(cited);
+    if (!held) out.push(`the cited video ${cited} is gone`);
+    else if (held !== watch.videoSha256) out.push(`the cited video ${cited} is not the one the record's frames were taken of (its hash differs): watch the cited video`);
+  }
   for (const p of watch.burnProblems ?? []) out.push(p);
   // the flow judged again, by the rule as it is now, from the manifest and the steps the record was taken with
   const steps = Array.isArray(watch.reproduction) ? watch.reproduction.map((r) => r.step).filter((x) => typeof x === 'string') : undefined;
@@ -294,12 +301,12 @@ export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f)
 export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = (s) => process.stderr.write(`${s}\n`) } = {}) {
   if (argv.includes('--help') || argv.includes('-h')) { out(USAGE); return 0; }
   const flagValue = (f) => { const i = argv.indexOf(f); return i >= 0 ? argv[i + 1] : undefined; };
-  const pos = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--by' && argv[i - 1] !== '--steps');
+  const pos = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--by' && argv[i - 1] !== '--steps' && argv[i - 1] !== '--video');
   if (argv.includes('--check')) {
     const f = pos[0];
     if (!f || !existsSync(f)) { err(USAGE); return 2; }
     let watch; try { watch = JSON.parse(readFileSync(f, 'utf8')); } catch (e) { err(`${f}: ${e.message}`); return 2; }
-    const problems = checkWatch(watch);
+    const problems = checkWatch(watch, flagValue('--video') ? { cited: flagValue('--video') } : {});
     if (problems.length) { err(`${f}: not watched clean\n${problems.map((p) => `  - ${p}`).join('\n')}`); return 1; }
     const verdict = verdictLine(watch.frames.find((f) => f.kind === 'closing')?.verdict);
     // the failing step's frame, accepted under a FAILED card, is named with what its watcher saw on it

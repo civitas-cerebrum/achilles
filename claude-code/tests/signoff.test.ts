@@ -510,6 +510,9 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   await forged('ABC-1-D42', JSON.parse(h.files.get(at('D33.watch-reproducer.json'))!), 'it was not taken by the reproducer (by: "author")')
   watched('D33.mp4', STEPS, [], { video: at('other.mp4') })
   await forged('ABC-1-D43', JSON.parse(h.files.get(at('D33.watch-reproducer.json'))!), 'it names another video')
+  // live 3 (2026-12-20): a decoy, another video's real record pointed at a copy of it under the cited name, elsewhere
+  watched('D33.mp4', STEPS, [], { video: `${ROOT}/.achilles/runs/x/decoy/D33.mp4` })
+  await forged('ABC-1-D50', JSON.parse(h.files.get(at('D33.watch-reproducer.json'))!), `it names another video ("${ROOT}/.achilles/runs/x/decoy/D33.mp4")`)
   watched('D33.mp4', STEPS, [], { size: { durationMs: 3000 } })
   await forged('ABC-1-D44', JSON.parse(h.files.get(at('D33.watch-reproducer.json'))!), 'frame 4 is not a frame of the video (its time 4000 is not inside its 3000 ms)')
   watched('D33.mp4', STEPS)
@@ -521,6 +524,8 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   expect(recorded('ABC-1-D46')).toBe(false)
   expect(last()).toContain('its watch record D33.watch-reproducer.json does not pass achilles-watch --check: frame 3 (3000 ms, "Step 2"): seen.note is the same as frame 2\'s ("seen"): say what this frame shows')
   h.procs.pop()
+  // the watcher's check hashes the cited video, not the file the record names
+  expect(h.ran.some(r => r.argv.some(a => a.endsWith('/cli/watch-video.mjs')) && r.argv.join(' ').includes(`--video ${at('D33.mp4')}`))).toBe(true)
 
   // live 2 (2026-12-20): the outcome shown twice, once per attempt, is recorded; an in-flow sign-in is a step
   const TWICE = ['Open Checkout with PayPal as the payment method', 'Tap "Pay with PayPal": the PayPal sign-in page opens', 'Press Android back without signing in', 'See "Payment Pending" on Checkout', 'Tap "Pay with PayPal" again and close the PayPal tab with its X', 'See the same "Payment Pending" dialog again']
