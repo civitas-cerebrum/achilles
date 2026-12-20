@@ -29,8 +29,9 @@
 // Each note says what that frame shows, in words of its own: a note copied to another frame, the caption again, or
 // fewer than three words is refused. With --steps <record.json> (the reproduction's or the scenario's steps) the watch
 // file also lists each step with frame: null, seen: null, note: the watcher names the frame (its n) that shows it,
-// seen true or false and what the frame shows of it; --check refuses a step with no frame, not seen, or out of order,
-// and holds the video to those steps (lib/full-flow.mjs).
+// seen true or false and what the frame shows of it; --check refuses a step with no frame, not seen, or out of order
+// (a sign-in opening the steps, optional: true, may stay unseen), and holds the video to those steps, judged again
+// from the manifest by the rule as it is now (lib/full-flow.mjs).
 // then runs --check. --check fails (exit 1) when a frame has no verdict, any answer is false, the caption as
 // read differs from the expected caption, or the video changed since its frames were taken; and when the closing
 // card states no run verdict ("✓ PASSED", "✗ FAILED", ...: the manifest's closing.verdict), or the watcher's

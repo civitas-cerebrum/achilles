@@ -205,3 +205,8 @@ test('live 2: a sign-in opening the reproduction is optional on camera; a sign-i
   const full = live('full-repro.captions.json');
   assert.equal(flowProblem(captionsFlowSteps(full), REAL.slice(1), PAID), flowProblem(captionsFlowSteps(full), REAL, PAID));
 });
+
+test('live 2: a claim sharing one word with the outcome step does not narrow it to that word (a look-only PayPal page mid-flow is not the outcome)', () => {
+  const v = withCaptions(['Pick a restaurant, add an item to the basket and go to checkout', 'At checkout, choose PayPal as the payment method', 'Click "Order and pay": the PayPal page opens', 'The PayPal login page is shown', 'On PayPal, click "Cancel and return to the shop"', 'Open the order page', 'The order page says Paid by PayPal']);
+  assert.equal(flowProblem(v, REAL, { actual: 'The PayPal payment shows as complete' }), undefined);
+});

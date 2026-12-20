@@ -309,7 +309,9 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
 - **`--steps <record.json>`** (the defect's `steps`, or the scenario's): the watch file lists each step with `frame`,
   `seen` and `note` to fill: the `n` of the frame that shows it, whether it is seen, and what the frame shows of it.
   `--check` refuses a step with no frame, not seen, or shown before the step before it, and holds the video to the
-  steps. A reproducer watches its video this way (`--by reproducer`); the sign-off hook reads that record.
+  steps, judged again by the rule as it is now. A sign-in that opens the steps (`optional: true`) may stay without a
+  frame; one inside the flow may not. A reproducer watches its video this way (`--by reproducer`); the sign-off hook
+  reads that record, and only as achilles-watch wrote it (§"The full flow, from a clean start").
 - **`--check` fails** when a frame has no verdict, any answer is false, the caption as read differs from the
   expected one, or the video changed after its frames were taken; and when the video ends on no closing card, its
   closing card states no run verdict, or the closing card's `captionAsRead` does not open with the verdict's words; and

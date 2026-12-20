@@ -7,13 +7,14 @@
 // the order page claiming "Paid by PayPal", proved nothing about how the order got there (owner review, 2026-12-19).
 //
 // What is checked, from the steps the tools record (no vision), against the steps the video demonstrates as written
-// (the reproduction's `steps`, where the check has them: the sign-off hook): the video acts (a storyboard's click,
-// fill, press, select, check, uncheck, upload or download, never a `goto`; a caption that is not worded as opening,
-// looking or describing) in at least as many steps as the reproduction does, and shows at least as many steps. A
-// reproduction that only navigates and looks (a static-page defect) is shown by that navigation; one that acts is never
-// shown by opening its result by its address. Without the reproduction (achilles-video --check, achilles-caption,
-// achilles-watch) only the video is judged: a storyboard whose action ends it, with no outcome after it, is refused.
-// What the reproduction says the caption-only check cannot: the watcher and the reviewer compare the frames with it.
+// (the reproduction's `steps`: the sign-off hook, and --steps on the CLIs): each step is matched in order, one to one,
+// by a video step about the same thing that acts where the step acts (a storyboard's click, fill, press, select,
+// check, uncheck, upload or download, never a `goto`; a caption saying an explicit action); the outcome only by a step
+// naming what the defect is about; the actions before the first showing of the outcome (a second attempt may follow).
+// A sign-in opening the steps is optional on camera. A reproduction that only navigates and looks (a static-page
+// defect) is shown by that navigation; one that acts is never shown by opening its result by its address. Without the
+// reproduction only the video is judged: a storyboard whose action ends it, with no outcome after it, is refused.
+// The text is a safety net: the watch record (achilles-watch --steps) and the reviewer compare the frames with it.
 //
 // API flow videos (achilles-flow) are not judged: their flow is the API calls, each one a beat.
 //
@@ -139,7 +140,8 @@ const GENERIC = new Set('order item basket checkout cart app screen shown displa
 const need = (n) => Math.min(2, n);
 /**
  * The words that tell the reproduction's outcome (its last step, when it does not act) from any other screen: the
- * step's words without generic ones, narrowed to those the defect's `actual` (the claim) also says, when it says any.
+ * step's words without generic ones, narrowed to those the defect's `actual` (the claim) also says, when it says two
+ * of them (or the step's only one): one shared word alone would let any screen naming it pass for the outcome.
  */
 export function outcomeWords(listed, actual) {
   const last = listed.at(-1);
@@ -147,7 +149,7 @@ export function outcomeWords(listed, actual) {
   const own = [...stepWords(last)].filter((w) => !GENERIC.has(w));
   const claimed = typeof actual === 'string' ? stepWords(actual) : new Set();
   const narrowed = own.filter((w) => claimed.has(w));
-  const words = new Set(narrowed.length ? narrowed : own);
+  const words = new Set(narrowed.length >= Math.min(2, own.length) && narrowed.length ? narrowed : own);
   return words.size ? words : undefined;
 }
 // a step showing the outcome names two of its words (or its one word: a quoted message is long, and a caption names it
