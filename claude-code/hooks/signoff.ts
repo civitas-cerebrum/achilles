@@ -24,6 +24,7 @@ import {
 import { basename } from './posix'
 import { consoleFinding, harFindings } from './secrets'
 import { commands, nestedCommand } from './shell'
+import { flowProblem as sharedFlowProblem, listedSteps, manifestFlowSteps, stepActs, type FlowStep } from '../../cli/lib/full-flow.mjs'
 
 // Hook 3, sign-off: a ticket transition to a completed state and a non-draft `gh pr create|ready`
 // are the moments a verdict leaves the run. The adapter records the reviewers' sign-off receipt
@@ -175,129 +176,69 @@ export async function videoVerdictProblem($: EngineInterface, mp4: string, shown
 
 // An evidence video shows the full flow it demonstrates, from a clean start through every step to the outcome, never only
 // the end state of a flow that acts (a result page opened and looked at) nor the data proving it, held to the
-// reproduction's own steps where they are given (a static-page defect is shown by navigating). The same rule and words as
-// cli/lib/full-flow.mjs, read from the steps the manifest records: achilles-video's steps (with their action), or
-// achilles-caption's step cues. An API flow video (achilles-flow) and a manifest that records no steps are not judged.
-const FLOW_RULE = `${VIDEO_REF} §"The full flow, from a clean start"`
-const FLOW_TEXT = "an evidence video shows the whole flow it demonstrates, from a clean start (the app or page opened, signed in as needed) through every step to the outcome: a defect's full reproduction ending on the wrong result, a pass's full flow ending on the expected result; a video of only the end state, or of data or an API response proving it, is refused. Record the flow again from its first step"
-const FLOW_ACTS = new Set(['click', 'fill', 'press', 'select', 'check', 'uncheck', 'upload', 'download'])
-const FLOW_OBSERVES = /^(verify|verifies|observe|observes|see|sees|expect|expects|assert|asserts|note|notice|look|inspect|compare|wait|confirm that|checks? that)\b/i
-type FlowStep = { caption: string; kind: 'open' | 'act' | 'observe' | 'other'; failed?: boolean; worded?: boolean; outcome?: boolean }
-/** One step per caption: a run of the same caption (a step with several actions) acts when any action does. */
-function distinctSteps(steps: FlowStep[]): FlowStep[] {
-  const out: FlowStep[] = []
-  for (const s of steps) {
-    const prev = out[out.length - 1]
-    if (!prev || prev.caption !== s.caption) { out.push({ ...s }); continue }
-    if (prev.kind === 'act' && s.kind === 'observe') prev.outcome = true
-    if (s.kind === 'act') prev.kind = 'act'
-    if (s.failed) prev.failed = true
-    if (!s.worded) delete prev.worded
-  }
-  return out
-}
-const FLOW_SIGN_IN = /^(sign|log)[ -]?in\b|^login\b/i
-// an explicit action as the first word of a clause (cli/lib/full-flow.mjs ACT_VERBS): only such a step acts
-const FLOW_ACT_VERBS = /^(check out|click|clicks|tap|taps|double-tap|long-press|press|presses|fill|fills|type|types|enter|enters|select|selects|choose|chooses|pick|picks|add|adds|remove|removes|submit|submits|drag|drags|drop|swipe|swipes|toggle|toggles|tick|ticks|untick|uncheck|upload|uploads|download|downloads|pay|pays|cancel|cancels|confirm|confirms|place|places|buy|apply|applies|save|saves|delete|deletes|edit|edits|change|changes|set|sets|accept|accepts|decline|declines|approve|approves|reject|rejects|send|sends|search|searches|sort|scan|close|closes|dismiss|dismisses|expand|collapse|answer|answers|leave|leaves|reload|refresh|log out|sign out|go back)\b/i
-const stripStep = (t: string) => t.replace(/^step\s*\d+\s*[:.)-]?\s*/i, '').trim()
-/** Whether a step acts: some clause of it starts with an explicit action and is not worded as looking (cli/lib/full-flow.mjs stepActs). */
-export function stepActs(text: string): boolean {
-  return stripStep(text).split(/\s*(?:\band\b|\bthen\b|[;,:(])\s*/i).map(c => c.trim()).filter(Boolean)
-    .some(c => FLOW_ACT_VERBS.test(c) && !FLOW_OBSERVES.test(c))
-}
-const worded = (caption: string): FlowStep => ({ caption, kind: stepActs(caption) ? 'act' : 'observe', worded: true })
-const FLOW_STOP = new Set('the a an and or then to on of in at with as for from by it its this that these those is are was be been not no without into onto over under after before again same now still only just your you our their his her my me we via one page step click clicks tap taps press select choose pick add enter type fill submit open opens opened go goes navigate visit launch load see sees shows show says verify check observe look find read view inspect'.split(' '))
-const stem = (w: string) => w.replace(/ies$/, 'y').replace(/(?<=[a-z]{3})(es|s)$/, '')
-const stepWords = (t: string) => new Set(stripStep(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter(w => w.length > 2 && !FLOW_STOP.has(w)).map(stem))
-type FlowMatch = { step: string; acts: boolean; at: number }
-/** Each reproduction step matched in order by a video step sharing a word of what it is about, acting where it acts. */
-function matchSteps(steps: FlowStep[], listed: string[]): FlowMatch[] {
-  const out: FlowMatch[] = []
-  let j = 0
-  for (const r of listed) {
-    const words = stepWords(r)
-    if (!words.size) continue
-    const acts = stepActs(r)
-    let k = j
-    while (k < steps.length && !([...stepWords(steps[k]!.caption)].some(w => words.has(w)) && (!acts || steps[k]!.kind === 'act'))) k += 1
-    out.push({ step: r, acts, at: k === steps.length ? -1 : k })
-    if (k < steps.length) j = k
-  }
-  return out
-}
-// a caption or closing card that says the outcome is not in the video
-const OFF_CAMERA = /\bnot (?:shown |visible )?on camera\b|\bnot (?:shown |visible )?in the (?:recording|video)\b|\bnot recorded\b|\b(?:recording|video) (?:then )?cuts to\b/i
-const actionKind = (a: string): FlowStep['kind'] => (a === 'goto' ? 'open' : FLOW_ACTS.has(a) ? 'act' : a === 'expect' || a === 'waitFor' ? 'observe' : 'other')
-
-/** The steps a video manifest records, as the flow sees them; undefined when it records none or is an API flow video. */
-export function manifestFlowSteps(m: unknown): FlowStep[] | undefined {
-  const v = m as { schema?: unknown; steps?: { caption?: unknown; action?: unknown; error?: unknown }[]; cues?: { kind?: unknown; text?: unknown; failedCheck?: unknown }[] } | undefined
-  if (!v || v.schema === 'achilles/flow-video@1') return undefined
-  let out: FlowStep[] = []
-  if (Array.isArray(v.steps) && v.steps.length) {
-    out = v.steps.filter(s => typeof s.caption === 'string' && s.caption).map(s => ({ ...(typeof s.action === 'string' ? { caption: String(s.caption), kind: actionKind(s.action) } : worded(String(s.caption))), ...(s.error ? { failed: true } : {}) }))
-  } else if (Array.isArray(v.cues)) {
-    for (const q of v.cues.filter(x => (x.kind ?? 'step') === 'step')) {
-      const parts: string[] = []
-      for (const l of String(q.text ?? '').split('\n')) if (!parts.length || /^step\s+\d+/i.test(l)) parts.push(l); else parts[parts.length - 1] += `\n${l}`
-      parts.forEach((p, i) => out.push({ ...worded(p), ...(q.failedCheck && i === parts.length - 1 ? { failed: true } : {}) }))
-    }
-  }
-  out = distinctSteps(out)
-  return out.length ? out : undefined
-}
-
-/** Why a video's steps do not show the full flow, or do not end on its outcome (cli/lib/full-flow.mjs flowProblem), or undefined. */
-export function flowProblem(steps: FlowStep[] | undefined, reproduction?: unknown, closing?: { actual?: unknown }): string | undefined {
-  if (!steps?.length) return undefined
-  const short = (s: string) => `"${s.split('\n')[0]!.slice(0, 100)}"`
-  const first = steps.findIndex((s, i) => i > 0 && s.kind === 'act')
-  const listed = Array.isArray(reproduction) ? reproduction.filter((x): x is string => typeof x === 'string' && !FLOW_SIGN_IN.test(stripStep(x))) : []
-  const matches = matchSteps(steps, listed)
-  const missing = matches.filter(m => m.at < 0).map(m => m.step)
-  // the first step that observes the reproduction's outcome: the actions come before it
-  const last = listed[listed.length - 1]
-  let outcomeAt = -1
-  if (last && !stepActs(last)) {
-    const words = stepWords(last)
-    const need = Math.max(Math.min(2, words.size), Math.ceil(words.size / 2))
-    outcomeAt = steps.findIndex(s => s.kind !== 'act' && [...stepWords(s.caption)].filter(w => words.has(w)).length >= need)
-  }
-  const late = outcomeAt < 0 ? [] : matches.filter(m => m.acts && m.at > outcomeAt).map(m => m.step)
-  let why: string | undefined
-  if (missing.length) why = `the video shows no step for these steps of the reproduction, in order: ${missing.map(r => `${short(r)}${stepActs(r) ? ' (an action)' : ''}`).join(', ')}: each step appears, in order, and an action as an action, before the outcome`
-  else if (late.length) why = `it shows the outcome (${short(steps[outcomeAt]!.caption)}) before the actions that lead to it: ${late.map(short).join(', ')}`
-  else if (steps.length < listed.length) why = `it shows ${steps.length} step${steps.length > 1 ? 's' : ''}, but the reproduction lists ${listed.length} (sign-in aside): every step of the reproduction appears in its video, one caption each`
-  else if (first > 0 && first === steps.length - 1 && !steps[first]!.failed && !steps[first]!.worded && !steps[first]!.outcome) why = `it ends on the step that triggers the outcome (${short(steps[first]!.caption)}) and shows no step after it with the outcome`
-  if (why) return `does not show the full flow: ${why}. ${FLOW_TEXT} (${FLOW_RULE})`
-  const end = steps[steps.length - 1]!.caption
-  const actual = typeof closing?.actual === 'string' ? closing.actual : ''
-  const where = OFF_CAMERA.test(end) ? `its last step says the outcome is not on camera (${short(end).slice(0, 142)})` : OFF_CAMERA.test(actual) ? `its closing card says the outcome is not on camera ("${actual.slice(0, 140)}")` : undefined
-  return where && `does not end on its outcome: ${where}. A pass video ends on the expected result, a defect's on the wrong result, on camera: record it again through to the outcome (${FLOW_RULE})`
+// reproduction's own steps where they are given (a static-page defect is shown by navigating). One implementation with
+// the CLIs: cli/lib/full-flow.mjs, read from the steps the manifest records (achilles-video's steps with their action,
+// achilles-caption's step cues). An API flow video (achilles-flow) and a manifest that records no steps are not judged.
+export { manifestFlowSteps, stepActs }
+/** Why a video's steps do not show the full flow, or do not end on its outcome (cli/lib/full-flow.mjs), or undefined. */
+export function flowProblem(steps: FlowStep[] | null | undefined, reproduction?: unknown, closing?: { actual?: unknown } | null): string | undefined {
+  return sharedFlowProblem(steps, reproduction, closing)?.replace(/^the video /, '')
 }
 
 const WATCH_RULE = `${VIDEO_REF} §"Watching a video"`
+type WatchRecord = {
+  video?: unknown; videoSha256?: unknown; by?: unknown; size?: { durationMs?: unknown }
+  frames?: { n?: unknown; atMs?: unknown; frameAtMs?: unknown; frame?: unknown }[]
+  reproduction?: { step?: unknown; frame?: unknown; seen?: unknown; note?: unknown; optional?: unknown }[]
+}
 /**
  * A reproduction video is watched against the reproduction: its reproducer watch record (`<name>.watch-reproducer.json`,
- * written by achilles-watch --by reproducer --steps) maps each step (a sign-in aside) to the frame that shows it, seen,
- * in order. What it lacks, or undefined.
+ * written by achilles-watch --by reproducer --steps, never by hand) maps each step (an opening sign-in aside) to the
+ * frame that shows it, seen, in order. The record is the watcher's: taken by the reproducer of this video (its name and
+ * hash), its frames inside the video and on disk, and it passes achilles-watch --check. What it lacks, or undefined.
+ * What the frames show is the reproducer's word; the review (probe-visual) compares them with the reproduction.
  */
 export async function watchRecordGap($: EngineInterface, mp4: string, shown: string, steps: unknown[]): Promise<string | undefined> {
   const file = mp4.replace(/\.mp4$/i, '.watch-reproducer.json')
   const name = basename(file)
   const fix = `run npx --no-install achilles-watch ${shown} --by reproducer --steps <the defect-repro block as JSON>, name for each step the frame that shows it (frame, seen, note), then --check (${WATCH_RULE})`
-  const w = await readJson<{ frames?: { n?: unknown }[]; reproduction?: { step?: unknown; frame?: unknown; seen?: unknown }[] }>($, file)
+  const w = await readJson<WatchRecord>($, file)
   if (!w) return `the reproduction video ${shown} has no reproducer watch record (${name}) mapping each reproduction step to the frame that shows it: ${fix}`
-  const listed = steps.filter((x): x is string => typeof x === 'string' && !FLOW_SIGN_IN.test(stripStep(x)))
-  const frames = new Set((w.frames ?? []).map(f => f.n))
+  // written by achilles-watch for this video, not by hand
+  const forged: string[] = []
+  if (w.by !== 'reproducer') forged.push(`it was not taken by the reproducer (by: ${JSON.stringify(w.by ?? null)})`)
+  if (typeof w.video !== 'string' || basename(w.video) !== basename(mp4)) forged.push(`it names another video (${JSON.stringify(w.video ?? null)})`)
+  if (typeof w.videoSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(w.videoSha256)) forged.push('it records no hash of the video (videoSha256)')
+  const duration = typeof w.size?.durationMs === 'number' ? w.size.durationMs : undefined
+  if (!duration) forged.push('it records no video duration (size.durationMs)')
+  const frames = Array.isArray(w.frames) ? w.frames : []
+  if (!frames.length) forged.push('it has no frames')
+  const dir = file.slice(0, file.lastIndexOf('/') + 1)
+  const frameDir = `${mp4.replace(/\.mp4$/i, '')}.watch/reproducer/`
+  for (const f of frames) {
+    const at = typeof f.frameAtMs === 'number' ? f.frameAtMs : f.atMs
+    if (!Number.isInteger(f.n) || typeof at !== 'number' || at < 0 || (duration !== undefined && at > duration)) { forged.push(`frame ${JSON.stringify(f.n ?? null)} is not a frame of the video (its time ${JSON.stringify(at ?? null)} is not inside its ${duration ?? '?'} ms)`); continue }
+    const png = typeof f.frame === 'string' ? f.frame : ''
+    const where = [png.startsWith('/') ? png : `${dir}${png}`, `${frameDir}${basename(png)}`]
+    const found = png && (await Promise.all(where.map(p => $.fs.stat(p).catch(() => undefined)))).some(Boolean)
+    if (!found) forged.push(`frame ${f.n}'s picture ${png ? basename(png) : '(none named)'} is not on disk`)
+  }
+  if (forged.length) return `the reproduction video ${shown}: its watch record ${name} was not written by achilles-watch for this video: ${forged.slice(0, 4).join('; ')}: ${fix}`
+  const listed = listedSteps(steps)
+  const ns = new Set(frames.map(f => f.n))
   let prev = 0
   const unseen: string[] = []
   for (const step of listed) {
     const r = (w.reproduction ?? []).find(x => x.step === step)
-    if (!r || !Number.isInteger(r.frame) || !frames.has(r.frame) || r.seen !== true || (r.frame as number) < prev) { unseen.push(`"${step.slice(0, 80)}"`); continue }
+    if (!r || !Number.isInteger(r.frame) || !ns.has(r.frame) || r.seen !== true || !String(r.note ?? '').trim() || (r.frame as number) < prev) { unseen.push(`"${step.slice(0, 80)}"`); continue }
     prev = r.frame as number
   }
-  return unseen.length ? `the reproduction video ${shown}: its watch record ${name} does not show these reproduction steps on a frame, in order: ${unseen.join(', ')}: ${fix}` : undefined
+  if (unseen.length) return `the reproduction video ${shown}: its watch record ${name} does not show these reproduction steps on a frame, in order: ${unseen.join(', ')}: ${fix}`
+  // the watcher's own check: the video unchanged since its frames were taken, a note of its own on every frame
+  const r = await run($, ['node', `${$.plugin.root}/cli/watch-video.mjs`, '--check', file], { timeoutMs: 60000 })
+  if (!r.ok) return `the reproduction video ${shown}: its watch record ${name} could not be checked with achilles-watch --check (${r.reason}): ${fix}`
+  if (r.exitCode !== 0) return `the reproduction video ${shown}: its watch record ${name} does not pass achilles-watch --check: ${(r.stderr || r.stdout).trim().split('\n').slice(1, 5).map((l: string) => l.trim().replace(/^- /, '')).join('; ').slice(0, 600) || `exit ${r.exitCode}`}: ${fix}`
+  return undefined
 }
 
 /** What an evidence MP4's steps lack to show the full flow; undefined when they show it, or record none. */

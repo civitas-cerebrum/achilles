@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 
 const CAPTION = new URL('../../cli/caption-track.mjs', import.meta.url).pathname;
 
-import { FULL_FLOW_RULE, flowProblem, manifestFlowProblem, manifestFlowSteps, storyboardFlowSteps, captionsFlowSteps, stepActs } from '../../cli/lib/full-flow.mjs';
+import { FULL_FLOW_RULE, flowProblem, listedSteps, manifestFlowProblem, manifestFlowSteps, optionalSteps, storyboardFlowSteps, captionsFlowSteps, stepActs } from '../../cli/lib/full-flow.mjs';
 import { evidenceProblems } from '../../cli/caption-track.mjs';
 
 const fixture = (p) => JSON.parse(readFileSync(new URL(`../../schemas/${p}`, import.meta.url), 'utf8'));
@@ -129,7 +129,7 @@ test('live: each reproduction step is matched, in order, by a video step about t
   const a2 = storyboardFlowSteps({ steps: [['open the shop', 'goto'], ['click the order link in My account', 'click'], ['click the tracker card', 'click'], ['click Order details', 'click'], ['click the payment row', 'click'], ['the payment row says Paid by PayPal', 'expect']].map(([caption, verb]) => ({ caption, [verb]: verb === 'goto' ? '/' : { text: 'x' } })) });
   assert.match(flowProblem(a2, REAL), /shows no step for these steps of the reproduction, in order: "Pick a restaurant/);
   // the actions come before the outcome: the checkout shown after the result page does not count
-  const late = captionsFlowSteps({ steps: [{ caption: 'Open the order page; it says Paid by PayPal', atMs: 0 }, { caption: 'Pick a restaurant, add an item to the basket and go to checkout', atMs: 1 }, { caption: 'At checkout, choose PayPal', atMs: 2 }, { caption: 'Click "Order and pay": PayPal opens', atMs: 3 }, { caption: 'On PayPal, click "Cancel and return to the shop"', atMs: 4 }], closing: {} });
+  const late = captionsFlowSteps({ steps: [{ caption: 'Open the order page; it says Paid by PayPal', atMs: 0 }, { caption: 'Pick a restaurant, add an item to the basket and go to checkout', atMs: 1 }, { caption: 'At checkout, choose PayPal', atMs: 2 }, { caption: 'Click "Order and pay": PayPal opens', atMs: 3 }, { caption: 'On PayPal, click "Cancel and return to the shop"', atMs: 4 }, { caption: 'Open the order page again', atMs: 5 }, { caption: 'See "Paid by PayPal" on the order page', atMs: 6 }], closing: {} });
   assert.match(flowProblem(late, REAL), /it shows the outcome \("Open the order page; it says Paid by PayPal"\) before the actions that lead to it: "Pick a restaurant/);
 });
 
@@ -157,3 +157,51 @@ test('--steps on achilles-caption --check: the real end-state captions are refus
   assert.equal(spawnSync(process.execPath, [CAPTION, new URL('./fixtures/full-flow/full-repro.captions.json', import.meta.url).pathname, '--check', '--steps', join(d, 'bad.json')], { encoding: 'utf8' }).status, 2);
 });
 
+
+// Live test 2 (2026-12-20): the tester's records and sneaks against the real captions (client terms removed).
+const D3_TWICE = ['Open Checkout with PayPal (not a saved account) as the payment method', 'Tap "Pay with PayPal": the PayPal sign-in page opens', 'Press Android back without signing in', 'See "Payment Pending - Your payment might have been processed" on Checkout', 'Tap "Pay with PayPal" again and close the PayPal tab with its X', 'See the same "Payment Pending" dialog again'];
+const D4_SENTINEL = ['Select PayPal on checkout with "Remember my information" ticked', 'Tap "Pay with PayPal": the PayPal sandbox opens', 'Sign in to the PayPal sandbox', 'Tap "Agree and Pay"', 'See PayPal\'s "Something went wrong" page'];
+const D4D5 = ['Open the basket and tap "Go to checkout"', 'Tap the payment row, choose new PayPal with "Remember my information" ticked and tap "Confirm"', 'Tap "Pay with PayPal": the PayPal sandbox opens on Link PayPal to the shop', 'Tap "Agree and Pay"', 'See PayPal\'s "Something went wrong" page, then tap "Return to Merchant"', 'See "Payment cancelled" in the app and no order placed'];
+const PAID = { expected: 'An order whose PayPal payment was cancelled is not shown as paid', actual: 'Order page says Paid by PayPal', verdict: 'reproduced' };
+const board = (rows) => storyboardFlowSteps({ steps: rows.map(([caption, verb], i) => ({ caption: `Step ${i + 1}: ${caption}`, [verb]: verb === 'goto' ? '/' : { text: 'x' } })) });
+const withCaptions = (lines) => captionsFlowSteps({ steps: lines.map((caption, i) => ({ caption: `Step ${i + 1}: ${caption}`, atMs: i })) });
+
+test('live 2: a reproduction shown twice (act, outcome, act again, outcome again) passes, each attempt in order', () => {
+  const d3 = live('d3-repro.captions.json');
+  assert.equal(flowProblem(captionsFlowSteps(d3), D3_TWICE, d3.closing), undefined);
+  assert.equal(flowProblem(captionsFlowSteps(d3), D3_TWICE), undefined);
+  // the outcome shown first, before any of the actions, is still refused, though the video ends on it again
+  const first = board([['open the order page: it says Paid by PayPal', 'goto'], ['see "Paid by PayPal" on the order page', 'expect'], ['pick a restaurant, add an item to the basket and go to checkout', 'click'], ['choose PayPal as the payment method at checkout', 'click'], ['click "Order and pay"', 'click'], ['click "Cancel and return to the shop" on PayPal', 'click'], ['open the order page', 'goto'], ['see "Paid by PayPal" on the order page', 'expect']]);
+  assert.match(flowProblem(first, REAL, PAID), /it shows the outcome \("Step 1: open the order page: it says Paid by PayPal"\) before the actions that lead to it: "Pick a restaurant/);
+});
+
+test('live 2: one video step shows one reproduction step: a caption naming every action shows only the first', () => {
+  const n2 = withCaptions(['Pick a restaurant, add an item to the basket, go to checkout, choose PayPal as the payment method, click "Order and pay" and cancel on PayPal to return to the shop', 'Order page opened', 'Tracker card on the order page', 'Order details on the order page', 'Payment row on the order page', 'See "Paid by PayPal" on the order page']);
+  assert.match(flowProblem(n2, REAL, PAID), /shows no step for these steps of the reproduction, in order: "At checkout, choose PayPal as the payment method" \(an action\), "Click "Order and pay": PayPal opens" \(an action\), "On PayPal, click "Cancel and return to the shop"" \(an action\): each step appears, in order, one video step each/);
+  // the outcome may be shown by the caption of the action just before it ("Tap Agree and Pay: PayPal says ...")
+  const d4 = live('d4-sentinel.captions.json');
+  assert.equal(flowProblem(captionsFlowSteps(d4), D4_SENTINEL, d4.closing), undefined);
+  const d45 = live('d4d5-repro.captions.json');
+  assert.equal(flowProblem(captionsFlowSteps(d45), D4D5, d45.closing), undefined);
+});
+
+test('live 2: the outcome step names what the defect is about, never only a generic word ("the order total is shown")', () => {
+  const n3 = board([['open the order page', 'goto'], ['click the restaurant name on the order page', 'click'], ['click the basket summary: checkout receipt', 'click'], ['click the PayPal payment method row', 'click'], ['click the Order and pay help icon', 'click'], ['click the PayPal logo: Cancel and return to the shop tooltip', 'click'], ['the order total is shown', 'expect']]);
+  assert.match(flowProblem(n3, REAL, PAID), /shows no step for these steps of the reproduction, in order: "See "Paid by PayPal" on the order page" \(the outcome, named by paid, paypal\)/);
+  // without the claim, the step's own words, generic ones aside
+  assert.match(flowProblem(n3, REAL), /\(the outcome, named by paid, paypal\)/);
+  assert.equal(flowProblem(captionsFlowSteps(live('full-repro.captions.json')), REAL, PAID), undefined);
+});
+
+test('live 2: a sign-in opening the reproduction is optional on camera; a sign-in inside the flow is a step', () => {
+  assert.deepEqual([...optionalSteps(REAL)], [REAL[0]]);
+  assert.deepEqual(listedSteps(REAL), REAL.slice(1));
+  assert.deepEqual([...optionalSteps(D4_SENTINEL)], []);
+  assert.deepEqual(listedSteps(D4_SENTINEL), D4_SENTINEL);
+  // the PayPal sandbox sign-in, after checkout, must be shown
+  const skipped = withCaptions(['Select PayPal on checkout and keep "Remember my information" ticked', 'Tap "Pay with PayPal": the PayPal sandbox opens', 'Tap "Agree and Pay": PayPal says "Something went wrong"', 'The basket is emptied (clean-up)', 'The app restarts']);
+  assert.match(flowProblem(skipped, D4_SENTINEL, live('d4-sentinel.captions.json').closing), /does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Tap "Agree and Pay"" \(an action\)/);
+  // and an opening sign-in, shown or not, is not asked for
+  const full = live('full-repro.captions.json');
+  assert.equal(flowProblem(captionsFlowSteps(full), REAL.slice(1), PAID), flowProblem(captionsFlowSteps(full), REAL, PAID));
+});

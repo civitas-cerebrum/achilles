@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-
 // full-flow.mjs — an evidence video shows the full flow it demonstrates, never only its end state.
 //
 // A defect's video is its full reproduction, from a clean start (the app or page opened, signed in as needed) through
@@ -18,6 +16,9 @@ import { readFileSync } from 'node:fs';
 // What the reproduction says the caption-only check cannot: the watcher and the reviewer compare the frames with it.
 //
 // API flow videos (achilles-flow) are not judged: their flow is the API calls, each one a beat.
+//
+// One implementation: the CLIs (achilles-video, achilles-caption, achilles-watch) and the sign-off hook
+// (claude-code/hooks/signoff.ts) import this module, so it imports nothing (types: full-flow.d.mts).
 //
 // Rules: skills/evidence-capture/references/evidence-video.md §"The full flow, from a clean start".
 
@@ -39,6 +40,23 @@ export function actionKind(action) {
   return 'other';
 }
 const SIGN_IN = /^(sign|log)[ -]?in\b|^login\b/i;
+const isText = (x) => typeof x === 'string' && x.trim() !== '';
+/**
+ * The steps of a reproduction (or scenario) that open it by signing in to the account under test, before any other
+ * step: optional on camera everywhere (the flow check, the watch record, sign-off), since a sign-in is often masked or
+ * done before recording. A sign-in inside the flow ("Sign in to the PayPal sandbox", after checkout) is a real step.
+ */
+export function optionalSteps(reproduction) {
+  const out = new Set();
+  if (!Array.isArray(reproduction)) return out;
+  for (const x of reproduction) { if (!isText(x) || !SIGN_IN.test(stripStep(x))) break; out.add(x); }
+  return out;
+}
+/** The steps a video is held to: the reproduction's, its opening sign-in aside (optionalSteps). */
+export function listedSteps(reproduction) {
+  const optional = optionalSteps(reproduction);
+  return Array.isArray(reproduction) ? reproduction.filter((x) => isText(x) && !optional.has(x)) : [];
+}
 // An explicit action a user takes, as the first word of a clause: a step acts only when it says one. Anything else
 // (opening a page, looking, describing what is on screen: 'Payment summary on the same page: "Paid by PayPal"') observes.
 // Bare "check" is left out: "Check Checkout for no claim" looks; a checkbox is ticked.
@@ -115,41 +133,71 @@ const STOP = new Set('the a an and or then to on of in at with as for from by it
 const stem = (w) => w.replace(/ies$/, 'y').replace(/(?<=[a-z]{3})(es|s)$/, '');
 export const stepWords = (t) => new Set(stripStep(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').split(' ').filter((w) => w.length > 2 && !STOP.has(w)).map(stem));
 
+// Words too generic to tell one outcome from another ("the order", "the app", "the screen"): the outcome a video ends on
+// names what the defect is about ("Paid by PayPal", "Payment Pending"), never only the page it is on.
+const GENERIC = new Set('order item basket checkout cart app screen shown display displayed appear appears dialog message text card row button field total test account user customer detail details result same again also still'.split(' ').map(stem));
+const need = (n) => Math.min(2, n);
 /**
- * The reproduction's steps (`listed`, sign-in aside) that no video step shows, matching in order: each is matched by
- * the first video step at or after the previous match that shares a word of what the step is about, and acts when the
- * step acts. So the actions come before the outcome, and a video that clicks its way to the result page through other
- * controls, or opens it and looks, leaves the reproduction's actions unmatched.
+ * The words that tell the reproduction's outcome (its last step, when it does not act) from any other screen: the
+ * step's words without generic ones, narrowed to those the defect's `actual` (the claim) also says, when it says any.
  */
-export function unmatchedSteps(steps, listed) {
-  return matchSteps(steps, listed).filter((m) => m.at < 0).map((m) => m.step);
+export function outcomeWords(listed, actual) {
+  const last = listed.at(-1);
+  if (!last || stepActs(last)) return undefined;
+  const own = [...stepWords(last)].filter((w) => !GENERIC.has(w));
+  const claimed = typeof actual === 'string' ? stepWords(actual) : new Set();
+  const narrowed = own.filter((w) => claimed.has(w));
+  const words = new Set(narrowed.length ? narrowed : own);
+  return words.size ? words : undefined;
 }
-function matchSteps(steps, listed) {
+// a step showing the outcome names two of its words (or its one word: a quoted message is long, and a caption names it
+// by its title), and looks, or is the caption of the action that brought it up
+const namesOutcome = (s, words) => [...stepWords(s.caption)].filter((w) => words.has(w)).length >= need(words.size);
+const showsOutcome = (s, words) => s.kind !== 'act' && namesOutcome(s, words);
+
+/**
+ * The reproduction's steps (`listed`) that no video step shows. Matching is in order and one to one: each step is
+ * matched by the next video step after the previous match that shares a word of what the step is about, and acts when
+ * the step acts, so one caption naming every action shows only the first of them. The outcome alone may be shown by
+ * the caption of the action just before it ("Tap Agree and Pay: PayPal says Something went wrong"). The outcome, the
+ * reproduction's last step, is matched only by a step naming what the defect is about (outcomeWords), never by a
+ * generic word ("the order total is shown").
+ */
+export function unmatchedSteps(steps, listed, actual) {
+  return matchSteps(steps, listed, actual).filter((m) => m.at < 0).map((m) => m.step);
+}
+function matchSteps(steps, listed, actual) {
   const out = [];
+  const outcome = outcomeWords(listed, actual);
   let j = 0;
-  for (const r of listed) {
+  let acted = -1;
+  listed.forEach((r, i) => {
     const words = stepWords(r);
-    if (!words.size) continue;
+    if (!words.size) return;
     const acts = stepActs(r);
-    let k = j;
-    while (k < steps.length && !(([...stepWords(steps[k].caption)].some((w) => words.has(w))) && (!acts || steps[k].kind === 'act'))) k += 1;
-    out.push({ step: r, acts, at: k === steps.length ? -1 : k });
-    if (k < steps.length) j = k;
-  }
+    const fits = (s, k) => (isOutcome ? (k === acted ? namesOutcome(s, outcome) : showsOutcome(s, outcome)) : [...stepWords(s.caption)].some((w) => words.has(w)) && (!acts || s.kind === 'act'));
+    const isOutcome = i === listed.length - 1 && outcome;
+    let k = isOutcome && acted >= 0 ? acted : j;
+    while (k < steps.length && !fits(steps[k], k)) k += 1;
+    const at = k === steps.length ? -1 : k;
+    out.push({ step: r, i, acts, at });
+    acted = acts && at >= 0 ? at : -1;
+    if (at >= 0) j = at + 1;
+  });
   return out;
 }
 
 /**
- * The reproduction's actions the video shows only after it first shows the outcome: the first video step that
- * observes and shares at least half the words of the reproduction's last step (when that step does not act).
+ * The reproduction's actions the video shows only after it first shows the outcome. A reproduction may show the
+ * outcome more than once (two attempts: act, outcome, act again, outcome again): only the actions it lists before its
+ * first showing of the outcome must come before the video's first showing of it.
  */
-export function actionsAfterOutcome(steps, listed) {
-  const last = listed.at(-1);
-  if (!last || stepActs(last)) return { at: -1, actions: [] };
-  const words = stepWords(last);
-  const need = Math.max(Math.min(2, words.size), Math.ceil(words.size / 2));
-  const at = steps.findIndex((s) => s.kind !== 'act' && [...stepWords(s.caption)].filter((w) => words.has(w)).length >= need);
-  return { at, actions: at < 0 ? [] : matchSteps(steps, listed).filter((m) => m.acts && m.at > at).map((m) => m.step) };
+export function actionsAfterOutcome(steps, listed, actual) {
+  const words = outcomeWords(listed, actual);
+  if (!words) return { at: -1, actions: [] };
+  const at = steps.findIndex((s) => showsOutcome(s, words));
+  const first = listed.findIndex((r) => !stepActs(r) && showsOutcome({ caption: r, kind: 'observe' }, words));
+  return { at, actions: at < 0 ? [] : matchSteps(steps, listed, actual).filter((m) => m.acts && m.at > at && m.i < first).map((m) => m.step) };
 }
 
 // a caption or closing card that says the outcome is not in the video ("the return to Checkout is not on camera")
@@ -164,9 +212,10 @@ export function outcomeProblem(steps, closing) {
 
 /**
  * Why `steps` ([{ caption, kind, failed?, worded?, outcome? }]) do not show the full flow, or undefined when they do.
- * Held to `reproduction`, the steps the video demonstrates as written (a defect's `steps`, a scenario's steps; a
- * sign-in aside, since it is off camera): every step is matched in order by a video step (unmatchedSteps), and the
- * video shows at least as many steps. A reproduction that only navigates and looks (a static-page defect) is shown by
+ * Held to `reproduction`, the steps the video demonstrates as written (a defect's `steps`, a scenario's steps; an
+ * opening sign-in aside, optionalSteps): every step is matched in order, one to one, by a video step (unmatchedSteps),
+ * the actions before the outcome (actionsAfterOutcome; a second attempt may follow it), and the video shows at least as
+ * many steps. A reproduction that only navigates and looks (a static-page defect) is shown by
  * that navigation. Without a reproduction only the video itself is judged: a recorded action that ends it, with no step
  * after it, is a trigger with no outcome. With `closing`, a video that says its outcome is not on camera is refused.
  */
@@ -174,12 +223,14 @@ export function flowProblem(steps, reproduction, closing) {
   if (!steps || !steps.length) return undefined;
   const short = (s) => `"${String(s.caption ?? s).split('\n')[0].slice(0, 100)}"`;
   const first = steps.findIndex((s, i) => i > 0 && s.kind === 'act');
-  const listed = Array.isArray(reproduction) ? reproduction.filter((x) => typeof x === 'string' && !SIGN_IN.test(stripStep(x))) : [];
-  const missing = unmatchedSteps(steps, listed);
+  const listed = listedSteps(reproduction);
+  const actual = typeof closing?.actual === 'string' ? closing.actual : undefined;
+  const missing = unmatchedSteps(steps, listed, actual);
+  const outcome = outcomeWords(listed, actual);
   let why; let late;
-  if (missing.length) why = `the video shows no step for these steps of the reproduction, in order: ${missing.map((r) => `${short(r)}${stepActs(r) ? ' (an action)' : ''}`).join(', ')}: each step appears, in order, and an action as an action, before the outcome`;
-  else if ((late = actionsAfterOutcome(steps, listed)).actions.length) why = `it shows the outcome (${short(steps[late.at])}) before the actions that lead to it: ${late.actions.map(short).join(', ')}`
-  else if (steps.length < listed.length) why = `it shows ${steps.length} step${steps.length > 1 ? 's' : ''}, but the reproduction lists ${listed.length} (sign-in aside): every step of the reproduction appears in its video, one caption each`;
+  if (missing.length) why = `the video shows no step for these steps of the reproduction, in order: ${missing.map((r) => `${short(r)}${stepActs(r) ? ' (an action)' : r === listed.at(-1) && outcome ? ` (the outcome, named by ${[...outcome].join(', ')})` : ''}`).join(', ')}: each step appears, in order, one video step each, an action as an action, before the outcome, and the outcome as the defect names it`;
+  else if ((late = actionsAfterOutcome(steps, listed, actual)).actions.length) why = `it shows the outcome (${short(steps[late.at])}) before the actions that lead to it: ${late.actions.map(short).join(', ')}`
+  else if (steps.length < listed.length) why = `it shows ${steps.length} step${steps.length > 1 ? 's' : ''}, but the reproduction lists ${listed.length} (its opening sign-in aside): every step of the reproduction appears in its video, one caption each`;
   else if (first > 0 && first === steps.length - 1 && !steps[first].failed && !steps[first].worded && !steps[first].outcome) why = `it ends on the step that triggers the outcome (${short(steps[first])}) and shows no step after it with the outcome`;
   if (why) return `the video does not show the full flow: ${why}. ${RULE_TEXT} (${FULL_FLOW_RULE})`;
   return outcomeProblem(steps, closing);
@@ -193,9 +244,9 @@ export function manifestFlowProblem(m, name = 'the manifest', reproduction) {
 
 /**
  * The steps a record lists, for --steps: a JSON array of strings, or an object whose `steps` is one (a reproducer's
- * defect-repro block, a scenario's steps). Throws with the reason when the file holds neither.
+ * defect-repro block, a scenario's steps), read with `read(file)` (readFileSync, utf8). Throws with the reason when the file holds neither.
  */
-export function readSteps(file, read = (f) => readFileSync(f, 'utf8')) {
+export function readSteps(file, read) {
   let v;
   try { v = JSON.parse(read(file)); } catch (e) { throw Object.assign(new Error(`--steps ${file}: ${e.message}`), { exit: 2 }); }
   const steps = Array.isArray(v) ? v : v?.steps;

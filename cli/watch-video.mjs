@@ -56,7 +56,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { manifestVerdictProblem, verdictLine } from './lib/verdict.mjs';
 import { burnedManifestProblem, subtitleTrackProblem } from './lib/burned.mjs';
-import { manifestFlowProblem, readSteps } from './lib/full-flow.mjs';
+import { manifestFlowProblem, optionalSteps, readSteps } from './lib/full-flow.mjs';
 
 const require = createRequire(import.meta.url);
 const USAGE = `achilles-watch <video.mp4> [--by <role>] [--force] [--steps <record.json>]
@@ -191,7 +191,8 @@ export function watchVideo(video, { by = 'author', force = false, ffmpeg = ffmpe
     // steps that show only the end state, not the full flow from a clean start (lib/full-flow.mjs)
     ...(caps.flowProblem ? { flowProblem: caps.flowProblem } : {}),
     // --steps: the watcher names, for each step, the frame that shows it (frame: its n), seen and a note
-    ...(steps ? { reproduction: steps.map((step) => ({ step, frame: null, seen: null, note: '' })) } : {}),
+    // an opening sign-in is optional on camera: its frame may stay null
+    ...(steps ? { reproduction: steps.map((step) => ({ step, frame: null, seen: null, note: '', ...(optionalSteps(steps).has(step) ? { optional: true } : {}) })) } : {}),
     // captions a reader's player does not draw: a subtitle track, or a manifest that does not show them burned in
     ...((caps && (subtitles || caps.burnProblem)) ? { burnProblems: [subtitleTrackProblem(subtitles, basename(video)), caps.burnProblem].filter(Boolean) } : {}),
     frames,
@@ -222,14 +223,19 @@ export function readsVerdictFirst(read, verdictWords) {
 }
 
 /** Checks a filled watch file. Returns a list of problems (empty: watched, every caption visible and matching). */
-export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f) : null) } = {}) {
+export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f) : null), readManifest = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null) } = {}) {
   const out = [];
   if (!watch || !Array.isArray(watch.frames) || !watch.frames.length) return ['no frames: run achilles-watch <video.mp4> first'];
   const now = fileHash(watch.video);
   if (!now) out.push(`${watch.video} is gone`);
   else if (now !== watch.videoSha256) out.push(`${watch.video} changed after its frames were taken: watch it again (achilles-watch --force)`);
   for (const p of watch.burnProblems ?? []) out.push(p);
-  if (watch.flowProblem) out.push(watch.flowProblem);
+  // the flow judged again, by the rule as it is now, from the manifest and the steps the record was taken with
+  const steps = Array.isArray(watch.reproduction) ? watch.reproduction.map((r) => r.step).filter((x) => typeof x === 'string') : undefined;
+  let manifest = null;
+  try { manifest = watch.captions ? readManifest(watch.captions) : null; } catch { manifest = null; }
+  const flow = manifest ? manifestFlowProblem(manifest, basename(watch.captions), steps?.length ? steps : undefined) : watch.flowProblem;
+  if (flow) out.push(flow);
   // the closing card states the run's verdict, first and largest: a card without one is no evidence (a frame taken
   // before this rule has no `kind`; its caption opens with "Expected:" when the card had no verdict line)
   const closings = watch.frames.filter((f) => f.kind === 'closing' || (!f.kind && /^Expected: /.test(String(f.caption))));
@@ -270,8 +276,11 @@ export function checkWatch(watch, { fileHash = (f) => (existsSync(f) ? sha256(f)
   }
   // --steps: each step of the reproduction (or scenario) mapped to the frame that shows it, in order
   let prev;
+  const optional = optionalSteps(steps);
   for (const r of Array.isArray(watch.reproduction) ? watch.reproduction : []) {
     const step = `reproduction step "${String(r.step).slice(0, 80)}"`;
+    // an opening sign-in (optionalSteps) need not be on camera; seen, it is checked like any step
+    if (optional.has(r.step) && r.seen !== true) continue;
     if (!Number.isInteger(r.frame) || !watch.frames.some((f) => f.n === r.frame)) { out.push(`${step}: no frame named (frame is not set to a frame's n): name the frame that shows it, or set seen false and say in note what the video shows instead`); continue; }
     if (r.seen !== true) out.push(`${step} is not shown (frame ${r.frame})${r.note ? `: ${r.note}` : ''}`);
     else if (!String(r.note ?? '').trim()) out.push(`${step}: note is empty: say what frame ${r.frame} shows of it`);
@@ -300,7 +309,7 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   }
   if (!pos[0]) { err(USAGE); return 2; }
   try {
-    const w = watchVideo(pos[0], { by: flagValue('--by') ?? 'author', force: argv.includes('--force'), ...(flagValue('--steps') ? { steps: readSteps(flagValue('--steps')) } : {}) });
+    const w = watchVideo(pos[0], { by: flagValue('--by') ?? 'author', force: argv.includes('--force'), ...(flagValue('--steps') ? { steps: readSteps(flagValue('--steps'), (f) => readFileSync(f, 'utf8')) } : {}) });
     out(`${w.frames.length} frames to watch (${w.source})\n  ${dirname(w.frames[0].frame)}\n  ${w.file}\nOpen each frame, fill its "seen", then: npx --no-install achilles-watch --check ${w.file}`);
     if (w.verdictProblem) err(`warning: ${w.verdictProblem}; --check will fail on it`);
     for (const p of w.burnProblems ?? []) err(`warning: ${p}; --check will fail on it`);

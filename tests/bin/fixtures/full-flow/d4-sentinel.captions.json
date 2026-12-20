@@ -1,0 +1,30 @@
+{
+  "title": "ABC-115 · [SENTINEL ABC-1-D4] PayPal: paying with a new PayPal, \"Remember my information\" on, places the order @known-defect",
+  "steps": [
+    {
+      "caption": "Step 1: Select PayPal on checkout and keep \"Remember my information\" ticked",
+      "atMs": 10000
+    },
+    {
+      "caption": "Step 2: Tap \"Pay with PayPal\": the PayPal sandbox opens",
+      "atMs": 15000
+    },
+    {
+      "caption": "Step 3: Sign in to PayPal sandbox (masked)",
+      "atMs": 20000
+    },
+    {
+      "caption": "Step 4: Tap \"Agree and Pay\": PayPal says \"Something went wrong\"",
+      "atMs": 25000
+    },
+    {
+      "caption": "Step 5: After the test: the app restarts and the basket is emptied (clean-up)",
+      "atMs": 30000
+    }
+  ],
+  "closing": {
+    "expected": "New PayPal, remembered: \"Agree and Pay\" is accepted; back in the app order tracking shows \"Thanks for your order\" and the order number.",
+    "actual": "D4: after \"Agree and Pay\" PayPal shows \"Something went wrong ... PayPal isn't available at this time.\"; no order is placed. The test.fail() sentinel failed as expected.",
+    "verdict": "reproduced"
+  }
+}

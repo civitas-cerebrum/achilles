@@ -146,7 +146,7 @@ export function engine(on: On, opts: { env?: Record<string, string>; files?: Rec
     const lint = e.argv.findIndex(a => a.endsWith('/cli/spec-lint.mjs'))
     if (lint >= 0) return { value: { exitCode: 0, stdout: JSON.stringify(cleanLint(e.argv.slice(lint + 1), e.init?.stdin)), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     // The plugin's own node scanners answer clean unless a test answers them first.
-    const clean = e.argv.some(a => a.endsWith('test-id-scan.js')) ? '{"untagged":[],"duplicates":[]}' : e.argv.some(a => a.endsWith('import-boundary-scan.js')) ? '{"scope":"tests","offenders":[]}' : e.argv.some(a => a.endsWith('validate.mjs')) ? '{"ok":true}' : e.argv.some(a => a.endsWith('archive-run.mjs')) ? '{"archived":false,"why":"no artefacts on disk"}' : undefined
+    const clean = e.argv.some(a => a.endsWith('test-id-scan.js')) ? '{"untagged":[],"duplicates":[]}' : e.argv.some(a => a.endsWith('import-boundary-scan.js')) ? '{"scope":"tests","offenders":[]}' : e.argv.some(a => a.endsWith('validate.mjs')) ? '{"ok":true}' : e.argv.some(a => a.endsWith('archive-run.mjs')) ? '{"archived":false,"why":"no artefacts on disk"}' : e.argv.some(a => a.endsWith('/cli/watch-video.mjs')) ? 'watched: clean' : undefined
     if (clean !== undefined) return { value: { exitCode: 0, stdout: clean, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     return { value: { exitCode: 127, stdout: '', stderr: `not mocked: ${e.argv.join(' ')}`, isStdoutTruncated: false, isStderrTruncated: false } }
   })

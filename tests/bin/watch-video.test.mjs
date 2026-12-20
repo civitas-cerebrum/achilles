@@ -359,3 +359,24 @@ test('--steps: the watch record maps each reproduction step to the frame that sh
   assert.match(order, /reproduction step "Tap Pay" is shown at frame 1, before the step before it \(frame 2\)/);
 });
 
+test('--steps: an opening sign-in is optional on camera in the watch record, a sign-in inside the flow is not (live 2, 2026-12-20)', () => {
+  const frames = [{ n: 1, atMs: 500, caption: 'Step 1: open checkout' }, { n: 2, atMs: 2000, caption: 'Step 2: sign in to the PayPal sandbox' }, { n: 3, atMs: 3500, caption: 'Step 3: tap Pay' }, { n: 4, atMs: 6000, caption: '✓ PASSED\nExpected: paid\nActual: paid', kind: 'closing', verdict: 'passed' }].map((f) => ({ ...f, seen: clean(f) }));
+  const base = { video: '/v.mp4', videoSha256: 'h', frames };
+  const opening = { step: 'Sign in with the test account', frame: 1, seen: false, note: 'signed in before the recording' };
+  const steps = [{ step: 'Open checkout', frame: 1, seen: true, note: 'checkout with the basket total' }, { step: 'Sign in to the PayPal sandbox', frame: 2, seen: true, note: 'PayPal sandbox login, email masked' }, { step: 'Tap Pay', frame: 3, seen: true, note: 'the Pay button pressed, spinner' }];
+  assert.deepEqual(checkWatch({ ...base, reproduction: [opening, ...steps] }, { fileHash: () => 'h' }), []);
+  assert.deepEqual(checkWatch({ ...base, reproduction: [{ ...opening, frame: null, seen: null, note: '' }, ...steps] }, { fileHash: () => 'h' }), []);
+  const inFlow = checkWatch({ ...base, reproduction: [opening, steps[0], { ...steps[1], frame: null, seen: null, note: '' }, steps[2]] }, { fileHash: () => 'h' }).join('\n');
+  assert.match(inFlow, /reproduction step "Sign in to the PayPal sandbox": no frame named/);
+});
+
+test('--check judges the flow again from the manifest and the record\'s steps: a flow problem written by an older rule does not stick', () => {
+  const frames = [{ n: 1, atMs: 500, caption: 'Step 1: open checkout' }, { n: 2, atMs: 3500, caption: 'Step 2: tap Pay: the order says Paid' }, { n: 3, atMs: 6000, caption: '✓ PASSED\nExpected: paid\nActual: paid', kind: 'closing', verdict: 'passed' }].map((f) => ({ ...f, seen: clean(f) }));
+  const reproduction = [{ step: 'Open checkout', frame: 1, seen: true, note: 'checkout with the basket total' }, { step: 'Tap Pay', frame: 2, seen: true, note: 'the Pay button pressed, Paid shown' }];
+  const manifest = { steps: [{ caption: 'Step 1: open checkout', atMs: 500 }, { caption: 'Step 2: tap Pay: the order says Paid', atMs: 3500 }], closing: { expected: 'paid', actual: 'paid', verdict: 'passed' } };
+  const stale = { video: '/v.mp4', videoSha256: 'h', captions: '/v.captions.json', frames, reproduction, flowProblem: 'v.captions.json: the video does not show the full flow: an older rule' };
+  assert.deepEqual(checkWatch(stale, { fileHash: () => 'h', readManifest: () => manifest }), []);
+  const endOnly = { ...manifest, steps: [{ caption: 'Step 1: the order says Paid', atMs: 500 }] };
+  assert.match(checkWatch(stale, { fileHash: () => 'h', readManifest: () => endOnly }).join('\n'), /v\.captions\.json: the video does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Open checkout", "Tap Pay" \(an action\)/);
+});
+

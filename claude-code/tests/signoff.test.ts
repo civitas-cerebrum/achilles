@@ -430,9 +430,14 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   const story = (steps: [string, string][]) => JSON.stringify({ steps: steps.map(([caption, action], i) => ({ n: i + 1, caption: `Step ${i + 1}: ${caption}`, action, atMs: i * 3000 })), video: {}, closing })
   const STEPS = ['Sign in as the test customer', 'Add the item to the basket and open checkout', 'Choose PayPal and pay', 'Cancel on the PayPal page', 'Open the order page']
   // the reproducer's watch record (achilles-watch --by reproducer --steps): each step (sign-in aside) on its frame, in order
-  const watched = (video: string, steps: string[], skip: string[] = []) => {
-    const listed = steps.filter(x => !/^sign in/i.test(x))
-    h.write(at(video.replace(/\.mp4$/, '.watch-reproducer.json')), JSON.stringify({ frames: listed.map((_, i) => ({ n: i + 2 })), reproduction: listed.filter(x => !skip.includes(x)).map((step, i) => ({ step, frame: i + 2, seen: true, note: `frame ${i + 2} shows it` })) }))
+  // as achilles-watch writes it: by the reproducer, for this video (its name and hash), frames inside the video and on
+  // disk; an opening sign-in is optional, so it is left with no frame
+  const watched = (video: string, steps: string[], skip: string[] = [], over: Record<string, unknown> = {}) => {
+    const base = video.replace(/\.mp4$/, '')
+    const frames = steps.map((_, i) => ({ n: i + 2, atMs: 1000 * (i + 2), frameAtMs: 1000 * (i + 2), caption: `Step ${i + 1}`, frame: at(`${base}.watch/reproducer/0${i + 2}.png`), kind: 'step' }))
+    for (const f of frames) h.write(f.frame, 'png')
+    const reproduction = steps.map((step, i) => (/^sign in/i.test(step) && i === 0 ? { step, frame: null, seen: null, note: '', optional: true } : { step, frame: skip.includes(step) ? null : i + 2, seen: skip.includes(step) ? null : true, note: skip.includes(step) ? '' : `frame ${i + 2} shows it` }))
+    h.write(at(`${base}.watch-reproducer.json`), JSON.stringify({ video: at(video), videoSha256: 'a'.repeat(64), by: 'reproducer', takenAt: '2026-12-20T00:00:00.000Z', size: { width: 1280, height: 720, durationMs: 60000 }, frames, reproduction, ...over }))
   }
 
   // the end state only: the order page opened by its address, then looked at
@@ -489,6 +494,51 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D40', steps: REAL, video: '.achilles/runs/x/repro/A2.mp4' }, 'repro-d40')
   expect(recorded('ABC-1-D40')).toBe(false)
   expect(last()).toContain('A2.mp4 does not show the full flow: the video shows no step for these steps of the reproduction, in order: "Pick a restaurant')
+
+  // the watch record is the watcher's, not a free-form file: one written by hand (no hash, no frame pictures), taken by
+  // another role, for another video, or whose frames fall outside the video, is refused; and so is one that fails
+  // achilles-watch --check (a note copied to every frame, the video changed since)
+  const forged = async (id: string, record: unknown, why: string) => {
+    h.write(at('D33.watch-reproducer.json'), JSON.stringify(record))
+    await reproduce($, h, orchestrator, { ...BUG, 'defect-id': id, steps: STEPS, video: '.achilles/runs/x/repro/D33.mp4' }, `repro-${id.toLowerCase()}`)
+    expect(recorded(id)).toBe(false)
+    expect(last()).toContain(`its watch record D33.watch-reproducer.json was not written by achilles-watch for this video: ${why}`)
+  }
+  const listed = STEPS.slice(1)
+  await forged('ABC-1-D41', { frames: listed.map((_, i) => ({ n: i + 2 })), reproduction: listed.map((step, i) => ({ step, frame: i + 2, seen: true, note: `frame ${i + 2} shows it` })) }, 'it was not taken by the reproducer (by: null)')
+  watched('D33.mp4', STEPS, [], { by: 'author' })
+  await forged('ABC-1-D42', JSON.parse(h.files.get(at('D33.watch-reproducer.json'))!), 'it was not taken by the reproducer (by: "author")')
+  watched('D33.mp4', STEPS, [], { video: at('other.mp4') })
+  await forged('ABC-1-D43', JSON.parse(h.files.get(at('D33.watch-reproducer.json'))!), 'it names another video')
+  watched('D33.mp4', STEPS, [], { size: { durationMs: 3000 } })
+  await forged('ABC-1-D44', JSON.parse(h.files.get(at('D33.watch-reproducer.json'))!), 'frame 4 is not a frame of the video (its time 4000 is not inside its 3000 ms)')
+  watched('D33.mp4', STEPS)
+  h.remove(at('D33.watch/reproducer/03.png'))
+  await forged('ABC-1-D45', JSON.parse(h.files.get(at('D33.watch-reproducer.json'))!), "frame 3's picture 03.png is not on disk")
+  watched('D33.mp4', STEPS)
+  h.procs.push(argv => (argv.some(a => a.endsWith('/cli/watch-video.mjs')) && argv.includes('--check') ? { exitCode: 1, stderr: "D33.watch-reproducer.json: not watched clean\n  - frame 3 (3000 ms, \"Step 2\"): seen.note is the same as frame 2's (\"seen\"): say what this frame shows" } : undefined))
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D46', steps: STEPS, video: '.achilles/runs/x/repro/D33.mp4' }, 'repro-d46')
+  expect(recorded('ABC-1-D46')).toBe(false)
+  expect(last()).toContain('its watch record D33.watch-reproducer.json does not pass achilles-watch --check: frame 3 (3000 ms, "Step 2"): seen.note is the same as frame 2\'s ("seen"): say what this frame shows')
+  h.procs.pop()
+
+  // live 2 (2026-12-20): the outcome shown twice, once per attempt, is recorded; an in-flow sign-in is a step
+  const TWICE = ['Open Checkout with PayPal as the payment method', 'Tap "Pay with PayPal": the PayPal sign-in page opens', 'Press Android back without signing in', 'See "Payment Pending" on Checkout', 'Tap "Pay with PayPal" again and close the PayPal tab with its X', 'See the same "Payment Pending" dialog again']
+  h.write(at('D47.captioned.mp4'), 'mp4')
+  h.write(at('D47.captions.json'), JSON.stringify({ checks: { captionsBurned: true }, cues: ['Step 1: Checkout shows PayPal as payment method', 'Step 2: Tap "Pay with PayPal": the PayPal sign-in page opens', 'Step 3: Press Android back without signing in', 'Step 4: Back on Checkout: "Payment Pending - Your payment might have been processed"', 'Step 5: Answer the dialog, then tap "Pay with PayPal" again', 'Step 6: Close the PayPal tab with its X', 'Step 7: The same "Payment Pending" dialog appears again'].map(text => ({ kind: 'step', text })), closing: { expected: 'no payment claim', actual: 'Both times "Payment Pending - Your payment might have been processed"', verdict: 'reproduced' } }))
+  watched('D47.captioned.mp4', TWICE)
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D47', steps: TWICE, video: '.achilles/runs/x/repro/D47.captioned.mp4' }, 'repro-d47')
+  expect(recorded('ABC-1-D47')).toBe(true)
+  const SANDBOX = ['Select PayPal on checkout', 'Tap "Pay with PayPal": the PayPal sandbox opens', 'Sign in to the PayPal sandbox', 'Tap "Agree and Pay"', 'See PayPal\'s "Something went wrong" page']
+  h.write(at('D48.captioned.mp4'), 'mp4')
+  h.write(at('D48.captions.json'), JSON.stringify({ checks: { captionsBurned: true }, cues: ['Step 1: Select PayPal on checkout', 'Step 2: Tap "Pay with PayPal": the PayPal sandbox opens', 'Step 3: Sign in to PayPal sandbox (masked)', 'Step 4: Tap "Agree and Pay": PayPal says "Something went wrong"', 'Step 5: After the test: the app restarts (clean-up)'].map(text => ({ kind: 'step', text })), closing: { expected: 'the order is placed', actual: 'PayPal shows "Something went wrong"', verdict: 'reproduced' } }))
+  watched('D48.captioned.mp4', SANDBOX, ['Sign in to the PayPal sandbox'])
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D48', steps: SANDBOX, video: '.achilles/runs/x/repro/D48.captioned.mp4' }, 'repro-d48')
+  expect(recorded('ABC-1-D48')).toBe(false)
+  expect(last()).toContain('does not show these reproduction steps on a frame, in order: "Sign in to the PayPal sandbox"')
+  watched('D48.captioned.mp4', SANDBOX)
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D49', steps: SANDBOX, video: '.achilles/runs/x/repro/D48.captioned.mp4' }, 'repro-d49')
+  expect(recorded('ABC-1-D49')).toBe(true)
 
   // a step that needs several actions repeats its caption: one step, and it acts
   const pay = 'Step 2: choose PayPal and pay'

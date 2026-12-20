@@ -64,7 +64,9 @@ with what is missing. Do not fill the gap from the suite.
    `closing.verdict`, `decoded: true`), run `npx --no-install achilles-video --verify <run dir>/<defect-id>.mp4`, then watch it:
    `npx --no-install achilles-watch <run dir>/<defect-id>.mp4 --by reproducer --steps <your defect-repro block as JSON>`,
    open every frame, fill its `seen` (each note in words of its own), name for each step the frame that shows it
-   and run `--check` (evidence-video.md §"Watching a video"). A video whose watch fails is not cited.
+   and run `--check` (evidence-video.md §"Watching a video"). A video whose watch fails is not cited. Keep the
+   record achilles-watch wrote, beside the video, with its frames: sign-off takes no record written by hand. An
+   opening sign-in needs no frame; a sign-in inside the flow does.
    Without the player, record with `playwright-cli` at 1920x1080, logging in first, outside the
    recording, and encode the `.webm` to H.264 MP4 before you cite it (`ffmpeg -i <in>.webm -c:v libx264
    -crf 18 -pix_fmt yuv420p -movflags +faststart <defect-id>.mp4`, then `--verify`). Then:

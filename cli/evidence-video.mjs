@@ -560,7 +560,7 @@ if (isMain) {
     if (errors.length > 0) fail(`${file} does not validate:\n${errors.map(e => `  - ${e}`).join('\n')}`);
     // valid, but evidence only when its steps show the full flow, not only the end state (lib/full-flow.mjs)
     let steps;
-    try { steps = args.includes('--steps') ? readSteps(args[args.indexOf('--steps') + 1]) : undefined; } catch (e) { fail(e.message); }
+    try { steps = args.includes('--steps') ? readSteps(args[args.indexOf('--steps') + 1], (f) => readFileSync(f, 'utf8')) : undefined; } catch (e) { fail(e.message); }
     const flow = flowProblem(storyboardFlowSteps(board), steps, board.closing);
     if (flow) fail(`${file}: valid storyboard, ${board.steps.length} steps, but not evidence:\n  - ${flow}`, 1);
     process.stdout.write(`${file}: valid storyboard, ${board.steps.length} steps\n`);

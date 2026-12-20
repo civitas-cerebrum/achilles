@@ -657,7 +657,7 @@ export function main(argv, { out = (s) => process.stdout.write(`${s}\n`), err = 
   const font = flagValue('--font');
   const pos = argv.filter((a, i) => !a.startsWith('--') && argv[i - 1] !== '--out' && argv[i - 1] !== '--font' && argv[i - 1] !== '--steps');
   let steps;
-  try { steps = flagValue('--steps') ? readSteps(flagValue('--steps')) : undefined; } catch (e) { err(e.message); return 2; }
+  try { steps = flagValue('--steps') ? readSteps(flagValue('--steps'), (f) => readFileSync(f, 'utf8')) : undefined; } catch (e) { err(e.message); return 2; }
   const check = argv.includes('--check');
   const capFile = check ? pos[0] : pos[1];
   if (!capFile || (!check && !pos[0])) { err(USAGE); return 2; }

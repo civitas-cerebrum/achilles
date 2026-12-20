@@ -116,7 +116,9 @@ claiming "Paid by PayPal" (owner review, 2026-12-19). The rule applies to web an
 
 - **A clean start.** The first step is where a user starts the flow: the app launched or the site's entry point
   opened, signed in as needed. The login stays off camera (`auth`, or the device fixture's setup), so the first
-  screen after it is the start.
+  screen after it is the start. A sign-in that opens the steps (the account under test) is optional on camera
+  everywhere: the video, the watch record and sign-off. A sign-in inside the flow ("Sign in to the PayPal sandbox",
+  after checkout) is a step like any other.
 - **Every step, then the outcome.** Every step of the reproduction or the scenario appears in order, one caption each
   (§"The quality bar"), and the last steps show the result. A page a user reaches by acting (an order page after
   checkout) is reached by those actions, never by a deep link. A page a user reaches by navigating is reached that way:
@@ -135,11 +137,16 @@ What checks it, from the steps each tool records.
   observes: opening a page, looking, and describing what is on screen ('Payment summary on the same page: "Paid by
   PayPal"'). A step whose actions repeat its caption is one step, and it acts when any of them does.
 - **Against the reproduction's steps** (the sign-off hook, from the defect's `steps`; any tool given
-  `--steps <record.json>`, a JSON array of the steps or an object with `steps`): each step (a sign-in aside) is
-  matched, in order, by a video step about the same thing (they share a word of what the step is about: "basket",
-  "checkout", "PayPal", "cancel") that acts where the step acts. The unmatched steps are named. The reproduction's
-  actions come before the first video step showing its outcome. So a video padded with more captions of the result,
-  or one that clicks its way to the result page through other controls, is refused.
+  `--steps <record.json>`, a JSON array of the steps or an object with `steps`): each step (an opening sign-in
+  aside) is matched, in order and one to one, by the next video step about the same thing (they share a word of what
+  the step is about: "basket", "checkout", "PayPal", "cancel") that acts where the step acts. One caption naming every
+  action shows only the first. The outcome, the last step, is matched only by a step naming what the defect is about:
+  two of the outcome step's words that the defect's `actual` also says ("Paid", "PayPal"), never a generic word
+  ("order", "app", "screen", "total"). It may be the caption of the action just before it ("Tap Agree and Pay: PayPal
+  says Something went wrong"). The unmatched steps are named. The actions the reproduction lists before it first shows
+  the outcome come before the video first shows it; a reproduction tried twice (act, outcome, act again, outcome
+  again) is shown attempt by attempt. So a video padded with more captions of the result, one that shows the result
+  first, or one that clicks its way to the result page through other controls, is refused.
 - **The outcome on camera.** A video whose last caption or closing card says the outcome is not on camera ("the return
   to Checkout is not on camera", "the recording cuts to the home screen") is refused, a pass video as much as a
   defect's.
@@ -152,7 +159,16 @@ confirmation whose video fails, or that has no reproducer watch record mapping e
 (`achilles-watch <video> --by reproducer --steps <record.json>`: §"Watching a video"), and notes a bundle's evidence
 video that fails.
 
-What no tool can check: that the record's steps are the defect's steps. A record reworded as navigation only ("open
+The watch record is the real gate; the text matching is a safety net. Sign-off takes only a record achilles-watch
+wrote for this video: by the reproducer, naming this video and its hash, its frames inside the video's length and their
+pictures on disk, and passing `achilles-watch --check` (the video unchanged since, a note of its own on every frame, the
+flow judged again by the rule as it is now). A file written by hand, marking every step "seen", is refused. What the
+frames show is still the reproducer's word: the reviewer watches them.
+
+What no tool can check from the words: clicks on the result page whose captions echo the reproduction's words ("click
+the payment method row: PayPal", "click the Order and pay help icon") match its actions. Only the watch record catches
+them: the frame named for "choose PayPal at checkout" shows the order page, not checkout. Nor that the record's steps
+are the defect's steps. A record reworded as navigation only ("open
 the shop", "go to checkout with PayPal", "open PayPal", ...) is matched by navigation captions. The reviewer
 (`probe-visual`) compares the record's steps with the ticket or the claim, word for word where it acts, and finds the
 video wanting when the record has dropped or softened an action.
