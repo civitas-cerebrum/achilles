@@ -74,3 +74,39 @@ jobs:
       - name: 📦  Tarball contents
         if: ${{ !cancelled() && steps.install.conclusion == 'success' && matrix.os == 'ubuntu-latest' && matrix.node == '24' }}
         run: node scripts/check-pack.mjs
+
+  # The matrix above installs no ffmpeg and no Chromium, so it skips the tests that need them (videos, captions, seeded live
+  # runs). This job installs both and fails when any test is skipped, so none of them goes unrun unnoticed.
+  tools:
+    name: tests with ffmpeg and Chromium, none skipped
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 🗂️  Checkout
+        uses: actions/checkout@v4
+
+      - name: ⚙️  Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: 🧩  Install dependencies
+        run: npm ci --ignore-scripts
+
+      # the two downloads --ignore-scripts leaves out, from the versions the lockfile pins
+      - name: 🎬  ffmpeg (ffmpeg-static)
+        run: |
+          node node_modules/ffmpeg-static/install.js
+          "$(node -p "require('ffmpeg-static')")" -hide_banner -filters | grep ' subtitles '
+
+      - name: 🌐  Chromium
+        run: npx playwright install --with-deps chromium
+
+      # bash with pipefail: a failing test fails the step, not only the check after it
+      - name: 🛠️  CLI and install tests
+        shell: bash
+        run: npm run test:bin 2>&1 | tee "$RUNNER_TEMP/test-bin.log"
+
+      - name: 🚫  No test skipped
+        if: ${{ !cancelled() }}
+        run: node scripts/check-no-skipped.mjs "$RUNNER_TEMP/test-bin.log"

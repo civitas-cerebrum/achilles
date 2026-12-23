@@ -148,7 +148,8 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
   const d = mkdtempSync(join(tmpdir(), 'ev-live-'))
   const board = {
     name: 'NAME-CLASH-demo', title: 'Demo: the save fails on a duplicate name', baseURL: `http://127.0.0.1:${server.address().port}`,
-    pace: { actionMs: 50, captionMs: 200, evidenceMs: 400, closingMs: 300 },
+    // every wait short, the reading time per word and the settling too: at their defaults this storyboard waits 86 s
+    pace: { actionMs: 50, captionMs: 200, wordMs: 20, settleMs: 100, evidenceMs: 400, closingMs: 300 },
     auth: { steps: [{ goto: '/' }, { click: { text: 'Remind me later' }, optional: true, timeoutMs: 300 }] },
     capture: [{ id: 'save', url: '/api/save', method: 'POST' }],
     steps: [
@@ -158,10 +159,10 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
       { caption: 'Click Create template', click: { role: 'button', name: 'Create template' } },
       { caption: 'Wait for the save to answer', waitFor: { capture: 'save' } },
       { caption: 'The error names the duplicate', expect: { text: 'already exists' } },
-      { caption: 'A message that is not there', expect: { text: 'Template saved' } },
+      { caption: 'A message that is not there', expect: { text: 'Template saved' }, timeoutMs: 1000 },
       { caption: 'No "Not found" text on the page', expect: { notText: 'Not found' } },
       { caption: 'The button reads Create template', expect: { target: { role: 'button', name: 'Create template' }, text: 'Create template' } },
-      { caption: 'The button reads something it does not', expect: { target: { role: 'button', name: 'Create template' }, text: 'Delete everything' } },
+      { caption: 'The button reads something it does not', expect: { target: { role: 'button', name: 'Create template' }, text: 'Delete everything' }, timeoutMs: 1000 },
       { caption: 'Click Download to save the file', download: { click: { text: 'Download' }, as: 'file.txt' } },
       { caption: 'An optional dialog that never appears', click: { text: 'Dismiss' }, optional: true, timeoutMs: 300 },
     ],
@@ -225,7 +226,7 @@ test('a routes module sets up the recorded context: its notice is on the title c
 `)
   const board = {
     name: 'ROUTES-demo', title: 'Demo: a stand-in answers the save', baseURL: `http://127.0.0.1:${server.address().port}`, routes: './routes.mjs',
-    pace: { actionMs: 50, captionMs: 200, evidenceMs: 300, closingMs: 300 },
+    pace: { actionMs: 50, captionMs: 200, wordMs: 20, settleMs: 100, evidenceMs: 300, closingMs: 300 },
     capture: [{ id: 'save', url: '/api/save', method: 'POST' }],
     steps: [
       { caption: 'Open the templates page', goto: '/' },
