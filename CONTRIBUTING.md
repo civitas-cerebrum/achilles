@@ -50,7 +50,7 @@ Two rules for every release of Achilles. People keep them by hand; Claude Code e
 
 The guard protects against an agent that releases without thinking, not against one that hides it on purpose. Known limits, accepted for that reason (the list in the hook's header is the full one):
 
-- **Passes:** release text saved to a file that a later command or a hook manager runs; a script or make target that releases under a name that does not say so; a tag pushed by a name that looks like a branch.
+- **Passes:** release text saved to a file that a later command or a hook manager runs; a script or make target that releases under a name that does not say so; release tools, make targets and script files named inside a saved text, and a release call written as separate arguments in python or node; a variable command with unknown options before its release words; a branch variable whose assignment did not run while the environment already holds a tag under that name; a tag pushed by a name that looks like a branch.
 - **Asks without need:** a branch pushed from a variable set in an earlier command (push `HEAD` or `"refs/heads/$BRANCH"` instead); `npm run "$S"` with a name the line does not show; a release call spelled out in a script or data text for another program; a mention of release words inside `case`, `find -exec`, `node -e` or `python -c`, or beside `exec`, `eval`, an alias or a function.
 
 A change to the guard needs a payload in `.claude/hooks/release-guard.payloads.json` that shows it.
