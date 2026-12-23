@@ -226,7 +226,7 @@ const WEB_BASELINE = { result: 'not-reproduced', origin: 'introduced', method: '
 /** Where else the defect happens: a web-only product checks no other platform. */
 const SINGLE = { platforms: ['web'], own: 'web', source: 'tests/e2e/docs/app-context.md: a web application, no native clients' }
 /** The product returned it, and account, data and environment cannot explain it. */
-const HONEST = { 'failing-party': 'product', 'other-causes': { account: { result: 'not-plausible', how: 'the blank is filled the same way for every account' }, 'test-data': { result: 'ruled-out', how: 'a second document shows it', tried: { with: 'a second document', attempts: 1, observed: 1 } }, environment: { result: 'not-plausible', how: 'the value is placed by the page itself' }, build: { result: 'not-plausible', how: 'the about page names the build under test' } } }
+const HONEST = { 'failing-party': 'product', 'other-causes': { account: { result: 'ruled-out', how: 'the response shows the blank filled before any account is read', 'shown-by': '.achilles/runs/x/repro/04.png' }, 'test-data': { result: 'ruled-out', how: 'a second document shows it', tried: { with: 'a second document', attempts: 1, observed: 1 } }, environment: { result: 'not-plausible', how: 'the value is placed by the page itself' }, build: { result: 'not-plausible', how: 'the about page names the build under test' } } }
 const BUG = { ...HONEST, 'cross-platform': SINGLE, ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4, 'identified-by': 'paragraph 3 shows the address in the birth-month blank' }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4', baseline: WEB_BASELINE }
 /** The run searches the tracker, as the duplicate check before a defect filing needs. */
 const searched = ($: EngineInterface, agentId: string) => $.tool.call({ tool: 'mcp__atlassian__searchJiraIssuesUsingJql', agentId, jql: 'parent = ABC-1 OR (issuetype in (Bug, Rework) AND text ~ "wrong blank")' } as never)
@@ -1319,9 +1319,16 @@ test('a record that contradicts itself is refused, and evidence it names for a r
     expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D3.json`)).toBe(false)
     expect(notes(session, orchestrator).at(-1)).toContain(says)
   }
-  await refused({ 'root-cause': [{ layer: 'partner', location: 'n/a', explanation: 'Most likely the sandbox account. Unconfirmed: no second sandbox account to test with.' }] }, 'its own text leaves it open')
+  const noAccount = { reproduction: { ...BUG.reproduction, account: 'none' }, steps: ['Open the document'], 'other-causes': { ...HONEST['other-causes'], account: { result: 'not-plausible', how: 'nobody signs in on this page' } } }
+  await refused({ ...noAccount, 'root-cause': [{ layer: 'partner', location: 'n/a', explanation: 'Most likely the sandbox account. Unconfirmed: no second sandbox account to test with.' }] }, 'its own text leaves it open')
   await refused({ 'failing-party': undefined }, 'failing-party')
   await refused({ 'other-causes': { ...HONEST['other-causes'], account: { result: 'ruled-out', how: 'the response shows the fault', 'shown-by': 'gone.json' } } }, 'gone.json does not exist')
+  // the product returned it, and only one account was tried
+  await refused({ 'other-causes': { ...HONEST['other-causes'], account: { result: 'not-plausible', how: 'only one account was tried' } } }, 'second account')
+  // a sentence where a file belongs: the note says what to write instead
+  const sentence = 'https://pr-1204.preview.test/version returned 4f2a9c1, equal to the head commit'
+  await refused({ 'other-causes': { ...HONEST['other-causes'], build: { result: 'ruled-out', how: 'the version page names the head', 'shown-by': sentence } } }, `other-causes.build.shown-by is not the path of a file: "${sentence}"`)
+  expect(notes(session, orchestrator).at(-1)).toContain('Save what it says to a file in your evidence folder and write only that path here')
 })
 
 test('a record from an earlier session is counted but not vouched for: a later clean pass neither replaces it nor makes it fileable', async ($, on) => {
@@ -1334,4 +1341,22 @@ test('a record from an earlier session is counted but not vouched for: a later c
   await reproduce($, h, orchestrator, { ...BUG, verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 } }, 'later')
   expect(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(old)
   expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 blank' }) as never)).deny).toContain('was not recorded by the adapter')
+})
+
+test('two reproducers of one defect finishing at once: every attempt is kept, and a bug is not turned into not-a-bug', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const attempts = (id: string) => JSON.parse(h.files.get(`${ATTEMPTS_DIR}/ABC-1/${id}.json`)!).dispatches as { outcome: string }[]
+  const recorded = (id: string) => JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/${id}.json`)!)
+  const rare = (attempts: number, observed: number) => ({ ...BUG, 'defect-id': 'ABC-1-D7', baseline: { ...WEB_BASELINE, attempts: 40 }, reproduction: { ...BUG.reproduction, attempts, observed } })
+  await Promise.all([reproduce($, h, orchestrator, rare(10, 1), 'crash-a'), reproduce($, h, orchestrator, rare(7, 2), 'crash-b')])
+  expect(attempts('ABC-1-D7').length).toBe(2)
+  expect(recorded('ABC-1-D7')['attempts-total']).toContain('3 of 17 on the change build')
+  const quiet = { ...BUG, verdict: 'not-a-bug', 'other-causes': {} }
+  await Promise.all([reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D8' }, 'a'), reproduce($, h, orchestrator, { ...quiet, 'defect-id': 'ABC-1-D8' }, 'b')])
+  expect(recorded('ABC-1-D8').verdict).toBe('bug')
+  await Promise.all([reproduce($, h, orchestrator, { ...quiet, 'defect-id': 'ABC-1-D9' }, 'c'), reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D9' }, 'd')])
+  expect(recorded('ABC-1-D9').verdict).toBe('bug')
+  expect(attempts('ABC-1-D9').length).toBe(2)
 })

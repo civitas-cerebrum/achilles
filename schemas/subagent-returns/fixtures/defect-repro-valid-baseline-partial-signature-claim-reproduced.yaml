@@ -77,8 +77,9 @@ cross-platform:
 failing-party: product
 other-causes:
   account:
-    result: not-plausible
-    how: the behaviour is the same for every account the brief names
+    result: ruled-out
+    how: a second account owner sees the same wrong value
+    tried: { with: E2E_OWNER_2_EMAIL, attempts: 1, observed: 1 }
   test-data:
     result: ruled-out
     how: a second set of data shows it too

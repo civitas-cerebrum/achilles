@@ -2,14 +2,17 @@
 // real records: a partner's refusal blamed on the product, a crash seen now and then, a missing label, dead code.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { parse } from 'yaml';
 import { addUp, countLine, judgeRecord, rowsOf, settle } from '../../cli/lib/defect-record.mjs';
 
 const ruled = (how) => ({ result: 'not-plausible', how });
 const CAUSES = {
-  account: ruled('the label is missing for every signed-in user, it is fixed in the template'),
+  account: { ...ruled('the label is missing for every signed-in user'), 'shown-by': 'evidence/template.txt' },
   'test-data': ruled('no stored data is read on this screen'),
   environment: ruled('the text comes from the bundle, not from a service'),
 };
+const NO_ACCOUNT = { ...CAUSES, account: ruled('nobody signs in on this page') };
 const build = (commit) => ({ 'change-build': { id: 'app', commit }, result: 'not-reproduced' });
 const bug = (over = {}) => ({
   handover: { role: 'reproducer', status: 'verdict-reached', 'next-action': 'record it' },
@@ -64,8 +67,8 @@ test('a cause is ruled out by seeing the defect without it, or by evidence; a re
   assert.match(account({ result: 'ruled-out' }), /tried or shown-by/);
   assert.match(account({ result: 'ruled-out', tried: { with: 'SHOPPER_B', attempts: 2, observed: 0 } }), /went away/);
   assert.match(account({ result: 'is-the-cause', tried: { with: 'SHOPPER_B', attempts: 2, observed: 0 } }), /not-a-bug/);
-  // a product fault that needs one kind of account: the product's own error is the evidence
-  assert.equal(account({ result: 'ruled-out', tried: { with: 'SHOPPER_B', attempts: 2, observed: 0 }, 'shown-by': 'trace.txt' }), '');
+  // a fault that needs one kind of account is shown with another account of that kind; a capture does not outweigh a try that says otherwise
+  assert.match(account({ result: 'ruled-out', tried: { with: 'SHOPPER_B', attempts: 2, observed: 0 }, 'shown-by': 'trace.txt' }), /went away/);
   assert.match(judgeRecord(bug({ reproduction: { attempts: 1, observed: 3 } })).gaps.join('\n'), /observed 3 of 1/);
   assert.match(judgeRecord(bug({ actual: 'The button is  named.' })).gaps.join('\n'), /expected and actual say the same/);
   assert.match(judgeRecord(bug({ reproduction: { attempts: 1, observed: 1, method: 'source' } })).gaps.join('\n'), /source alone/);
@@ -73,8 +76,11 @@ test('a cause is ruled out by seeing the defect without it, or by evidence; a re
   assert.deepEqual(judgeRecord(bug({ verdict: 'real-in-source', reproduction: { attempts: 1, observed: 1, method: 'source' } })).gaps, []);
 });
 
+/** Nobody signs in on this flow: the one way to say the account is not plausible without a try or a capture. */
+const signedOut = (over = {}) => bug({ reproduction: { attempts: 4, observed: 4, account: 'none' }, 'other-causes': NO_ACCOUNT, ...over });
+
 test('the text is held against the field of the same cause: a cause waved away while the prose calls it unconfirmed', () => {
-  const prose = (explanation, causes = CAUSES, over = {}) => judgeRecord(bug({ 'root-cause': [{ layer: 'x', location: 'y', explanation }], 'other-causes': causes, ...over })).gaps.join('\n');
+  const prose = (explanation, causes = NO_ACCOUNT, over = {}) => judgeRecord(signedOut({ 'root-cause': [{ layer: 'x', location: 'y', explanation }], 'other-causes': causes, ...over })).gaps.join('\n');
   for (const s of [
     REFUSED['root-cause'][0].explanation,
     'Unconfirmed: no second sandbox account to test with.',
@@ -82,7 +88,7 @@ test('the text is held against the field of the same cause: a cause waved away w
     'Likely the staging environment, not ruled out.',
     'We could not try another account.',
   ]) assert.match(prose(s), /its own text/, s);
-  assert.match(prose('fine', CAUSES, { handover: { status: 'verdict-reached', 'next-action': 'Confirm with a second shopper account that has no saved card.' } }), /its own text/);
+  assert.match(prose('fine', NO_ACCOUNT, { handover: { status: 'verdict-reached', 'next-action': 'Confirm with a second shopper account that has no saved card.' } }), /its own text/);
   // sound records: a doubt about the code, an account named as the actor, a cause the text rules out, a cause tried
   for (const s of [
     'An overlay added to the window is a likely source; unconfirmed.',
@@ -95,6 +101,103 @@ test('the text is held against the field of the same cause: a cause waved away w
   ]) assert.equal(prose(s), '', s);
   const tried = { ...CAUSES, account: { result: 'ruled-out', how: 'a second shopper shows it too', tried: { with: 'SHOPPER_B', attempts: 2, observed: 2 } } };
   assert.equal(prose('Likely the sandbox account at first sight.', tried), '');
+});
+
+// ── the account, whoever failed ──
+
+const accountGaps = (account, over = {}) => judgeRecord(bug({ 'other-causes': { ...CAUSES, account }, ...over })).gaps.filter((g) => g.includes('other-causes.account'));
+
+test('whoever failed, the account needs a second account or a capture; a sentence is neither', () => {
+  for (const party of ['product', 'outside-service']) for (const how of ['only one account was tried', 'works with another account 1/1', 'the behaviour is the same for every account']) {
+    const gaps = accountGaps(ruled(how), { 'failing-party': party, summary: `${how}.` });
+    assert.ok(gaps.length >= 1, `${party}: ${how}`);
+    // the refusal names every honest way out, the one without a second account included
+    assert.match(gaps[0], /second account/);
+    assert.match(gaps[0], /shown-by/);
+    assert.match(gaps[0], /blocked/);
+  }
+  const second = { with: 'SHOPPER_B', attempts: 2, observed: 1 };
+  assert.deepEqual(accountGaps({ result: 'ruled-out', how: 'a second shopper sees it too', tried: second }), []);
+  assert.deepEqual(accountGaps({ ...ruled('a second shopper sees it too'), tried: second }), []);
+  assert.deepEqual(accountGaps({ result: 'ruled-out', how: 'the response shows the fault', 'shown-by': 'evidence/response.json' }), []);
+});
+
+test('the same account again is not a second account', () => {
+  const again = (w, account = 'SHOPPER_A') => accountGaps({ result: 'ruled-out', how: 'tried again with an account', tried: { with: w, attempts: 1, observed: 1 } }, { reproduction: { attempts: 3, observed: 3, account } });
+  for (const w of ['SHOPPER_A', 'shopper_a', ' SHOPPER_A ']) assert.match(again(w).join('\n'), /same account/, w);
+  for (const w of ['SHOPPER_A_2', 'a new shopper instead of SHOPPER_A']) assert.deepEqual(again(w), [], w);
+});
+
+test('no second account: the defect is unconfirmed and says so, also when the record names no need', () => {
+  const r = settle(bug({ 'other-causes': { ...CAUSES, account: { result: 'not-tested', how: 'only one account was tried' } } }), 'r1', [], false);
+  assert.deepEqual(r, { outcome: 'unconfirmed', needs: ['account: a second account'] });
+});
+
+test('a flow nobody signs in to says so in reproduction.account, and the steps bear it out', () => {
+  const gaps = (account, steps = ['Open the shop without logging in', 'Click "Place order"'], over = {}) => accountGaps(ruled('nobody signs in, the page reads no session'), { reproduction: { attempts: 3, observed: 3, account }, steps, ...over });
+  for (const a of ['none', 'none (guest, not logged in)', 'none (signed out)', 'guest (no account)', 'none (guest order)', 'guest', 'Guest (no login)']) assert.deepEqual(gaps(a), [], a);
+  for (const steps of [
+    ['Open the shop, signed out.', 'Place order. Leave the pay page without logging in or paying.'],
+    ['Do not log in or pay on the pay page; open /paid in the same tab'],
+    ["Don't sign in. Open the basket"],
+    ['Open the sign-in page', 'Read the heading "Log in"'],
+    ['Log out', 'Open the basket as a guest'],
+    ['Click "Continue as guest" on the login page'],
+  ]) assert.deepEqual(gaps('none', steps), [], steps.join(' / '));
+  // not said, or an account named after all
+  for (const a of [undefined, '', 'SHOPPER_A', 'one account', 'none but SHOPPER_A', 'none (the test account)', 'guest account', 'the only account we have', 'not SHOPPER_B', 'not given']) assert.equal(gaps(a).length, 1, String(a));
+  // the steps sign somebody in, on the product or on a service it calls
+  for (const steps of [
+    ['Log in as the shopper', 'Open the basket'],
+    ['Open the shop and sign in', 'Open the basket'],
+    ['Open the shop, then log in with the test shopper'],
+    ['Open the basket', 'On the pay page, sign in to the wallet sandbox and approve'],
+    ['Fill in the form', 'Click "Log in"', 'Open the basket'],
+    ['Press the Sign in button'],
+    ['Open the basket while logged in as the shopper'],
+    ['Enter SHOPPER_EMAIL and submit'],
+    ['Open the shop without logging in', 'Log in'],
+    [],
+  ]) assert.match(gaps('none', steps).join('\n'), /steps/, steps.join(' / '));
+  // an earlier attempt that used one
+  assert.equal(gaps('none', undefined, { reproduction: { attempts: 3, observed: 3, account: 'none', earlier: [{ source: 'walk', report: 'walk.md', build: 'change', attempts: 1, observed: 1, account: 'SHOPPER_A' }] } }).length, 1);
+  assert.deepEqual(gaps('none', undefined, { reproduction: { attempts: 3, observed: 3, account: 'none', earlier: [{ source: 'walk', report: 'walk.md', build: 'change', attempts: 1, observed: 1, account: 'guest (no account)' }] } }), []);
+  // its own words speak of an account that was used
+  for (const how of ['only one account was tried', 'it works with another account 1/1', 'works with a second shopper account']) assert.equal(accountGaps(ruled(how), { reproduction: { attempts: 3, observed: 3, account: 'none' } }).length, 1, how);
+  assert.deepEqual(accountGaps(ruled('No account was used: every attempt was a guest. The account only sets the name. A logged-in shopper was not tried.'), { reproduction: { attempts: 3, observed: 3, account: 'none' } }), []);
+  // an outside service that refuses still needs a try or its answer
+  assert.ok(gaps('none', undefined, { 'failing-party': 'outside-service' }).length >= 1);
+});
+
+test('the schema fixtures and the shared check agree on the account', () => {
+  const dir = new URL('../../schemas/subagent-returns/fixtures/', import.meta.url);
+  const read = (f) => judgeRecord(parse(readFileSync(new URL(f, dir), 'utf8'))).gaps;
+  for (const f of readdirSync(dir).filter((n) => /^defect-repro-valid.*\.yaml$/.test(n))) assert.deepEqual(read(f), [], f);
+  for (const f of ['defect-repro-invalid-bug-account-waved-away.yaml', 'defect-repro-invalid-bug-second-account-works.yaml']) assert.match(read(f).join('\n'), /other-causes\.account/, f);
+});
+
+// ── what was tried is counted in numbers ──
+
+test('a try that did not show the defect, or whose numbers cannot be, is refused for every cause and whoever failed', () => {
+  const say = (k, tried, over = {}) => judgeRecord(bug({ 'other-causes': { ...CAUSES, [k]: { result: 'ruled-out', how: 'the same with another one', 'shown-by': 'evidence/a.txt', tried } }, ...over })).gaps.join('\n');
+  for (const party of ['product', 'outside-service']) for (const k of ['account', 'test-data', 'environment', 'build']) for (const result of ['ruled-out', 'not-plausible']) {
+    const at = (tried) => judgeRecord(bug({ 'failing-party': party, 'other-causes': { ...CAUSES, [k]: { result, how: 'the same with another one', 'shown-by': 'evidence/a.txt', tried } } })).gaps.join('\n');
+    assert.match(at({ with: 'B', attempts: 1, observed: 0 }), new RegExp(`other-causes\\.${k}.*went away`), `${party} ${k} ${result}`);
+    for (const t of [{ with: 'B', attempts: 1, observed: 5 }, { with: 'B', attempts: '2', observed: '2' }, { with: 'B', attempts: 2, observed: 'all' }, { with: 'B', attempts: 2 }, { with: 'B', attempts: 1.5, observed: 1 }, { with: 'B', attempts: 2, observed: -1 }, { with: 'B', attempts: 0, observed: 0 }, 'twice', null])
+      assert.match(at(t), new RegExp(`other-causes\\.${k}\\.tried`), `${party} ${k} ${JSON.stringify(t)}`);
+  }
+  // attempts on main belong in the baseline, and the refusal says so
+  assert.match(say('environment', { with: 'the main environment', attempts: 3, observed: 0 }), /baseline/);
+});
+
+test('numbers that cannot be do not withdraw a bug, and are not added up', () => {
+  for (const tried of [{ with: 'B', attempts: 2, observed: 'none' }, { with: 'B', attempts: 2 }, { with: 'B', attempts: 1, observed: 2 }]) {
+    const block = bug({ verdict: 'not-a-bug', 'other-causes': { account: { result: 'is-the-cause', how: 'only this shopper is refused', tried } } });
+    assert.match(judgeRecord(block).gaps.join('\n'), /other-causes\.account\.tried/, JSON.stringify(tried));
+    assert.equal(settle(block, 'r2', [entry('r1', 'bug', bug())], true).outcome, 'keep-bug', JSON.stringify(tried));
+    assert.equal(rowsOf(block, 'r2').some((x) => x.with), false, JSON.stringify(tried));
+  }
+  assert.deepEqual(judgeRecord(bug({ verdict: 'not-a-bug', 'other-causes': { account: { result: 'is-the-cause', how: 'only this shopper is refused', tried: { with: 'B', attempts: 2, observed: 0 } } } })).gaps, []);
 });
 
 // ── attempts added up ──
@@ -158,7 +261,7 @@ test('settle: blocked is never a verdict, whatever placeholder the record carrie
 });
 
 test('the text check speaks about one cause at a time, and only about a doubt in the cause', () => {
-  const says = (explanation, reason) => judgeRecord(bug({ 'root-cause': [{ layer: 'app', location: 'a.ts:1', explanation }], ...(reason ? { severity: { level: 'high', reason } } : {}) })).gaps;
+  const says = (explanation, reason) => judgeRecord(signedOut({ 'root-cause': [{ layer: 'app', location: 'a.ts:1', explanation }], ...(reason ? { severity: { level: 'high', reason } } : {}) })).gaps;
   const account = says('The link is refused. Confirm with a sandbox account that holds no gift card.');
   assert.equal(account.length, 1, account.join('\n'));
   assert.match(account[0], /other-causes\.account/);
