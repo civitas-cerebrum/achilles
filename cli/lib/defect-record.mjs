@@ -140,6 +140,29 @@ export function judgeRecord(block) {
   return { gaps, open };
 }
 
+// ── a bug with no video ──
+
+export const NOT_CAPTURED_BECAUSE = ['intermittent', 'state-gone', 'private-data'];
+/**
+ * What `video: not-captured` lacks. It is for a defect no recording can be asked for again, never a way past a refused
+ * video: some attempts did not show it (`intermittent`, read from the counts), its starting state cannot be made again
+ * (`state-gone`), or the flow cannot be filmed without a person's private data (`private-data`). A defect that showed on
+ * every attempt names which of the last two (`not-captured-because`).
+ */
+export function notCapturedGaps(block) {
+  if (str(block.video) !== 'not-captured') return [];
+  const out = [];
+  if (str(block['video-not-captured']).length < 12) out.push('a bug with video: not-captured and no video-not-captured reason (when it was seen without a recording, and how many recorded attempts did not show it)');
+  const rep = obj(block.reproduction);
+  const rows = [rep, ...(Array.isArray(rep.earlier) ? rep.earlier : []).map(obj).filter((e) => e.build !== 'main')];
+  const attempts = rows.reduce((n, r) => n + count(r.attempts), 0);
+  const observed = rows.reduce((n, r) => n + count(r.observed), 0);
+  const because = str(block['not-captured-because']);
+  if (because && !NOT_CAPTURED_BECAUSE.includes(because)) out.push(`not-captured-because "${because}" is not one of ${NOT_CAPTURED_BECAUSE.join(', ')}`);
+  else if (observed >= attempts && !['state-gone', 'private-data'].includes(because)) out.push(`a bug with video: not-captured that showed on every attempt (${observed} of ${attempts}): record it. A recording that did not show it is an attempt too, so count it; when the starting state cannot be made again, or the flow cannot be filmed without a person's private data, say so (not-captured-because: state-gone or private-data, and video-not-captured names the state or the data)`);
+  return out;
+}
+
 // ── several dispatches ──
 
 /** The live attempts one record reports: [{ source, build, commit, account?, with?, attempts, observed, report? }]. `with` marks a varied attempt. */
@@ -194,8 +217,9 @@ const cleanNeeded = (attempts, observed) => Math.ceil((3 * attempts) / observed)
 
 /**
  * What a new record comes to, given the dispatches before it and whether a confirmed bug is on record. An observation
- * forbids only a later "real only in the source"; `not-a-bug` stands when a varied attempt shows the cause. Blocked and
- * untested are never a verdict, and never replace one.
+ * forbids only a later "real only in the source"; `not-a-bug` stands when a varied attempt shows the cause. A
+ * `spec-ambiguity` over a confirmed bug keeps the bug and adds its question. Blocked and untested are never a verdict,
+ * and never replace one.
  */
 export function settle(block, by, history, heldBug) {
   const others = history.filter((h) => h.by !== by);
@@ -204,6 +228,7 @@ export function settle(block, by, history, heldBug) {
   if (isBlocked(block) || open.length > 0) return heldBug ? { outcome: 'keep-bug', why: 'this dispatch reached no verdict' } : { outcome: 'unconfirmed', needs: open.length ? open : [str(block['blocked-reason']) || 'the reproducer named nothing'] };
   const all = addUp([...others, { rows: rowsOf(block, by) }]);
   const claim = (t) => t.varied === '';
+  if (verdict === 'spec-ambiguity' && heldBug) return { outcome: 'keep-bug', why: 'a question about the written text does not withdraw a confirmed bug: it goes to the product owner beside the bug, and an answer that makes the behaviour intended is recorded as not-a-bug with intended-by' };
   if (verdict === 'real-in-source') {
     const commit = changeCommit(block);
     const seen = all.filter((t) => claim(t) && t.observed > 0);
@@ -234,6 +259,13 @@ export function settle(block, by, history, heldBug) {
 export const staleVerdict = (record) => (['not-a-bug', 'spec-ambiguity'].includes(str(obj(record).verdict)) ? str(obj(record).verdict) : undefined);
 
 // ── criteria the environment cannot reach ──
+
+/** Whether two experts name the same criterion: by its id when both open with one ("AC3", "AC-3 refund"), else word for word. */
+export function sameCriterion(a, b) {
+  const id = (t) => /^(ac|cr|req|tc|us)[\s_-]?(\d+(?:\.\d+)*[a-z]?)\b/i.exec(str(t))?.slice(1).join('').toLowerCase();
+  const x = id(a);
+  return x && id(b) ? x === id(b) : str(a).toLowerCase() === str(b).toLowerCase();
+}
 
 const MARKS = '^[ \\t]*(?:[-*+][ \\t]+)?(?:\\*\\*|__)?';
 /** `Unreachable: <criterion>: <reason>` and `Reachable: <criterion>` lines of an expert's return. */

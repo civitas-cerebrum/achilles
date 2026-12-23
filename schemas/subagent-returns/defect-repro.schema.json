@@ -257,7 +257,12 @@
                 },
                 "clean": {
                   "type": "boolean",
-                  "description": "local-build: git status --porcelain was empty before the build, and git rev-parse HEAD equalled main-commit."
+                  "description": "local-build: whether git status --porcelain was empty before the build, with git rev-parse HEAD equal to commit. false only for work not committed yet, with uncommitted."
+                },
+                "uncommitted": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "local-build with clean: false: the files git status --porcelain listed, the developer's uncommitted work on top of commit."
                 },
                 "artifact-zip-sha256": {
                   "type": "string",
@@ -306,10 +311,39 @@
                         "type": "string"
                       },
                       "clean": {
-                        "type": "boolean",
-                        "const": true
+                        "type": "boolean"
                       }
-                    }
+                    },
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "clean"
+                        ],
+                        "properties": {
+                          "clean": {
+                            "type": "boolean",
+                            "const": true
+                          }
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "clean",
+                          "uncommitted"
+                        ],
+                        "properties": {
+                          "clean": {
+                            "type": "boolean",
+                            "const": false
+                          },
+                          "uncommitted": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    ]
                   }
                 }
               ],
@@ -2026,19 +2060,21 @@
             "enum": [
               "web",
               "android",
-              "ios"
+              "ios",
+              "api"
             ]
           },
-          "description": "The product's client platforms."
+          "description": "The product's client platforms; with own: api, api as well, alone for a product with no client."
         },
         "own": {
           "type": "string",
           "enum": [
             "web",
             "android",
-            "ios"
+            "ios",
+            "api"
           ],
-          "description": "The platform the defect was found on."
+          "description": "The platform the defect was found on; api for a defect of the API itself."
         },
         "source": {
           "type": "string",
@@ -2901,7 +2937,16 @@
     "video-not-captured": {
       "type": "string",
       "minLength": 12,
-      "description": "Why video is not-captured: when the defect was seen without a recording, and how many recorded attempts did not show it."
+      "description": "Why video is not-captured: when the defect was seen without a recording, and how many recorded attempts did not show it; or the starting state that is gone, or the private data the flow shows."
+    },
+    "not-captured-because": {
+      "type": "string",
+      "enum": [
+        "intermittent",
+        "state-gone",
+        "private-data"
+      ],
+      "description": "With video: not-captured. intermittent: some attempts did not show the defect (read from the counts, so it may be left out). For a defect that showed on every attempt, one of the other two: state-gone, the starting state cannot be made again (a used invitation, a closed month); private-data, the flow cannot be filmed without a person's private data."
     },
     "intended-by": {
       "type": "string",

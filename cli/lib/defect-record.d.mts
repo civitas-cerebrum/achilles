@@ -9,9 +9,12 @@ export declare const CAUSE_RESULTS: string[]
 export declare const FAILING_PARTIES: string[]
 export declare function isBlocked(block: Block): boolean
 export declare function judgeRecord(block: Block): { gaps: string[]; open: string[] }
+export declare const NOT_CAPTURED_BECAUSE: string[]
+export declare function notCapturedGaps(block: Block): string[]
 export declare function rowsOf(block: Block, by: string): AttemptRow[]
 export declare function addUp(history: { rows?: AttemptRow[] }[]): AttemptTotal[]
 export declare function countLine(totals: AttemptTotal[]): string
 export declare function settle(block: Block, by: string, history: Dispatch[], heldBug: boolean): Settled
 export declare function staleVerdict(record: unknown): string | undefined
+export declare function sameCriterion(a: string, b: string): boolean
 export declare function reachLines(text: string): { unreachable: { criterion: string; reason: string }[]; reachable: string[] }

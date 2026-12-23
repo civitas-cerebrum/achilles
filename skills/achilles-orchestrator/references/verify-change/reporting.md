@@ -36,7 +36,7 @@ Report defects the diff review found even when every AC passes: they are the val
 
 Never silently upgrade a defect into an AC failure, or silently drop one because the ACs passed.
 
-The defect list is the `bug` verdicts of [`defect-audit.md`](phase-7a-defect-confirmation.md) and nothing else. `real-in-source` findings are listed apart as code findings, `spec-ambiguity` verdicts as questions for the product owner; unconfirmed defects by id as `unconfirmed, needs <what>`; `not-a-bug` verdicts are not reported as defects at all.
+The defect list is the `bug` verdicts of [`defect-audit.md`](phase-7a-defect-confirmation.md) and nothing else. `real-in-source` findings are listed apart as code findings, `spec-ambiguity` verdicts as questions for the product owner; unconfirmed defects by id as `unconfirmed, needs <what>`, above the passes when they lose data, money or access, and the verdict is then pass-with-caveats at best, never "ready to merge" without that caveat; `not-a-bug` verdicts are not reported as defects at all.
 
 Each defect is placed by its origin, the baseline on the main build ([`../baseline-reproduction.md`](../baseline-reproduction.md)):
 

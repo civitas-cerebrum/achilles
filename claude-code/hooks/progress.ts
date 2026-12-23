@@ -3,7 +3,7 @@ import type { EngineInterface, On } from 'claude-code'
 import type { AchillesRun, AchillesStage } from '../types'
 import { ENDED, currentStage, editRun, expertLabel, firstLine, isDisabled, placeFile, readJson, readRuns, readText, slugOf, stageLine, under, who, type Who } from './context'
 import { ONBOARDING, PERF, PLATFORM, type Ledger } from './ledger'
-import { reachLines } from '../../cli/lib/defect-record.mjs'
+import { reachLines, sameCriterion } from '../../cli/lib/defect-record.mjs'
 
 // Progress, part of hook 8 (reporting): after the fact, never refusing. A run's stages are read
 // from the pipeline ledger it writes (the onboarding, perf or platform phases), else from the `plan` in its
@@ -123,14 +123,13 @@ async function recordReach($: EngineInterface, w: Who, answer: string) {
   const report = w.expert!.report ? await readText($, under(await $.session.cwd(), w.expert!.report)) : undefined
   const { unreachable, reachable } = reachLines(`${answer}\n${report ?? ''}`)
   if (unreachable.length === 0 && reachable.length === 0) return
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
   const by = slugOf(w.expert!.brief ?? w.expert!.report) ?? w.expert!.role
   const at = await $.clock.now()
   const found: { criterion: string; reason: string; by: string; at: number }[] = []
   const runs = await editRun($, w.run.id, r => {
-    const kept = (r.blocked ?? []).filter(b => !reachable.some(c => same(c, b.criterion)))
+    const kept = (r.blocked ?? []).filter(b => !reachable.some(c => sameCriterion(c, b.criterion)))
     found.length = 0
-    for (const u of unreachable) if (![...kept, ...found].some(b => same(b.criterion, u.criterion))) found.push({ ...u, by, at })
+    for (const u of unreachable) if (![...kept, ...found].some(b => sameCriterion(b.criterion, u.criterion))) found.push({ ...u, by, at })
     return { ...r, blocked: [...kept, ...found] }
   })
   const run = runs.find(r => r.id === w.run.id)

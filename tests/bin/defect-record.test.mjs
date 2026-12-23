@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { parse } from 'yaml';
-import { addUp, countLine, judgeRecord, rowsOf, settle } from '../../cli/lib/defect-record.mjs';
+import { addUp, countLine, judgeRecord, notCapturedGaps, reachLines, rowsOf, sameCriterion, settle } from '../../cli/lib/defect-record.mjs';
 
 const ruled = (how) => ({ result: 'not-plausible', how });
 const CAUSES = {
@@ -294,4 +294,39 @@ test('attempts on a change build nobody named are not counted for a build that w
   const line = countLine(addUp([{ by: 'first', rows: rowsOf(bug(), 'first') }, { by: 'later', rows: rowsOf(later, 'later') }]));
   assert.match(line, /4 of 4 on the change build \(aaaaaaa\): first 4\/4/);
   assert.match(line, /1 of 3 on the change build \(commit not named\): later 1\/3/);
+});
+
+// Review of #170 (2026-12-23).
+test('settle: a spec-ambiguity after a confirmed bug keeps the bug; without one it is the verdict', () => {
+  const ask = bug({ verdict: 'spec-ambiguity', question: 'Does the label name the product or the action?' });
+  const s = settle(ask, 'r2', [entry('r1', 'bug', bug())], true);
+  assert.equal(s.outcome, 'keep-bug');
+  assert.match(s.why, /goes to the product owner beside the bug/);
+  assert.equal(settle(ask, 'r1', [], false).outcome, 'spec-ambiguity');
+  // the answer that makes the behaviour intended withdraws it
+  assert.equal(settle(bug({ verdict: 'not-a-bug', 'intended-by': 'the product owner, 23 December: the icon needs no name' }), 'r3', [entry('r1', 'bug', bug())], true).outcome, 'not-a-bug');
+});
+
+test('not-captured is for a defect no recording can be asked for again, never a way past a refused video', () => {
+  const v = (over) => notCapturedGaps(bug({ video: 'not-captured', 'video-not-captured': 'two recorded attempts did not show it', ...over }));
+  // some attempts did not show it: this dispatch's, or the walk's
+  assert.deepEqual(v({ reproduction: { attempts: 4, observed: 1 } }), []);
+  assert.deepEqual(v({ reproduction: { attempts: 1, observed: 1, earlier: [{ source: 'walk', report: 'w.md', build: 'change', attempts: 19, observed: 1 }] } }), []);
+  // shown every time: recorded, unless the start is gone or the flow shows a person's data
+  assert.match(v({}).join('\n'), /showed on every attempt \(4 of 4\): record it/);
+  assert.match(v({ 'not-captured-because': 'intermittent' }).join('\n'), /showed on every attempt/);
+  assert.deepEqual(v({ reproduction: { attempts: 1, observed: 1 }, 'not-captured-because': 'state-gone', 'video-not-captured': 'the invitation works once and is used' }), []);
+  assert.deepEqual(v({ 'not-captured-because': 'private-data', 'video-not-captured': 'the staff list shows real names and no made-up staff can be added' }), []);
+  // clean attempts on main say nothing about the change build
+  assert.match(v({ reproduction: { attempts: 3, observed: 3, earlier: [{ source: 'walk', report: 'w.md', build: 'main', attempts: 3, observed: 0 }] } }).join('\n'), /every attempt \(3 of 3\)/);
+  assert.match(v({ 'not-captured-because': 'the video was refused' }).join('\n'), /is not one of intermittent, state-gone, private-data/);
+  assert.match(v({ reproduction: { attempts: 4, observed: 1 }, 'video-not-captured': 'no' }).join('\n'), /no video-not-captured reason/);
+  assert.deepEqual(notCapturedGaps(bug({ video: 'a.mp4' })), []);
+});
+
+test('a criterion is the same one by its id, however the rest of the line is worded', () => {
+  for (const [a, b] of [['AC3', 'AC-3 refund'], ['ac 3', 'AC3'], ['The refund is shown', 'the refund is shown']]) assert.ok(sameCriterion(a, b), `${a} / ${b}`);
+  for (const [a, b] of [['AC3', 'AC30'], ['AC3', 'AC3.1'], ['AC3', 'AC4 refund'], ['The refund is shown', 'The refund is sent'], ['Top 3 items', 'Top 3 users']]) assert.ok(!sameCriterion(a, b), `${a} / ${b}`);
+  const { unreachable } = reachLines('Unreachable: AC3: the refund flag is off');
+  assert.ok(sameCriterion(unreachable[0].criterion, reachLines('Reachable: AC-3 refund').reachable[0]));
 });

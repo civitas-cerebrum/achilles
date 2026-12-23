@@ -27,7 +27,7 @@ import { basename } from './posix'
 import { consoleFinding, harFindings } from './secrets'
 import { commands, nestedCommand } from './shell'
 import { flowProblem as sharedFlowProblem, listedSteps, manifestFlowSteps, stepActs, type FlowStep } from '../../cli/lib/full-flow.mjs'
-import { CAUSES, addUp, countLine, isBlocked, judgeRecord, rowsOf, settle, type AttemptRow } from '../../cli/lib/defect-record.mjs'
+import { CAUSES, addUp, countLine, isBlocked, judgeRecord, notCapturedGaps, rowsOf, settle, type AttemptRow } from '../../cli/lib/defect-record.mjs'
 
 // Hook 3, sign-off: a ticket transition to a completed state and a non-draft `gh pr create|ready`
 // are the moments a verdict leaves the run. The adapter records the reviewers' sign-off receipt
@@ -220,7 +220,7 @@ type WatchRecord = {
 export async function watchRecordGap($: EngineInterface, mp4: string, shown: string, steps: unknown[]): Promise<string | undefined> {
   const file = mp4.replace(/\.mp4$/i, '.watch-reproducer.json')
   const name = basename(file)
-  const fix = `run npx --no-install achilles-watch ${shown} --by reproducer --steps <the defect-repro block as JSON>, name for each step the frame that shows it (frame, seen, note), then --check (${WATCH_RULE})`
+  const fix = `run npx --no-install achilles-watch ${shown} --by reproducer --steps <the file that holds the defect-repro block as JSON>, name for each step the frame that shows it (frame, seen, note), then --check (${WATCH_RULE})`
   const w = await readJson<WatchRecord>($, file)
   if (!w) return `the reproduction video ${shown} has no reproducer watch record (${name}) mapping each reproduction step to the frame that shows it: ${fix}`
   // written by achilles-watch for this video, not by hand
@@ -407,6 +407,22 @@ async function crossPlatformForSignoff($: EngineInterface, top: string, key: str
   return out
 }
 
+/** The ticket's defects whose last dispatch ended without a verdict and that have none on record, from this session or an earlier one. */
+async function unconfirmedOfTicket($: EngineInterface, top: string, key: string): Promise<{ id: string; needs: string }[]> {
+  const out: { id: string; needs: string }[] = []
+  for (const d of await listDir($, `${top}/${ATTEMPTS}`)) {
+    // the ticket itself, or the one a PR's branch is named after (feat-abc-1-toggle)
+    if (d.kind !== 'dir' || !names(key.toLowerCase(), d.name.toLowerCase())) continue
+    for (const e of await listDir($, `${top}/${ATTEMPTS}/${d.name}`)) {
+      if (!e.name.endsWith('.json')) continue
+      const id = e.name.slice(0, -'.json'.length)
+      const last = (await attemptsOf($, top, id)).dispatches.at(-1)
+      if (last?.outcome === 'unconfirmed' && (await readText($, `${top}/${CONFIRMATIONS}/${d.name}/${e.name}`)) === undefined) out.push({ id, needs: (last.needs ?? []).join('; ') || 'a verdict' })
+    }
+  }
+  return out
+}
+
 /** What makes a sign-off report defects nobody confirmed: sentinels without a `bug` verdict, a defect-reporting comment with no confirmation at all. */
 async function unconfirmedForSignoff($: EngineInterface, top: string, key: string, surface: Surface): Promise<string[]> {
   const out: string[] = []
@@ -459,7 +475,7 @@ export async function judgeFiling($: EngineInterface, text: string, w?: Who): Pr
     }
   }
   if (bug) return {}
-  if (problems.length === 0) return { deny: `achilles: nothing is filed for a defect no reproducer could confirm:\n${open.map(s => `  - ${s}`).join('\n')}\nList it in the report as unconfirmed with what it needs, and go on with the run (${CONFIRM_REF}).` }
+  if (problems.length === 0) return { deny: `achilles: nothing is filed for a defect no reproducer could confirm:\n${open.map(s => `  - ${s}`).join('\n')}\nList it in the report as unconfirmed with what it needs, and go on with the run. An unconfirmed defect is filed only on the user's decision, from the main session (${CONFIRM_REF}).` }
   problems.push(...open)
   return { deny: `achilles: this defect filing has no independently confirmed bug behind it:\n${problems.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/<ticket>/<defect-id>.json. A defect with another verdict is filed only on the user's decision, from the main session (${CONFIRM_REF}).` }
 }
@@ -496,7 +512,13 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
     return { deny: `achilles: this sign-off reports defects of a product with other client platforms, and does not say where else they happen:\n${unplaced.map(s => `  - ${s}`).join('\n')}\nMessage the reproducer of each to check the other platforms' main builds (same claim and oracle, staging only, within the brief's budget) and return its cross-platform record: each other platform checked, not applicable with how that was checked, or not checked for a listed reason (${BASELINE_REF} §"Other platforms: where else it happens").` }
   if (unconfirmed.length > 0)
     return { deny: `achilles: this sign-off reports defects that no independent reproducer confirmed:\n${unconfirmed.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/${key}/<defect-id>.json. Sign off once every defect has a recorded verdict; remove the sentinel of any defect whose verdict is not \`bug\` (${CONFIRM_REF}).` }
+  // A suspected defect nobody could confirm is not a passed ticket: the user decides whether it is done with it open.
+  const left = await unconfirmedOfTicket($, top, key)
+  if (left.length > 0 && surface.kind === 'transition')
+    return { deny: `achilles: ${key} has a suspected defect that is not confirmed and not ruled out:\n${left.map(d => `  - ${d.id}: unconfirmed, needs ${d.needs}`).join('\n')}\nLeave the ticket where it is and hand back DONE_WITH_CONCERNS with these listed first when they lose data, money or access. Get what each one needs and dispatch its reproducer again, or let the user close the ticket with it open, from the main session (${CONFIRM_REF} §"What the orchestrator does with the verdicts").` }
   const problems: string[] = []
+  const unsaid = left.filter(d => !(surface.body ?? '').includes(d.id))
+  if (unsaid.length > 0) problems.push(`it does not name ${unsaid.map(d => `${d.id} (unconfirmed, needs ${d.needs})`).join(', ')}: write "<id>: unconfirmed, needs <what>" for each`)
   const found = await findReceipt($, top, key)
   if (!found) problems.push(`no sign-off receipt ${RECEIPTS}/${key}.json under ${top}`)
   else {
@@ -618,8 +640,8 @@ export async function evidenceGaps($: EngineInterface, cwd: string, block: Recor
     if (!optedOut) gaps.push(`a bug with video: skipped, and the run did not opt out of evidence videos (ACHILLES_EVIDENCE_VIDEO=off, or "Evidence video: off (<reason>)" in the brief); record the captioned MP4 with npx --no-install achilles-video (${VIDEO_REF})`)
     else if (!/^opted out/.test(skipped)) gaps.push('a bug with video: skipped and no video-skipped reason ("opted out: <why>")')
   } else if (video === 'not-captured') {
-    // the verdict rests on what was seen; a defect that shows rarely may never be on a recording
-    if (str(block['video-not-captured']).trim().length < 12) gaps.push('a bug with video: not-captured and no video-not-captured reason (when it was seen without a recording, and how many recorded attempts did not show it)')
+    // the verdict rests on what was seen; a defect that shows rarely may never be on a recording, one that shows every time is recorded
+    gaps.push(...notCapturedGaps(block))
   } else if (!/\.mp4$/.test(video)) gaps.push(`a bug with no captioned reproduction MP4 (video: <path>.mp4, recorded with npx --no-install achilles-video; a .webm alone is not one) (${VIDEO_REF})`)
   else {
     const st = await $.fs.stat(at(video)).catch(() => undefined)
@@ -652,26 +674,36 @@ const sameCommit = (a: string, b: string) => SHA.test(a) && SHA.test(b) && (a.st
 const PROOF_KINDS = ['embedded', 'ci-metadata', 'deployment-record', 'local-build']
 const WEB_LIKE = new Set(['web', 'api'])
 
+const changeBuildOf = (block: Record<string, unknown>): Record<string, unknown> => {
+  const cb = (block.baseline as Record<string, unknown> | undefined)?.['change-build']
+  return typeof cb === 'object' && cb !== null ? (cb as Record<string, unknown>) : {}
+}
 /** The PR number in a change build's under-test name ("PR 77", "#77"), for fetching its merge ref. */
-const prNumber = (block: Record<string, unknown>) => /(?:PR|pull)\s*#?\s*(\d+)|#(\d+)/i.exec(str(((block.baseline as Record<string, unknown> | undefined)?.['change-build'] as Record<string, unknown> | undefined)?.['under-test']))?.slice(1).find(Boolean) ?? ''
+const prNumber = (block: Record<string, unknown>) => /(?:PR|pull)\s*#?\s*(\d+)|#(\d+)/i.exec(str(changeBuildOf(block)['under-test']))?.slice(1).find(Boolean) ?? ''
 
 /** Commit-like tokens in a text: 7 to 40 hex characters with a letter and a digit, standing alone. */
 const commitTokens = (text: string) => (text.toLowerCase().match(/(?<![0-9a-z])[0-9a-f]{7,40}(?![0-9a-z])/g) ?? []).filter(t => /[a-f]/.test(t) && /[0-9]/.test(t))
+
+/** Whether a text names this commit: also by an abbreviation of digits only, which is not taken for a commit unless it is this one. */
+const namesCommit = (text: string, commit: string) => (text.toLowerCase().match(/(?<![0-9a-z])[0-9a-f]{7,40}(?![0-9a-z])/g) ?? []).some(t => sameCommit(t, commit))
 
 /** What a build's commit source lacks. CI metadata is proven on a device by the digest of the binary installed, and on the web by the build job, the job that deployed it and the version the page served, which ties the build to its commit; a local build by its command on a clean checkout. */
 export function sourceGaps(src: Record<string, unknown>, platform: string, label: string, field: string, commit: string): string[] {
   const kind = str(src.kind)
   if (!PROOF_KINDS.includes(kind) || !str(src.ref).trim()) return [`the ${label} build does not say where its commit was read (${field}: kind embedded, ci-metadata, deployment-record or local-build, and ref) (${BASELINE_REF} §"The main build")`]
-  if (kind === 'local-build' && (!str(src.command).trim() || src.clean !== true)) return [`a local build of the ${label} build that does not record its build command and a clean checkout of ${label === 'main' ? 'main-commit' : 'its commit'} (${field}.command, clean: true: git status --porcelain empty, git rev-parse HEAD equal to the commit)`]
+  // the developer's uncommitted work is a change build too: the commit it stands on, and what is changed on top of it
+  if (kind === 'local-build' && label === 'change' && str(src.command).trim() && src.clean === false && str(src.uncommitted).trim()) return []
+  if (kind === 'local-build' && (!str(src.command).trim() || src.clean !== true)) return [`a local build of the ${label} build that does not record its build command and a clean checkout of ${label === 'main' ? 'main-commit' : 'its commit'} (${field}.command, clean: true: git status --porcelain empty, git rev-parse HEAD equal to the commit${label === 'change' ? '; for work not committed yet, clean: false and uncommitted: the files git status --porcelain lists' : ''})`]
   if (kind !== 'ci-metadata') return []
   if (WEB_LIKE.has(platform)) {
     if (!str(src['build-job']).trim() || !str(src['deploy-job']).trim() || !str(src['served-version']).trim()) return [`a ${label} commit read from CI metadata on the web with no build-job, deploy-job and served-version (${field}: the CI job that built that commit and printed its version, the job that deployed that version to the host, and the version the page served during the attempts) (${BASELINE_REF} §"The main build")`]
     if (!SHA.test(commit)) return []
     // The version served is the build's own word: a commit in it is the commit; a version number is tied to the commit by the build job that printed it.
+    if (namesCommit(str(src['served-version']), commit)) return []
     const served = commitTokens(str(src['served-version']))
     if (served.length > 0) {
-      if (!served.some(t => sameCommit(t, commit))) return [`the version served names ${served[0]}, not the ${label} build's commit ${commit}: the host serves another build (${field}.served-version)`]
-    } else if (!commitTokens(str(src['build-job'])).some(t => sameCommit(t, commit))) return [`the version served names no commit, and the build job does not name ${commit}, so nothing ties the ${label} build served to that commit (${field}.build-job: the commit it checked out)`]
+      return [`the version served names ${served[0]}, not the ${label} build's commit ${commit}: the host serves another build (${field}.served-version)`]
+    } else if (!namesCommit(str(src['build-job']), commit)) return [`the version served names no commit, and the build job does not name ${commit}, so nothing ties the ${label} build served to that commit (${field}.build-job: the commit it checked out)`]
     return []
   }
   const art = str(src['artifact-sha256']).toLowerCase()
@@ -682,8 +714,16 @@ export function sourceGaps(src: Record<string, unknown>, platform: string, label
   return []
 }
 
+/** A change build of work the developer has not committed yet. */
+const uncommittedWork = (change: Record<string, unknown>) => ((change.source ?? {}) as Record<string, unknown>).kind === 'local-build' && ((change.source ?? {}) as Record<string, unknown>).clean === false
+
 /** The name of a PR or branch appears in a text as itself, not as part of a longer name (PR 77 is not PR 771). */
 const names = (text: string, name: string) => new RegExp(`(^|[^A-Za-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![A-Za-z0-9])`).test(text)
+/** The brief puts this PR or branch under test: "PR 77", "PR #77", "#77" and a link to pull/77 are one PR. */
+const briefNames = (brief: string, ut: string) => {
+  const n = /^(?:PR|pull request|pull|MR)?[\s/#!-]*(\d+)$/i.exec(ut.trim())?.[1]
+  return names(brief, ut) || (n !== undefined && new RegExp(`(?:\\b(?:PR|pull request|MR)[\\s#!-]*|\\bpull/|#)${n}(?![0-9])`, 'i').test(brief))
+}
 const hostOf = (id: string) => {
   try {
     return new URL(id).host.toLowerCase()
@@ -725,9 +765,10 @@ export function buildGaps(b: Record<string, unknown>, live: boolean, brief?: str
     }
     // Always: the commit seen in the build is the head or the merge ref, never a third commit.
     if (SHA.test(head) && !sameCommit(commit, head) && !(SHA.test(mergeRef) && sameCommit(commit, mergeRef))) gaps.push(`the change build's commit ${commit} is neither the head ${head} of ${ut} nor its merge ref${mergeRef ? ` ${mergeRef}` : ''}: it is not a build of the PR or branch under test`)
-    if (ut && brief !== undefined && !names(brief, ut)) gaps.push(`the brief does not name ${ut}, the PR or branch the change build is recorded as`)
+    if (ut && brief !== undefined && !briefNames(brief, ut)) gaps.push(`the brief does not name ${ut}, the PR or branch the change build is recorded as`)
     if (main && SHA.test(str(main.commit))) {
-      const same = [commit, head, mergeRef].find(c => SHA.test(c) && sameCommit(c, str(main.commit)))
+      // work not committed yet stands on a commit that may be main's own: the difference is the files changed, not the commit
+      const same = uncommittedWork(change) ? undefined : [commit, head, mergeRef].find(c => SHA.test(c) && sameCommit(c, str(main.commit)))
       if (same) gaps.push(`the main build is the change build: its commit ${str(main.commit)} is the change build's ${same}`)
       else if (WEB_LIKE.has(platform) && hostOf(str(main.id)) === hostOf(str(change.id))) gaps.push(`the main build is the change build: both are ${hostOf(str(main.id))}`)
       const mt = str(main.target).trim().toLowerCase()
@@ -814,14 +855,16 @@ export function mergeRefGaps(record: Record<string, unknown>): string[] {
   const check = (record.mergeRefCheck ?? {}) as Record<string, unknown>
   if (check.exit === 0) return []
   if (str(check.missing).trim()) return [`merge ref ${mergeRef} does not exist on the server (${str(check.missing)}); no citation stands in for it`]
-  const elsewhere = commitTokens(str(((cb['merge-ref-verified'] ?? {}) as Record<string, unknown>).elsewhere))
-  const named = (c: string) => elsewhere.some(t => sameCommit(t, c))
+  const elsewhere = str(((cb['merge-ref-verified'] ?? {}) as Record<string, unknown>).elsewhere)
+  const named = (c: string) => namesCommit(elsewhere, c)
   // The citation vouches for this merge ref only when it names the merge ref itself as well as both parents.
   if (SHA.test(str(cb.base)) && SHA.test(str(cb.head)) && named(mergeRef) && named(str(cb.base)) && named(str(cb.head))) return []
-  return [`merge ref ${mergeRef} could not be checked here (git exit ${typeof check.exit === 'number' ? check.exit : 'none'}) after fetching it, and nothing else names its parents: fetch it into the project's clone and confirm again, or cite the CI metadata that names the merge ref ${mergeRef} and its parents, base ${str(cb.base)} and head ${str(cb.head)} (change-build.merge-ref-verified.elsewhere) (${BASELINE_REF} §"The main build")`]
+  return [`merge ref ${mergeRef} could not be checked here (git exit ${typeof check.exit === 'number' ? check.exit : 'none'}) after fetching it${str(check.repository) ? ` (${str(check.repository)})` : ''}, and nothing else names its parents: ${str(check.repository) ? 'cite' : 'fetch it into the project\'s clone and confirm again, or cite'} the CI metadata that names the merge ref ${mergeRef} and its parents, base ${str(cb.base)} and head ${str(cb.head)} (change-build.merge-ref-verified.elsewhere) (${BASELINE_REF} §"The main build")`]
 }
 
 const CLIENT_PLATFORMS = new Set(['web', 'android', 'ios'])
+/** Where a defect can be found: a client, or the API itself, which a product with no client has alone. */
+const OWN_PLATFORMS = new Set([...CLIENT_PLATFORMS, 'api'])
 /** The reasons a platform of the product may go unchecked: what the brief forbids, or what cannot be had. */
 export const CROSS_PLATFORM_SKIP = new Set(['budget', 'safety', 'build-unavailable', 'environment-unavailable', 'device-unavailable'])
 
@@ -833,10 +876,10 @@ export async function crossPlatformGaps(block: Record<string, unknown>, exists: 
   const gaps: string[] = []
   const platforms = Array.isArray(cp.platforms) ? cp.platforms.map(String) : []
   const own = str(cp.own)
-  if (platforms.length === 0 || platforms.some(p => !CLIENT_PLATFORMS.has(p))) gaps.push('cross-platform names no client platforms of the product (platforms: web, android, ios)')
+  if (platforms.length === 0 || platforms.some(p => !OWN_PLATFORMS.has(p)) || (platforms.includes('api') && own !== 'api')) gaps.push('cross-platform names no client platforms of the product (platforms: web, android, ios; api with own: api for a defect found on the API itself)')
   else if (!platforms.includes(own)) gaps.push(`cross-platform: own platform ${own} is not in platforms (${platforms.join(', ')})`)
   const basePlatform = str(((block.baseline ?? {}) as Record<string, unknown>).platform)
-  if (CLIENT_PLATFORMS.has(basePlatform) && own && own !== basePlatform) gaps.push(`cross-platform: own platform ${own} is not the baseline's platform ${basePlatform}, where the defect was reproduced`)
+  if (OWN_PLATFORMS.has(basePlatform) && own && own !== basePlatform && !(basePlatform === 'api' && CLIENT_PLATFORMS.has(own))) gaps.push(`cross-platform: own platform ${own} is not the baseline's platform ${basePlatform}, where the defect was reproduced`)
   if (!str(cp.source).trim()) gaps.push('cross-platform does not say how the platforms were learned (source: the app context, the capabilities files, the brief)')
   const checks = Array.isArray(cp.checks) ? (cp.checks as Record<string, unknown>[]) : []
   const seen = new Map<string, number>()
@@ -893,6 +936,7 @@ export async function baselineGaps(
   exists: (path: string) => Promise<boolean> = async () => true,
   brief?: string,
   parentsOf?: (sha: string) => Promise<string[] | undefined | null>,
+  contains?: (commit: string, build: string) => Promise<boolean | undefined>,
 ): Promise<string[]> {
   const verdict = String(block.verdict)
   if (verdict !== 'bug' && verdict !== 'real-in-source') return []
@@ -938,6 +982,11 @@ export async function baselineGaps(
     else if (actual && (actual.length !== 2 || !sameCommit(actual[0]!, str(cbRec.base)) || !sameCommit(actual[1]!, str(cbRec.head))))
       gaps.push(`git here gives ${mergeRef} the parents ${actual.join(' ') || '(none)'}, not base ${str(cbRec.base)} and head ${str(cbRec.head)}: the merge ref is not a merge of the PR or branch under test`)
   }
+
+  // The product without the change: a build of main made after the change was merged has the change in it, and shows what it introduced.
+  const mainBuilt = str(b['main-commit']) || str((b['main-build'] as Record<string, unknown> | undefined)?.commit)
+  if (mainBuild && contains && !uncommittedWork(cbRec) && SHA.test(str(cbRec.head)) && SHA.test(mainBuilt) && (await contains(str(cbRec.head), mainBuilt)) === true)
+    gaps.push(`the main build ${mainBuilt} already contains the change (git merge-base --is-ancestor ${str(cbRec.head)} ${mainBuilt} exits 0), so it cannot show what the product does without it: use a build of the merge-base, or return result: not-checked, origin: undetermined with that reason and no main build (${BASELINE_REF} §"The main build")`)
 
   // Counts: a clean main needs enough attempts to have seen it; a main that shows it needs as many attempts as the change build, at a comparable rate.
   const ra = num(rep.attempts)
@@ -1027,21 +1076,44 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   // The merge ref's parents, from the project's own clone: fetched when missing (the commit itself, then the PR's merge ref), undefined when it stays out of reach.
   // A shallow clone fetches the merge ref with its parents only (--depth=2); a full one fetches it whole, which on a large repository takes tens of seconds.
   // A server that answers "not our ref" or "no such commit" has no such commit: null, a refusal, not an unreachable ref.
+  // Only the change's own repository can say so. A suite often lives apart from the application, and there every commit of
+  // the application is unknown: the bug is recorded, and sign-off waits for the CI metadata that names the merge.
+  const known = async (sha: string) => {
+    const r = await run($, ['git', 'cat-file', '-e', `${sha}^{commit}`], { timeoutMs: 3000 })
+    return r.ok && r.exitCode === 0
+  }
+  const changeRepository = async (pr: string, change: Record<string, unknown>): Promise<boolean> => {
+    const own = [str(change.head), str(change.base)].filter(c => SHA.test(c))
+    for (const c of own) if (await known(c)) return true
+    const refs = await run($, ['git', 'ls-remote', 'origin', ...(pr ? [`refs/pull/${pr}/head`] : ['refs/heads/*'])], { timeoutMs: 30000, env: { GIT_TERMINAL_PROMPT: '0' } })
+    return refs.ok && refs.exitCode === 0 && refs.stdout.split('\n').some(l => own.some(c => sameCommit(l.split(/\s/)[0] ?? '', c)))
+  }
+  const contains = async (commit: string, build: string) => {
+    if (!(await known(commit)) || !(await known(build))) return undefined
+    const r = await run($, ['git', 'merge-base', '--is-ancestor', commit, build], { timeoutMs: 10000 })
+    return r.ok && r.exitCode <= 1 ? r.exitCode === 0 : undefined
+  }
   const checks = new Map<string, Record<string, unknown>>()
-  const parentsOf = (pr: string) => async (sha: string): Promise<string[] | undefined | null> => {
+  const parentsOf = (pr: string, change: Record<string, unknown>) => async (sha: string): Promise<string[] | undefined | null> => {
     const command = ['git', 'rev-list', '--parents', '-n1', sha]
     let r = await run($, command, { timeoutMs: 3000 })
     const fetched: string[] = []
     let missing = ''
+    let foreign = false
     if (!(r.ok && r.exitCode === 0)) {
       const shallow = await run($, ['git', 'rev-parse', '--is-shallow-repository'], { timeoutMs: 3000 })
       const depth = shallow.ok && shallow.exitCode === 0 && shallow.stdout.trim() === 'true' ? ['--depth=2'] : []
       for (const ref of [sha, ...(pr ? [`refs/pull/${pr}/merge`] : [])]) {
         const argv = ['git', 'fetch', ...depth, 'origin', ref]
         const t0 = await $.clock.now()
-        const f = await run($, argv, { timeoutMs: 120000 })
+        const f = await run($, argv, { timeoutMs: 120000, env: { GIT_TERMINAL_PROMPT: '0' } })
         fetched.push(`${argv.join(' ')} (exit ${f.ok ? f.exitCode : 'error'}, ${(await $.clock.now()) - t0} ms)`)
-        if (ref === sha && f.ok && f.exitCode !== 0 && /not our ref|no such commit/i.test(f.stderr)) missing = firstLine(f.stderr.split('\n').find(l => /not our ref|no such commit/i.test(l)) ?? '')
+        if (ref === sha && f.ok && f.exitCode !== 0 && /not our ref|no such commit/i.test(f.stderr)) {
+          if (await changeRepository(pr, change)) missing = firstLine(f.stderr.split('\n').find(l => /not our ref|no such commit/i.test(l)) ?? '')
+          // another repository: its own PR of that number is not this one
+          else foreign = true
+          if (foreign) break
+        }
         r = await run($, command, { timeoutMs: 3000 })
         // The commit is here: the PR's merge ref need not be fetched as well.
         if (r.ok && r.exitCode === 0) break
@@ -1049,7 +1121,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     }
     const ok = r.ok && r.exitCode === 0
     const parents = ok ? r.stdout.trim().split(/\s+/).slice(1) : undefined
-    checks.set(sha, { command: command.join(' '), exit: r.ok ? r.exitCode : -1, ...(parents ? { parents } : {}), ...(fetched.length ? { fetched } : {}), ...(!ok && missing ? { missing } : {}) })
+    checks.set(sha, { command: command.join(' '), exit: r.ok ? r.exitCode : -1, ...(parents ? { parents } : {}), ...(fetched.length ? { fetched } : {}), ...(!ok && missing ? { missing } : {}), ...(!ok && foreign ? { repository: 'the project\'s clone is not shown to be the application\'s repository' } : {}) })
     return parents ?? (missing ? null : undefined)
   }
   // What is on record for a defect: every earlier dispatch, and a bug this session's adapter vouches for or an earlier session wrote.
@@ -1080,15 +1152,16 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     if (s.outcome !== 'keep-bug') {
       const line = await addAttempts(id, ticket, block, 'unconfirmed', history, s.needs)
       const stands = vouched && held && held.verdict !== 'bug' ? ` The recorded verdict stays \`${str(held.verdict)}\`.` : ''
-      return `${id} is unconfirmed: it needs ${(s.needs ?? []).join('; ')}${line ? ` (seen ${line})` : ''}.${stands} List it in the report as "unconfirmed, needs …", file nothing, write no sentinel, ask nobody, and go on with the run.`
+      return `${id} is unconfirmed: it needs ${(s.needs ?? []).join('; ')}${line ? ` (seen ${line})` : ''}.${stands} List it in the report as "unconfirmed, needs …", file nothing, write no sentinel, ask nobody, and go on with the run; the run ends in DONE_WITH_CONCERNS, and the ticket is not moved to done.`
     }
     const line = await addAttempts(id, ticket, block, isBlocked(block) ? 'blocked' : str(block.verdict), history)
+    const asks = !isBlocked(block) && str(block.verdict) === 'spec-ambiguity' ? str(block.question).trim() : ''
     if (vouched) {
-      const text = `${JSON.stringify({ ...held, 'attempts-total': line }, null, 2)}\n`
+      const text = `${JSON.stringify({ ...held, 'attempts-total': line, ...(asks ? { 'open-question': asks } : {}) }, null, 2)}\n`
       await $.fs.write(path, text)
       await writeReceiptHash($, path, hashText(text))
     }
-    return `${id} stays \`bug\`${isBlocked(block) ? '' : `, not \`${str(block.verdict)}\``}: ${s.why}. Attempts so far: ${line}.${vouched ? '' : ' The bug was recorded in an earlier session: filing it needs a reproduction in this one.'}`
+    return `${id} stays \`bug\`${isBlocked(block) ? '' : `, not \`${str(block.verdict)}\``}: ${s.why}.${asks ? ` Put its question in the report beside the bug: "${asks.slice(0, 300)}"` : ''} Attempts so far: ${line}.${vouched ? '' : ' The bug was recorded in an earlier session: filing it needs a reproduction in this one.'}`
   }
   let gaps: string[] = []
   for (const block of blocks) {
@@ -1104,7 +1177,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
     else if (verdict === 'bug' && !seen) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
     // every gap at once, so the reproducer completes its record in one answer
-    else if ((gaps = [...judged.gaps, ...(await namedFileGaps(block, isFile)), ...(verdict === 'bug' ? await evidenceGaps($, cwd, block, optedOut) : []), ...(await baselineGaps(block, here, brief, parentsOf(prNumber(block))))]).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
+    else if ((gaps = [...judged.gaps, ...(await namedFileGaps(block, isFile)), ...(verdict === 'bug' ? await evidenceGaps($, cwd, block, optedOut) : []), ...(await baselineGaps(block, here, brief, parentsOf(prNumber(block), changeBuildOf(block)), contains))]).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
     else await inTurn(`${top}/${id}`, async () => {
       const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
       const { history, held, heldBug } = await onRecord(id, path)
@@ -1115,7 +1188,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
       }
       const line = await addAttempts(id, ticket, block, verdict, history)
       if (verdict !== 'bug' && (await sentinelIds($, top, ticket)).includes(id)) told.push(`${id} is \`${verdict}\`${held ? ', no longer a bug' : ''}; stale: [SENTINEL ${id}] still expects it to fail. Remove the sentinel, or keep the test without test.fail, and correct the known-defect notes.`)
-      if (block.video === 'not-captured') told.push(`${id} is a bug and has no video (${str(block['video-not-captured'])}). The verdict stands on its other evidence; say so in the report.${Number((block.reproduction as { attempts?: unknown }).attempts) === Number((block.reproduction as { observed?: unknown }).observed) ? ' It showed on every attempt, so message this reproducer once to record it.' : ''}`)
+      if (block.video === 'not-captured') told.push(`${id} is a bug and has no video (${str(block['video-not-captured'])}). The verdict stands on its other evidence; say so in the report.`)
       const mergeRefCheck = checks.get(str(((block.baseline as Record<string, unknown> | undefined)?.['change-build'] as Record<string, unknown> | undefined)?.['merge-ref']))
       const record: Record<string, unknown> = { ...block, 'attempts-total': line, ...(mergeRefCheck ? { mergeRefCheck } : {}), report: w.expert!.report, recordedBy: { agentId: w.expert!.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }
       const text = `${JSON.stringify(record, null, 2)}\n`

@@ -202,4 +202,10 @@ test('a criterion reached after all is no longer blocked; prose about reaching t
   const c = await spawnExpert($, h, 'inspector', orchestrator, brief(run, 'c'))
   await $.turn.complete(ended(c, 'DONE\nReachable: AC1'))
   expect(progress().blocked).toEqual([])
+  // the same criterion under a longer name, and another one that is not it
+  const d = await spawnExpert($, h, 'inspector', orchestrator, brief(run, 'd'))
+  await $.turn.complete(ended(d, 'DONE\nUnreachable: AC3: the refund flag is off\nUnreachable: AC30: no such account'))
+  const e = await spawnExpert($, h, 'inspector', orchestrator, brief(run, 'e'))
+  await $.turn.complete(ended(e, 'DONE\nReachable: AC-3 refund'))
+  expect(progress().blocked.map((b: { criterion: string }) => b.criterion)).toEqual(['AC30'])
 })

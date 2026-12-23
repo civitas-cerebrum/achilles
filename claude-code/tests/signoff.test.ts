@@ -494,6 +494,14 @@ test('a bug’s reproduction video must show the full reproduction, not only the
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D33', steps: STEPS, video: '.achilles/runs/x/repro/D33.mp4' }, 'repro-d33')
   expect(recorded('ABC-1-D33')).toBe(true)
 
+  // an API with no screen: achilles-flow's video, whose failed check is the defect, watched step by step
+  const API_STEPS = ['Send POST /v1/orders with quantity -1', 'See status 201 and an order with quantity -1']
+  h.write(at('D60/flow.mp4'), 'mp4')
+  h.write(at('D60/flow.json'), JSON.stringify({ schema: 'achilles/flow-video@1', beats: [{ kind: 'title' }, { kind: 'call', state: 'fail', caption: 'POST /v1/orders 201' }], closing: { verdict: 'failed' } }))
+  watched('D60/flow.mp4', API_STEPS)
+  await reproduce($, h, orchestrator, { ...BUG, surface: 'api', 'defect-id': 'ABC-1-D60', steps: API_STEPS, video: '.achilles/runs/x/repro/D60/flow.mp4' }, 'repro-d60')
+  expect(recorded('ABC-1-D60')).toBe(true)
+
   // the same video with no watch record mapping the steps to frames, or one that leaves a step unseen: not recorded
   h.write(at('D37.mp4'), 'mp4')
   h.write(at('D37.json'), h.files.get(at('D33.json'))!)
@@ -1137,6 +1145,8 @@ test('a merge ref the server does not have is refused; a shallow clone fetches i
   h.procs.unshift(argv => {
     if (argv[0] !== 'git') return undefined
     if (argv.includes('--is-shallow-repository')) return 'true\n'
+    // the clone is the application's own: its origin serves the PR's head
+    if (argv.includes('ls-remote')) return `${PR_HEAD}\trefs/pull/77/head\n`
     if (argv.includes('fetch')) {
       if (server === 'missing') return { exitCode: 128, stderr: `fatal: remote error: upload-pack: not our ref ${MERGE_REF}` }
       got = true
@@ -1365,4 +1375,145 @@ test('two reproducers of one defect finishing at once: every attempt is kept, an
   await Promise.all([reproduce($, h, orchestrator, { ...quiet, 'defect-id': 'ABC-1-D9' }, 'c'), reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D9' }, 'd')])
   expect(recorded('ABC-1-D9').verdict).toBe('bug')
   expect(attempts('ABC-1-D9').length).toBe(2)
+})
+
+// Review of #165 (2026-12-23).
+test('a suite in its own repository: the application\'s merge ref is unknown there, so the bug is recorded and waits for the CI metadata', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  h.write(`${ROOT}/.achilles/runs/x/repro/main-01.png`, 'png')
+  await searched($, orchestrator)
+  h.procs.unshift(argv => {
+    if (argv[0] !== 'git') return undefined
+    // GitHub's answer for a commit of another repository, and this repository's own PR 77
+    if (argv.includes('fetch')) return { exitCode: 128, stderr: `fatal: remote error: upload-pack: not our ref ${MERGE_REF}` }
+    if (argv.includes('ls-remote')) return 'aaaabbbbccccddddeeeeffff0000111122223333\trefs/pull/77/head\n'
+    if (argv.includes('rev-list') || argv.includes('cat-file')) return { exitCode: 128, stderr: 'bad object' }
+    return undefined
+  })
+  const brief = (slug: string) => h.write(`${ROOT}/.achilles/runs/x/briefs/${slug}.md`, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nChange under test: PR 77, its feature host.\n')
+  const checked = (elsewhere?: string) => ({ ...WEB_RECORD, 'defect-id': 'ABC-1-D1', baseline: { ...WEB_RECORD.baseline, 'change-build': { ...FEATURE_BUILD, 'merge-ref-verified': { command: `git rev-list --parents -n1 ${MERGE_REF}`, exit: 128, reason: 'the suite is in its own repository', ...(elsewhere ? { elsewhere } : {}) } } } })
+  const filing = () => $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 delete control misnamed' }) as never)
+  brief('repro-sr1')
+  await reproduce($, h, orchestrator, checked(), 'repro-sr1')
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(true)
+  expect(notes(session, orchestrator).join('\n')).toContain('not shown to be the application\'s repository')
+  expect((await filing()).deny).toContain('cite the CI metadata that names the merge ref')
+  // this repository's own PR of the same number is not fetched for it
+  expect(h.ran.some(r => r.argv.includes('refs/pull/77/merge'))).toBe(false)
+  brief('repro-sr2')
+  await reproduce($, h, orchestrator, checked(`HEAD is now at ${MERGE_REF.slice(0, 8)} Merge ${PR_HEAD.slice(0, 8)} into ${MERGE_BASE.slice(0, 8)}`), 'repro-sr2')
+  expect((await filing()).deny).toBeUndefined()
+})
+
+test('a main build that already contains the change is not main without it', async ($, on) => {
+  const exists = async () => true
+  const has = (yes: boolean | undefined) => baselineGaps(WEB_RECORD, exists, undefined, undefined, async (commit, build) => (commit === PR_HEAD && build === MAIN_TIP ? yes : undefined))
+  expect((await has(true)).join('\n')).toContain(`the main build ${MAIN_TIP} already contains the change`)
+  expect(await has(false)).toEqual([])
+  expect(await has(undefined)).toEqual([])
+
+  // The adapter asks git, where the clone holds both commits.
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  let merged = true
+  h.procs.unshift(argv => (argv[0] !== 'git' ? undefined : argv.includes('cat-file') ? '' : argv.includes('--is-ancestor') ? { exitCode: merged ? 0 : 1 } : undefined))
+  await reproduce($, h, orchestrator, BUG)
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(false)
+  expect(notes(session, orchestrator).at(-1)).toContain('already contains the change')
+  merged = false
+  await reproduce($, h, orchestrator, BUG, 'repro-again')
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(true)
+})
+
+test('baselineGaps: ways of naming a PR, a commit of digits only and work not committed yet are not refused', async () => {
+  const exists = async () => true
+  const B = WEB_RECORD.baseline
+  const gaps = (baseline: Record<string, unknown>, brief?: string) => baselineGaps({ ...WEB_RECORD, baseline }, exists, brief)
+  for (const brief of ['Change under test: PR #77.', 'Change under test: #77', 'Change under test: https://example.test/shop/pull/77', 'pull request 77', 'PR-77']) expect(await gaps(B, brief)).toEqual([])
+  for (const brief of ['PR #771', 'PR 177', 'the 77 open tickets', 'pull/770']) expect((await gaps(B, brief)).join('\n')).toContain('the brief does not name PR 77')
+
+  // git shortens a commit to seven characters, and those can all be digits
+  const digits = '4071935b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f'
+  const D = { ...B, 'main-commit': digits, 'main-build': { ...STAGING_BUILD, commit: digits }, 'main-commit-source': { kind: 'ci-metadata', ref: 'run 9', 'build-job': 'checked out 4071935, version 0.1.500', 'deploy-job': 'staging deploy', 'served-version': '0.1.500' } }
+  expect(await gaps(D)).toEqual([])
+  expect(await gaps({ ...D, 'main-commit-source': { ...D['main-commit-source'], 'served-version': 'shop-4071935' } })).toEqual([])
+  expect((await gaps({ ...D, 'main-commit-source': { ...D['main-commit-source'], 'build-job': 'checked out 4071936' } })).join('\n')).toContain('the build job does not name')
+
+  // a developer's own checkout: main's commit, with changes on top that are not committed
+  const work = { id: 'http://localhost:4200', commit: MAIN_TIP, source: { kind: 'local-build', ref: 'git rev-parse HEAD', command: 'npm run build', clean: false, uncommitted: 'M src/save.ts' }, 'under-test': 'feat/save', head: MAIN_TIP, 'head-check': 'git rev-parse HEAD', target: 'full server-rendered deploy' }
+  expect(await baselineGaps({ ...WEB_RECORD, baseline: { ...B, 'change-build': work } }, exists, 'Change under test: feat/save', undefined, async () => true)).toEqual([])
+  expect((await gaps({ ...B, 'change-build': { ...work, source: { ...work.source, uncommitted: '' } } })).join('\n')).toContain('for work not committed yet')
+  // main itself is still built from a clean checkout
+  expect((await gaps({ ...B, 'main-commit-source': work.source })).join('\n')).toContain('a clean checkout of main-commit')
+})
+
+test('crossPlatformGaps: an API with no client of its own names itself, and one with clients accounts for each', async () => {
+  const api = { ...BUG, surface: 'api', baseline: { ...WEB_BASELINE, platform: 'api' } }
+  const gaps = (cp: unknown) => crossPlatformGaps({ ...api, 'cross-platform': cp }, async () => true)
+  const own = { platforms: ['api'], own: 'api', source: 'app-context.md: an HTTP API, no client' }
+  expect(await gaps(own)).toEqual([])
+  expect((await gaps({ ...own, platforms: ['api', 'web'] })).join('\n')).toContain('web has no cross-platform entry')
+  expect(await gaps({ ...own, platforms: ['api', 'web'], checks: [WEB_CHECK] })).toEqual([])
+  // a client's defect is not filed under the API
+  expect((await crossPlatformGaps({ ...BUG, 'cross-platform': own }, async () => true)).join('\n')).toContain('own platform api is not the baseline\'s platform web')
+  expect((await gaps({ platforms: ['web', 'api'], own: 'web', source: 's' })).join('\n')).toContain('names no client platforms')
+})
+
+// Review of #170 (2026-12-23).
+test('a ticket with an unconfirmed defect is not moved to done by an agent, and a verdict names the defect', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await searched($, orchestrator)
+  bundle(h, 'abc-1-widget-toggle-20260812-150715')
+  const done = (agent = orchestrator) => $.tool.call(tracker(agent, 'Done') as never)
+  expect((await done()).deny).toBeUndefined()
+  await reproduce($, h, orchestrator, { ...BLOCKED, 'defect-id': 'ABC-1-D4' }, 'repro-d4')
+  expect((await done()).deny).toContain('ABC-1-D4: unconfirmed, needs account: a second gift-card shopper')
+  expect((await done()).deny).toContain('DONE_WITH_CONCERNS')
+  // the user's own decision, from the main session, is never bound
+  expect((await done('main-session')).deny).toBeUndefined()
+  // a verdict that leaves it out goes through with a note; one that names it says nothing about it
+  expect((await comment($, orchestrator, 'QA report: all criteria pass.')).deny).toBeUndefined()
+  expect(notes(session, orchestrator).at(-1)).toContain('it does not name ABC-1-D4')
+  expect((await comment($, orchestrator, 'QA report: all criteria pass. ABC-1-D4: unconfirmed, needs a second gift-card shopper.')).deny).toBeUndefined()
+  expect(notes(session, orchestrator).filter(n => n.includes('it does not name ABC-1-D4')).length).toBe(1)
+  // the filing refusal says who may still file it
+  expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D4 gift card refused' }) as never)).deny).toContain('only on the user\'s decision, from the main session')
+  // another ticket is not held by it, and a verdict on the defect releases this one
+  expect((await $.tool.call({ ...tracker(orchestrator, 'Done'), issueIdOrKey: 'ABC-12' } as never)).deny).toBeUndefined()
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D4' }, 'repro-d4b')
+  expect((await done()).deny).toBeUndefined()
+})
+
+test('a spec-ambiguity after a confirmed bug keeps the bug, with its question beside it', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await searched($, orchestrator)
+  await reproduce($, h, orchestrator, BUG)
+  h.write(`${ROOT}/tests/w.spec.ts`, "test('TC-2 · [SENTINEL ABC-1-D1] blank @known-defect', () => {})")
+  await reproduce($, h, orchestrator, { ...BUG, verdict: 'spec-ambiguity', question: 'Does AC2 ask for the birth month or the birth date?' }, 'second')
+  const record = JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)!)
+  expect(record).toMatchObject({ verdict: 'bug', 'open-question': 'Does AC2 ask for the birth month or the birth date?' })
+  expect(notes(session, orchestrator).at(-1)).toContain('Put its question in the report beside the bug')
+  expect(notes(session, orchestrator).at(-1)).not.toContain('stale')
+  expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 blank' }) as never)).deny).toBeUndefined()
+})
+
+test('video: not-captured is refused for a bug that showed on every attempt, unless its start is gone or it shows private data', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const at = `${CONFIRM_DIR}/ABC-1/ABC-1-D6.json`
+  const none = { ...BUG, 'defect-id': 'ABC-1-D6', video: 'not-captured', 'video-not-captured': 'the video was refused, so none is given' }
+  await reproduce($, h, orchestrator, none, 'repro-d6a')
+  expect(h.files.has(at)).toBe(false)
+  expect(notes(session, orchestrator).at(-1)).toContain('showed on every attempt (4 of 4): record it')
+  await reproduce($, h, orchestrator, { ...none, 'video-not-captured': 'the month is closed and cannot be opened again', 'not-captured-because': 'state-gone' }, 'repro-d6b')
+  expect(h.files.has(at)).toBe(true)
+  expect(notes(session, orchestrator).at(-1)).toContain('has no video (the month is closed and cannot be opened again)')
 })

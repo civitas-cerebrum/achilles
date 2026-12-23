@@ -73,7 +73,7 @@ Each brief carries:
 7. **The suspect script** the walk left for this suspicion (`tests/e2e/inspect/<ticket>/suspect-<n>.spec.ts`, phase 6 §6f) and the command that runs it. It shows how to trigger the claim; it does not decide it. A suspicion without a script is reproduced by hand.
 8. **The main build** for the baseline ([`../baseline-reproduction.md`](../baseline-reproduction.md)): on the web the URL of the environment without the change and the commit it serves; on a device the main-branch debug build (its path or CI artifact, app id and build number), the change build to reinstall afterwards, and the grant for a main baseline on that device (any main-branch build, tip or merge-base, as many swaps as the baseline needs, and the reinstall), on a line of its own that names who granted it (the reproducer returns it as `install-grant`); the reproducer still proves the build is main and records its drift before using it, and for a defect seen on main names the criterion it maps to; for source, the main ref. When none can be had, the brief says so and why, and the reproducer returns `baseline not checked` with that reason.
 9. **The product's client platforms** (web, android, ios, from the app context, the capabilities files or the user) and, for each other than the defect's, where its main build is: the staging URL built from main, or the platform's main debug build and device, with the budget that applies there ([`../baseline-reproduction.md`](../baseline-reproduction.md) §"Other platforms: where else it happens").
-10. **What was tried before**: the walk's attempts on each build (how many, how many showed it, in which report), and the second account or data set the reproducer may use, by `.env` key name, or that there is none, or that nobody signs in on this flow.
+10. **What was tried before**: the walk's attempts on each build (how many, how many showed it, in which report), and the second account or data set the reproducer may use, by `.env` key name, or that there is none, or that nobody signs in on this flow. Say it every time: a brief that is silent is read as "none". Name every environment the reproducer may use as well; it uses no other, and never production.
 11. **The defect id** `<TICKET>-D<n>`, which the sentinel, the audit and any filed ticket cite.
 12. **The return schema** `schemas/subagent-returns/defect-repro.schema.json`.
 
@@ -85,10 +85,10 @@ The reproducer decides for itself and returns exactly one verdict:
 |---|---|---|
 | `bug` | Reproduced live, against the ACs or a stated product promise, also when the code diverges from them on purpose. | Sentinel in phase 7; filed per §9d. |
 | `real-in-source` | The code path is wrong, but the reproducer could not trigger it live. | No sentinel. Reported as a code finding with its source lines; filed only if the user decides to. |
-| `spec-ambiguity` | The written text supports two readings, both quoted in the verdict, or two written sources disagree. | No sentinel. A question for the product owner in the report. |
+| `spec-ambiguity` | The written text supports two readings, both quoted in the verdict, or two written sources disagree. | No sentinel. A question for the product owner in the report. After an earlier `bug` the bug stays, with the question beside it. |
 | `not-a-bug` | Intended, and no criterion or spec row says otherwise. | No sentinel. The run's notes are corrected. At most a copy or UX remark. |
 
-A reproducer that could not test another cause (no second account, no second data set) returns `status: blocked` and no verdict. The defect is **unconfirmed**: listed with what it needs, not filed, no sentinel, no question to anyone, and the run goes on ([`../../../defect-confirmation/SKILL.md`](../../../defect-confirmation/SKILL.md) §"Is it the product?").
+A reproducer that could not test another cause (no second account, no second data set) returns `status: blocked` and no verdict. The defect is **unconfirmed**: listed with what it needs, not filed by an agent, no sentinel, no question to anyone, and the run goes on and ends in `DONE_WITH_CONCERNS` ([`../../../defect-confirmation/SKILL.md`](../../../defect-confirmation/SKILL.md) §"Is it the product?").
 
 Every verdict carries:
 
@@ -104,7 +104,7 @@ Every verdict carries:
 - **The reproduction evidence**: the captures behind the verdict (the script's runs, traces and
   screenshots), and for every `bug`, whatever its surface, the captioned reproduction MP4 (one
   caption per step, ending on a closing card that states ✗ DEFECT REPRODUCED, recorded in its manifest; [`../../../evidence-capture/references/evidence-video.md`](../../../evidence-capture/references/evidence-video.md)),
-  or `video: skipped` with its reason under the opt-out, or `not-captured` with its reason. Other verdicts get no recording. A `bug`
+  or `video: skipped` with its reason under the opt-out, or `not-captured` with its reason (some attempts did not show it, its starting state is gone, or it shows private data: evidence-video.md §"When there is no full flow to film"). Other verdicts get no recording. A `bug`
   without evidence is not recorded as confirmed.
 - **The baseline on the main build** for `bug` and `real-in-source`: what happened there, the counts, both build identities, the main build's commit and the proof it is on main, its drift from the merge-base, how each failure was confirmed to be this defect, and the defect's `origin` (`introduced`, `worsened`, `goal-not-met`, `pre-existing`, `undetermined` with its reason). The verdict stays the change build's; the origin decides where the defect is reported ([`../baseline-reproduction.md`](../baseline-reproduction.md) §"The record").
 - **What it created and deleted.**
@@ -148,7 +148,7 @@ and the report's defect list is drawn from it.
 
 ## What the orchestrator does with the verdicts
 
-- List an unconfirmed defect in the report as `<id>: unconfirmed, needs <what>`. Do not dispatch again for it unless what it needs is there.
+- List an unconfirmed defect in the report as `<id>: unconfirmed, needs <what>`, the ones that lose data, money or access first, and hand back `DONE_WITH_CONCERNS`. The ticket is not moved to done with it open; the user may close it, or have it filed, from the main session. Do not dispatch again for it unless what it needs is there.
 - A withdrawn defect (`not-a-bug` after a `bug`) leaves a stale sentinel: remove it or keep the test as an ordinary one, and correct the known-defect notes, in the same pass.
 - Correct the run's own notes, knowledge base and scenario files wherever they called a
   non-`bug` verdict a defect, in the same pass.
