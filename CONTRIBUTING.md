@@ -43,7 +43,7 @@ Report the three checks in one line each in the issue or PR body.
 
 ## Release rules
 
-Two rules for every release of Achilles. People keep them by hand; Claude Code enforces them through the project hook `.claude/hooks/release-guard.mjs` (registered in `.claude/settings.json`, tests: `node --test .claude/hooks/release-guard.test.mjs`).
+Two rules for every release of Achilles. People keep them by hand; Claude Code enforces them through the project hook `.claude/hooks/release-guard.mjs` (registered in `.claude/settings.json`, tests: `node --test .claude/hooks/release-guard.test.mjs`). It only loads when Claude Code is started in the repository's root folder, not in a subfolder; a session started elsewhere is left to the maintainer's user-wide gate.
 
 1. **No patch number past 9.** After `x.y.9` the next release is `x.(y+1).0`, never `x.y.10`. The hook refuses a tag, `npm version`, `gh release` or a `package.json` / `plugin.json` version that breaks it, and `npm version patch` from an `x.y.9`.
 2. **No release without the maintainer's explicit approval.** Tags, version bumps, package publishes, dist-tags, GitHub releases (also through `gh api`) and publish workflows happen only when the maintainer asked for that release. The hook asks the maintainer every time, whatever the session's permission mode; a session that cannot ask (headless) is refused.

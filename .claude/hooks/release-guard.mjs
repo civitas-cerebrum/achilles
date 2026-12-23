@@ -30,14 +30,17 @@
 //   - A branch variable set in an earlier command asks (`git push origin "$BRANCH"`): push HEAD or
 //     "refs/heads/$BRANCH" instead. So does `npm run "$S"` with an unknown name. So do a mention of release words inside `case`, `find -exec`, `node -e` and
 //     `python -c`, or beside exec, eval, alias or a function.
-//   - Commands run in another repository from a session here are judged too; the hook loads per session.
+//   - Only a session started in this repository's root folder has the guard. One started elsewhere or in a
+//     subfolder does nothing here, on purpose: a setting of one repository must not run a file of another. A
+//     user-wide gate, where the maintainer has one, covers those. Commands that a session here runs in another
+//     repository are judged too.
 //
 // Self-contained (Node built-ins only), copied between repositories unchanged.
 // Reads the hook payload on stdin; prints a PreToolUse decision or nothing (no opinion). Never throws.
 
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 
 const MAX_PATCH = 9;
 const MAX_DEPTH = 6;
@@ -957,10 +960,7 @@ function startedDirectly() {
 }
 if (startedDirectly()) {
   let d = null;
-  // In a session started outside any package, the version to bump is that of the repository this file is in.
-  const project = process.env.CLAUDE_PROJECT_DIR;
-  const dir = project && existsSync(join(project, 'package.json')) ? project : fileURLToPath(new URL('../..', import.meta.url));
-  try { d = decide(JSON.parse(readFileSync(0, 'utf8') || '{}'), dir); } catch { d = null; }
+  try { d = decide(JSON.parse(readFileSync(0, 'utf8') || '{}')); } catch { d = null; }
   if (d) {
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: d.decision, permissionDecisionReason: d.reason },

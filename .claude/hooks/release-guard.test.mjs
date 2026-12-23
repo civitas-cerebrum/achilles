@@ -5,7 +5,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } fro
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { apiCall, decide } from './release-guard.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -217,22 +217,24 @@ test('nested shells are read, and past the limit a command that names a tool ask
   each([nest('git status', 2)], 'silent');
 });
 
-test('the registration finds the guard from the repository and is quiet where there is none', () => {
+test('the registration runs the guard of its own project and is quiet everywhere else', () => {
   const settings = JSON.parse(readFileSync(join(here, '..', 'settings.json'), 'utf8'));
   const { command } = settings.hooks.PreToolUse.flatMap(e => e.hooks).find(h => h.command.includes('release-guard.mjs'));
   const input = JSON.stringify({ tool_name: 'Bash', tool_input: { command: 'npm version patch' } });
-  const run = (projectDir, cwd) => execFileSync('sh', ['-c', command], { input, cwd, env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir }, stdio: ['pipe', 'pipe', 'pipe'] }).toString();
+  const run = (projectDir, cwd) => {
+    const env = { ...process.env, CLAUDE_PROJECT_DIR: projectDir };
+    if (projectDir === undefined) delete env.CLAUDE_PROJECT_DIR;
+    const r = spawnSync('sh', ['-c', command], { input, cwd, env, encoding: 'utf8' });
+    return [r.status, r.stdout, r.stderr];
+  };
   const elsewhere = mkdtempSync(join(tmpdir(), 'rg-'));
   const repo = dirWith('0.2.9');
   mkdirSync(join(repo, '.claude', 'hooks'), { recursive: true });
-  mkdirSync(join(repo, 'src'));
   copyFileSync(join(here, 'release-guard.mjs'), join(repo, '.claude', 'hooks', 'release-guard.mjs'));
-  // In the project, wherever the session stands; the version is that of the guard's own repository.
-  assert.match(run(repo, elsewhere), /"deny"/);
-  // Started outside: not found from outside, found once the session is inside the repository.
-  assert.equal(run(elsewhere, elsewhere), '');
-  execFileSync('git', ['init', '-q', repo]);
-  assert.match(run(elsewhere, join(repo, 'src')), /"deny"/);
+  assert.match(run(repo, elsewhere)[1], /"deny"/);
+  // Started elsewhere, the file of the repository the session stands in is not run.
+  spawnSync('git', ['init', '-q', repo]);
+  for (const project of [elsewhere, undefined]) assert.deepEqual(run(project, repo), [0, '', '']);
 });
 
 test('a huge or deeply nested command is judged quickly', () => {
