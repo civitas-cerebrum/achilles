@@ -16,7 +16,8 @@ The orchestrator's side of this step (when it runs, what the brief carries, the 
 Read the brief, the acceptance criteria and the ticket text it quotes, the application source, the
 live application and the suspect script the brief names. **Do not read** the suite (`tests/**` specs), the run's knowledge base or
 scenario files, earlier reports, or other reproducers' reports, even when they are in reach. They
-carry the conclusion you are here to test.
+carry the conclusion you are here to test. Captures, a video or a build proof that your brief names by path are facts you
+may open and cite.
 
 If the brief does not give you enough to reach the application or the source, return `blocked`
 with what is missing. Do not fill the gap from the suite.
@@ -162,7 +163,8 @@ The harness adds the attempts of every dispatch on a defect, per build and per a
 - Seen live once, by anyone, a defect is not `real-in-source` on that build. A clean pass after a bug adds to the count; the bug stays.
 - `spec-ambiguity` after an earlier bug keeps the bug and adds your `question` beside it. When the product owner's answer makes the behaviour intended, that is `not-a-bug` with `intended-by`.
 - `not-a-bug` over an earlier bug, or over a defect seen before and not confirmed, by you or another reproducer, needs the varied attempt that shows the cause, or the rule that makes it intended (`intended-by`). A `spec-ambiguity` over the second needs its `question`.
-- A return the harness cannot record because something is missing still counts as seen: the defect stays unconfirmed until you complete the record.
+- A return the harness cannot record because something is missing still counts as seen: the defect stays unconfirmed until a fresh reproducer completes the record, so check your block against the list below before you hand back.
+- A brief that says "complete the record of `<id>`" gives you what another reproducer captured, by path. Open each file, cite what holds, keep its `steps` word for word when you cite its video, and reproduce the defect at least once yourself on each build. Report only your own attempts: the earlier ones are on record.
 - A defect only read in the source records `reproduction.method: source`.
 
 ## Baseline on the main build

@@ -192,8 +192,12 @@ const sameBuild = (a, b) => (a.commit && b.commit ? sameCommit(a.commit, b.commi
 export function addUp(history) {
   const groups = [];
   const cited = new Set();
+  // the attempts of a dispatch on record are counted from it, also when a later one copied them from its brief
+  const path = (p) => str(p).replace(/^\.\//, '');
+  const own = history.map((h) => path(h.report)).filter(Boolean);
   for (const h of history) for (const r of h.rows ?? []) {
     if (r.report) {
+      if (own.some((p) => path(r.report) === p || path(r.report).endsWith(`/${p}`))) continue;
       const id = JSON.stringify([r.source, r.report, r.build, r.account ?? '', r.attempts, r.observed]);
       if (cited.has(id)) continue;
       cited.add(id);
