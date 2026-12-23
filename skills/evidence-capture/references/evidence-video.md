@@ -268,7 +268,7 @@ footage, so it is never covered, cut or slowed, and every player shows the capti
 
 A caption track inside the mp4 (`mov_text`) is not enough and is no longer written: browser players, trackers'
 inline players and Test Lab ignore it, so its videos reached their readers with no caption on screen while
-every check on the track passed (PAYEX-3357, 2026-12-18).
+every check on the track passed (a live run, 2026-12-18).
 
 ```
 npx --no-install achilles-caption <recording.mp4> <captions.json>    # <name>.vtt, <name>.captioned.mp4, <name>.captions.json
@@ -296,7 +296,7 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
 - **Checks, in the manifest:** `footageKept` (the footage section as long as the recording, and at every moment the picture above the strip
   matches what the original shows then: PSNR at least 35 dB on average, at most 1% of frames under 30 dB),
   `textFits` (no rendered text reaches the edge of its card or strip: a word longer than a line, such as
-  `consumerWebMenuAndCheckout.paymentMethods.buttonDelete`, is broken after `.` `/` `_` `-`, else before a camelCase
+  `bookshopWebMenuAndCheckout.paymentMethods.removeButton`, is broken after `.` `/` `_` `-`, else before a camelCase
   capital, else anywhere, and the pixels at the edges are read to prove nothing was clipped; a clipped caption
   fails `everyStepReadable` too), `captionsBurned` (the strip or card carries text during every cue: libass with
   no font draws nothing and still exits 0, so this is checked, never assumed), `noSubtitleTrack` (the copy carries
@@ -360,7 +360,7 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   when the video's captions are not in its picture: it carries a subtitle track, or its achilles-caption manifest
   does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough); and when
   the video's steps show only the end state (§"The full flow, from a clean start"). Six
-  PAYEX-3357 "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed
+  "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed
   bare frames. `achilles-video --verify` refuses an MP4 with a subtitle track, and the sign-off hook notes a
   `.captioned.mp4` whose manifest does not show the captions burned in. A failed watch is a finding: no caption on
   screen is fixed by captioning again; a caption that does not match its screen is fixed by recording again

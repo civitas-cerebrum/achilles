@@ -1,6 +1,6 @@
 // burned.mjs — an evidence video's captions are drawn into its picture, never only carried as a subtitle track.
 //
-// Test Lab, Jira and browser players do not draw an mp4's subtitle track (mov_text). Six PAYEX-3357 "captioned"
+// Test Lab, Jira and browser players do not draw an mp4's subtitle track (mov_text). Six "captioned"
 // videos carried their captions only as a track, their manifests said `captionTrack: true`, every check passed, and
 // their readers saw bare frames (re-caption job, 2026-12-18). achilles-caption draws the captions into the picture
 // and proves it by reading the pixels (`checks.captionsBurned`); these are the checks that refuse anything less.

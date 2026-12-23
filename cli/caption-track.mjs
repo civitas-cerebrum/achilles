@@ -13,7 +13,7 @@
 // title card of its own, the footage with each "Step N:" caption in a strip BELOW it, and a closing card of
 // its own with Expected and Actual; drawn into the picture so that every player shows them.
 // A caption track (mov_text) alone is not enough: browser players, trackers' inline players and Test Lab
-// ignore it, so a video with only a track reaches its reader uncaptioned (PAYEX-3357, 2026-12-18).
+// ignore it, so a video with only a track reaches its reader uncaptioned (a live run, 2026-12-18).
 // The footage is never covered or changed: the band is added under it, and the original recording is kept.
 //
 // WHAT IT WRITES (next to the recording, or in --out):
@@ -241,7 +241,7 @@ export function toVtt(cues) {
 /**
  * Breaks every token longer than `perLine` characters, so libass (which wraps only at spaces) never runs it off the
  * card or the strip: after the last . / _ or - that fits, else before a camelCase capital, anywhere as a last resort. Words that fit are untouched.
- * Live run, 2026-12-18: consumerWebMenuAndCheckout.paymentMethods.buttonDelete was clipped on both sides.
+ * Live run, 2026-12-18: a key like bookshopWebMenuAndCheckout.paymentMethods.removeButton was clipped on both sides.
  */
 export function breakLongTokens(text, perLine) {
   const n = Math.max(4, Math.floor(perLine));
