@@ -86,6 +86,25 @@ test('git commit and gh pr: AI attribution on the whole command surface is denie
   expect((await $.tool.call({ tool: 'Bash', command: "git commit -m x -m 'Co-Authored-By: Claude <noreply@anthropic.com>'" })).deny).toBeUndefined()
 })
 
+test('a search beside a commit or a PR is not its attribution; a signature in the message on the same line still is', async ($, on) => {
+  const h = engine(on)
+  const { bash, orchestrator } = await setup($, h)
+  for (const c of [
+    'grep -rln "Generated with Claude Code" docs && git commit -m "docs: drop the footer"',
+    'git log -1 --format=%B | grep -i "co-authored-by: claude"; git commit -m "fix: x"',
+    'git log --grep "Co-Authored-By: Claude" --oneline && git commit -m "chore: tidy"',
+    'gh pr create --draft --title fix --body ok; rg -n "claude.ai/code" .',
+    'gh pr list --search "Generated with Claude" && gh pr create --draft --title x --body y',
+  ])
+    expect((await bash(c, orchestrator)).deny).toBeUndefined()
+  for (const c of [
+    "grep -rn x . && git commit -m 'fix: x' -m 'Co-Authored-By: Claude <noreply@anthropic.com>'",
+    'MSG="Generated with [Claude Code](https://claude.ai/code)"; grep -q x f && git commit -m "$MSG"',
+  ])
+    expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a commit/)
+  expect((await bash("git log --oneline | head -1; gh pr create --draft --title x --body 'See https://claude.ai/code'", orchestrator)).deny).toMatch(/AI-attribution in a pull request/)
+})
+
 test('commit grammar is advice: multi-journey, feat(e2e) and review(...) subjects get a note and still run', async ($, on) => {
   const h = engine(on)
   const session = mock.session(on)

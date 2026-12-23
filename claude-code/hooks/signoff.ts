@@ -514,6 +514,11 @@ function filingOf(args: Record<string, unknown>): { defect: boolean; text: strin
 }
 
 /** `gh issue create` with a bug, rework or defect label, and the title and body it carries. */
+/** True when the line runs a tracker search (`gh issue list|search|view`, `gh search issues`); the words in an echo or a message are not one. */
+export function ghIssueSearch(command: string): boolean {
+  return commands(command).commands.some(({ args: a }) => a[0] === 'gh' && ((a[1] === 'issue' && ['list', 'search', 'view'].includes(a[2] ?? '')) || (a[1] === 'search' && a[2] === 'issues')))
+}
+
 function ghFiling(command: string): { defect: boolean; text: string } | undefined {
   for (const cmd of commands(command).commands) {
     const a = cmd.args
@@ -545,7 +550,7 @@ export function registerSignoff(on: On) {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (isDisabled() || !/\bgh\b/.test(e.command) || !/\bissue\b/.test(e.command)) return next(e)
     const w = await who($, e.agentId)
-    if (w && /\bgh\s+issue\s+(list|search|view)\b|\bgh\s+search\s+issues\b/.test(e.command)) {
+    if (w && ghIssueSearch(e.command)) {
       await editRun($, w.run.id, r => ({ ...r, trackerSearches: (r.trackerSearches ?? 0) + 1 }))
       return next(e)
     }

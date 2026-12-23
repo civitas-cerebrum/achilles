@@ -45,7 +45,8 @@ const PERF_CONFIG = 'tests/perf/perf-onboarding.config.json'
 
 type Verdict = { deny?: string; notes: string[]; command: string; writes?: string[] }
 
-type Ctx = { root: string; home: string; who: Who; rules: FactoryRules | undefined; text: string }
+// `surface` is the line with the arguments of its search commands blanked (see surfaceOf).
+type Ctx = { root: string; home: string; who: Who; rules: FactoryRules | undefined; text: string; surface: string }
 
 // ── the model: top-level commands, one level of sh -c / eval, the cwd a cd moves ──
 
@@ -107,7 +108,7 @@ async function judgeGit($: EngineInterface, ctx: Ctx, j: Judged, v: Verdict) {
   if (git.configs.includes('commit.gpgsign=false') || hasFlag(rest, ['--no-verify', '--no-gpg-sign'], 'n', 'mFCctSu'))
     v.deny ??= `git commit must not bypass hooks or signing (--no-verify, -n, --no-gpg-sign, -c commit.gpgsign=false). Investigate what the hook refuses and fix that.${REFS(COMMIT_REF)}`
   const messages: string[] = []
-  let scan = ctx.text + j.cmd.heredocs.join('\n')
+  let scan = ctx.surface + j.cmd.heredocs.join('\n')
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!
     if (a === '--') break
@@ -233,6 +234,34 @@ async function judgeK6($: EngineInterface, ctx: Ctx, j: Judged, v: Verdict) {
   if (prod !== '' && prod === target && config.production?.allowed !== true) v.deny ??= `${target} is the configured production origin and production.allowed is not true; production load needs production.allowed: true in ${PERF_CONFIG} (a deliberate opt-in).${refs}`
 }
 
+// ── the text a commit or a PR could carry ──
+
+// The attribution checks read the whole line, so a message built in a variable, a substitution or a pipe
+// is still seen. A search command's arguments are patterns and paths, never text a commit or a PR
+// carries: a `grep -rn` for a signature, `git log --grep …` or `gh pr list --search …` on the same line
+// as a commit is no attribution.
+const SEARCHES = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack'])
+
+export function isSearch(args: readonly string[]): boolean {
+  const [c, s, t] = args
+  if (SEARCHES.has(c ?? '')) return true
+  if (c === 'git') return ['log', 'show', 'grep', 'shortlog', 'reflog'].includes(gitCall(args)?.sub ?? '')
+  if (c === 'gh') return s === 'search' || ['view', 'list', 'search', 'diff', 'checks', 'status'].includes(t ?? '')
+  return false
+}
+
+/** The line with the arguments of its top-level search commands blanked out. */
+export function surfaceOf(text: string, all: readonly Judged[]): string {
+  let out = text
+  for (const { cmd, nested } of all) {
+    if (nested || cmd.spans.length === 0 || !isSearch(cmd.args)) continue
+    const from = cmd.spans[0]!.start
+    const to = cmd.spans[cmd.spans.length - 1]!.end
+    out = `${out.slice(0, from)}${' '.repeat(to - from)}${out.slice(to)}`
+  }
+  return out
+}
+
 // ── gh pr create|edit|comment|review and gh issue create|edit|comment: attribution (deny). The sign-off hook judges the publish itself. ──
 
 const GH_WRITES: Record<string, string[]> = { pr: ['create', 'edit', 'comment', 'review'], issue: ['create', 'edit', 'comment'] }
@@ -241,7 +270,7 @@ async function judgeGh($: EngineInterface, ctx: Ctx, j: Judged, v: Verdict) {
   const a = j.cmd.args
   if (a[0] !== 'gh' || !(GH_WRITES[a[1] ?? ''] ?? []).includes(a[2] ?? '')) return
   const what = a[2] === 'comment' || a[2] === 'review' ? 'comment' : a[1] === 'pr' ? 'pull request' : 'issue'
-  let scan = ctx.text
+  let scan = ctx.surface
   for (let i = 3; i < a.length; i++) {
     const t = a[i]!
     const file = t === '--body-file' || t === '-F' ? a[++i] : t.startsWith('--body-file=') ? t.slice('--body-file='.length) : undefined
@@ -956,8 +985,8 @@ export async function judgeBash($: EngineInterface, command: string, w: Who): Pr
       v.notes.push(threeLine('process.state', `Bash command is too long to split (over 32 KB), so it may reach ${stateDir}/ — its files are trust anchors written only by the project's own tools.`, typeof state.action === 'string' ? state.action : undefined, typeof state.doc === 'string' ? state.doc : undefined))
     return v
   }
-  const ctx: Ctx = { root, home, who: w, rules, text: command }
   const all = expand(command, root, home)
+  const ctx: Ctx = { root, home, who: w, rules, text: command, surface: surfaceOf(command, all) }
   // Record-only input for the touched list: a parser surprise must never become a refusal.
   try {
     v.writes = shellWrites(all, home)

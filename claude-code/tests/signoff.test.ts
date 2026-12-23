@@ -280,6 +280,9 @@ test('gh issue create with a bug label needs a confirmed defect id; other gh iss
   const { orchestrator } = await setup($, h)
   const bash = (command: string) => $.tool.call({ tool: 'Bash', command, agentId: orchestrator } as never)
   expect((await bash('gh issue create --title "Address in the wrong blank" --label bug --body "steps"')).deny).toContain('before the run searched the tracker')
+  // Words that only name a search are not one.
+  expect((await bash('echo "gh issue list" && grep -rn "gh search issues" docs')).deny).toBeUndefined()
+  expect((await bash('gh issue create --title "Address in the wrong blank" --label bug --body "steps"')).deny).toContain('before the run searched the tracker')
   expect((await bash('gh issue list --search "wrong blank" --state all')).deny).toBeUndefined()
   expect((await bash('gh issue create --title "Address in the wrong blank" --label bug --body "steps"')).deny).toContain('Dispatch an achilles-reproducer')
   expect((await bash('gh issue create --title "Add a dark mode" --label enhancement --body "idea"')).deny).toBeUndefined()
