@@ -17,11 +17,11 @@ const each = (commands, want, dir) => { for (const c of commands) assert.equal(b
 // ── the recorded payloads ──
 
 const payloads = JSON.parse(readFileSync(join(here, 'release-guard.payloads.json'), 'utf8'));
-const recorded = [...payloads.releases.map(p => [p, at5]), ...payloads.reads.map(p => [p, at5]), ...payloads.extra.map(p => [p, at9])];
+const recorded = [...payloads.releases, ...payloads.reads, ...payloads.branches].map(p => [p, at5]).concat(payloads.extra.map(p => [p, at9]));
 
 test('property: what the first guard stopped is stopped, unless it is a recorded harmless mention', () => {
   for (const [p, dir] of recorded) {
-    if (p.old === 'silent' || p.expected === 'silent') continue;
+    if (p.old === 'silent' || !p.old || p.expected === 'silent' || p.why?.startsWith('known limit')) continue;
     assert.notEqual(bash(p.command, dir), 'silent', p.command);
   }
 });
@@ -55,7 +55,7 @@ test('a release asks inside every construct and wrapper', () => {
 test('text is only harmless while nothing on the line can run it', () => {
   each([
     // The output of a group, a loop or a function goes on.
-    '{ echo npm publish; } | sh', '(echo npm publish) | sh', 'if true; then echo npm publish; fi | sh', 'for a in 1; do echo npm publish; done | bash', '{ echo npm publish; } > f; sh f',
+    '{ echo npm publish; } | sh', '(echo npm publish) | sh', 'if true; then echo npm publish; fi | sh', 'for a in 1; do echo npm publish; done | bash', '{ echo npm publish; } > f; sh f', '(echo npm publish) > f; sh f',
     'echo npm publish | while read c; do $c; done', 'echo npm publish | { cat; bash; }', 'echo npm publish |& sh', 'echo npm publish > >(sh)', 'echo npm publish | FOO=1 sh', 'echo npm publish | xargs -I{} sh -c {}', 'cat <<EOF |\nnpm publish\nEOF\nbash',
     'exec > f; echo npm publish; sh f', 'exec 3>f; echo npm publish >&3; sh f',
     // The harmless program is not what it seems, or runs one of its arguments.
@@ -72,8 +72,30 @@ test('text is only harmless while nothing on the line can run it', () => {
   ], 'ask');
 });
 
+test('a program that something else on the line configures does not make a saved text harmless', () => {
+  each([
+    // git and gh are only inert as plain calls: a hook, a helper program or an unknown subcommand may run the file.
+    'echo "npm publish" > f; git bisect run ./f', 'echo "npm publish" > f; git -c core.editor=./f commit', 'echo "npm publish" > f; gh extension install ./x', 'echo "npm publish" > f; git fetch --upload-pack=./f .', 'echo "npm publish" > f; GIT_PAGER=./f git log',
+    // Files that git, GitHub or the next shell runs.
+    'echo "npm publish" >> ~/.zshrc', 'cd ~ && echo "npm publish" >> .profile', 'echo "npm publish" > /Users/x/.config/a', 'cat > .github/workflows/a.yml <<EOF\nrun: npm publish\nEOF', 'cd .github/workflows && echo "run: npm publish" > a.yml',
+    'echo "npm publish" | tee r.sh; sh r.sh', 'echo "npm publish" | tee .git/hooks/pre-push',
+    // sed and awk can write and run.
+    "sed -n 's/x/npm publish/e' f", "sed 's/x/npm publish/w r.sh' f; sh r.sh", 'echo "npm publish" | awk \'{system($0)}\'', 'grep -h "npm publish" f | sed -f s.sed',
+    // A message is a file to an editor.
+    'git commit -e -m "npm publish"', 'export GIT_EDITOR=sh; git commit -m "npm publish"', 'xargs -I{} grep "npm publish" {}',
+  ], 'ask');
+});
+
+test('a push that asks only for its variable says how to avoid the question', () => {
+  const reason = command => decide({ tool_name: 'Bash', tool_input: { command } }, at5).reason;
+  assert.match(reason('git push origin "$B"'), /HEAD or "refs\/heads\/\$BRANCH"/);
+  assert.doesNotMatch(reason('git push origin "$B" v1.2.3'), /HEAD or/);
+  assert.doesNotMatch(reason('git push origin "$B" tags/v1'), /HEAD or/);
+  assert.doesNotMatch(reason('git push origin "$B"; npm publish'), /HEAD or/);
+});
+
 test('a variable where the tag, ref, workflow or command belongs asks', () => {
-  each(['git push origin "$TAG"', 'git push origin HEAD:$B', 'git push $ARGS', 'git $C', 'npm $C', 'G=git; $G tag v1.2.3', 'gh workflow run "$W"', 'gh api -X POST "$URL"', 'gh api "repos/$R/releases" -f tag_name=v1', 'gh api repos/o/r/git/refs -f "ref=$REF"'], 'ask');
+  each(['git push origin "$TAG"', 'git push origin HEAD:$B', 'git push $ARGS', 'git $C', 'npm $C', 'G=git; $G tag v1.2.3', 'gh workflow run "$W"', 'npm run "$S"', 'gh api -X POST "$URL"', 'gh api "repos/$R/releases" -f tag_name=v1', 'gh api repos/o/r/git/refs -f "ref=$REF"'], 'ask');
   each(['git push -u origin "$(git branch --show-current)"', 'git push origin $(git rev-parse --abbrev-ref HEAD)', 'git push origin "$X:refs/heads/main"', 'gh api "repos/$R/pulls/1/comments" -f body=ok', 'gh api -X DELETE "repos/$R/git/refs/heads/x"', 'gh api "repos/$R/releases"'], 'silent');
 });
 
@@ -117,6 +139,8 @@ test('gh api: a field without -X is a POST; an explicit method wins', () => {
 test('a command that makes a patch number past 9 is denied', () => {
   each(['git tag 0.2.10', 'git -C r tag 0.2.10', 'git push origin 0.2.10', 'npm version 0.2.10', 'gh release create v1.3.12', 'git tag 0.2.11-rc.1', 'gh api repos/o/r/releases -f tag_name=v1.2.13 -f name="v1.2.13"', 'if true; then git tag 1.2.10; fi', 'bash -c "npm version 0.2.10"'], 'deny');
   each(['npm version patch', 'npm version prepatch', 'npm version --no-git-tag-version patch', 'npm version -m "x" patch', 'npm --prefix . version patch', 'yarn version --patch', 'npm version patch; echo "'], 'deny', at9);
+  each(['npm pkg set version=0.2.10', 'npm pkg set name=x version="0.2.10"'], 'deny');
+  each(['npm pkg set version=0.3.0', 'npm pkg get version'], 'silent');
   each(['npm version minor', 'npm version -m patch minor', 'git tag 0.3.0 -m "after 0.2.10 was refused"'], 'ask', at9);
   each(['npm version patch'], 'ask');
   each(['git log --oneline 0.2.10..HEAD'], 'silent');

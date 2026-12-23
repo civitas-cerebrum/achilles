@@ -515,12 +515,11 @@ function filingOf(args: Record<string, unknown>): { defect: boolean; text: strin
 
 const isIssueSearch = (a: readonly string[]) => a[0] === 'gh' && ((a[1] === 'issue' && ['list', 'search', 'view'].includes(a[2] ?? '')) || (a[1] === 'search' && a[2] === 'issues'))
 
-/** True when the line runs a tracker search (`gh issue list|search|view`, `gh search issues`), also in `$(…)`, `sh -c` or under sudo; the words in an echo or a message are not one. */
+/** True when the line runs a tracker search (`gh issue list|search|view`, `gh search issues`), also as `N=$(…)`, in `sh -c` or under sudo. The words in an echo, a message or a --body are not one. */
 function ghIssueSearch(command: string): boolean {
-  const lines = [command, ...[...command.matchAll(/\$\(([^)]*)\)|`([^`]*)`/g)].map(m => m[1] ?? m[2] ?? '')]
-  const runs = lines.flatMap(l => commands(l).commands).flatMap(c => {
-    const inner = nestedCommand(c.args)
-    return inner === undefined ? [c] : commands(inner).commands
+  const runs = commands(command).commands.flatMap(c => {
+    const inner = [nestedCommand(c.args), ...c.assign.map(x => /^\w+=\$\(([\s\S]*)\)$/.exec(x)?.[1])].filter((x): x is string => x !== undefined)
+    return [c, ...inner.flatMap(x => commands(x).commands)]
   })
   return runs.some(({ args }) => isIssueSearch(args[0] === 'sudo' ? args.slice(args.indexOf('gh')) : args))
 }
@@ -557,10 +556,8 @@ export function registerSignoff(on: On) {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (isDisabled() || !/\bgh\b/.test(e.command) || !/\bissue\b/.test(e.command)) return next(e)
     const w = await who($, e.agentId)
-    if (w && ghIssueSearch(e.command)) {
-      await editRun($, w.run.id, r => ({ ...r, trackerSearches: (r.trackerSearches ?? 0) + 1 }))
-      return next(e)
-    }
+    // A filing on the same line is still judged, against the searches made before it: this one's result is not read yet.
+    if (w && ghIssueSearch(e.command)) await editRun($, w.run.id, r => ({ ...r, trackerSearches: (r.trackerSearches ?? 0) + 1 }))
     const filing = w ? ghFiling(e.command) : undefined
     if (!filing?.defect) return next(e)
     const r = await judgeFiling($, filing.text, w)

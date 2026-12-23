@@ -118,6 +118,12 @@ test('a signature that a search prints into a commit, a PR or a file is attribut
     `rg --passthru ZZZ --replace '${sig}' m.txt > n.txt && git commit -F n.txt`,
     `grep -h '${sig}' notes.txt | git commit -F -`,
     `{ grep -h '${sig}' notes.txt; } | git commit -F -`,
+    `{ grep -h '${sig}' notes.txt; } > m.txt; git commit -F m.txt`,
+    `(grep -h '${sig}' notes.txt) > m.txt; git commit -F m.txt`,
+    `for f in a b; do grep -h '${sig}' $f; done > m.txt; git commit -F m.txt`,
+    `(grep -h '${sig}' notes.txt; true) | git commit -F -`,
+    `exec > m.txt; grep -h '${sig}' notes.txt; git commit -F m.txt`,
+    `grep '${sig}' notes.txt; git commit -m "$_"`,
   ])
     expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a commit/)
   for (const c of [
@@ -125,6 +131,10 @@ test('a signature that a search prints into a commit, a PR or a file is attribut
     `gh pr view 1 --json body -q '.body + "${sig}"' > b.md; gh pr create --draft --title x --body-file b.md`,
   ])
     expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a pull request/)
+  for (const c of [`gh pr close 3 --comment '${sig}'`, `gh pr reopen 3 --comment '${sig}'`, `gh issue close 3 --comment '${sig}'`])
+    expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a comment/)
+  expect((await bash(`gh pr merge 3 --squash --body '${sig}'`, orchestrator)).deny).toMatch(/AI-attribution in a pull request/)
+  expect((await bash("gh pr close 3 --comment 'superseded'", orchestrator)).deny).toBeUndefined()
   expect((await bash(`grep -rn '${sig}' . 2>/dev/null | head -5; git commit -m 'fix: x'`, orchestrator)).deny).toBeUndefined()
 })
 

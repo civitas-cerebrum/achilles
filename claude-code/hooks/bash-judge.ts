@@ -259,8 +259,12 @@ function isPrinted(args: readonly string[], i: number): boolean {
   return takes(args[i]) || takes(args[i - 1])
 }
 
+// The output of a group or a loop, `$_`, exec or a function can carry a search's text on: nothing is blanked then.
+const CARRIES_ON = /\$_\b|\$\{_\b|\bexec\b|\bfunction\b|[\w-]\s*\(\)|[)}][ \t]*([\d&<][^;\n]*)?[|>]|\b(done|fi|esac)\b[^;&\n]*[|>]/
+
 /** The line with what its top-level searches look for blanked out. */
 function surfaceOf(text: string, all: readonly Judged[]): string {
+  if (CARRIES_ON.test(text)) return text
   const top = all.filter(j => !j.nested && j.cmd.spans.length > 0).map(j => j.cmd)
   const feedsNext = (k: number) => {
     const next = top[k + 1]
@@ -284,14 +288,15 @@ function surfaceOf(text: string, all: readonly Judged[]): string {
   return out
 }
 
-// ── gh pr create|edit|comment|review and gh issue create|edit|comment: attribution (deny). The sign-off hook judges the publish itself. ──
+// ── gh pr and gh issue calls that write text: attribution (deny). The sign-off hook judges the publish itself. ──
 
-const GH_WRITES: Record<string, string[]> = { pr: ['create', 'edit', 'comment', 'review'], issue: ['create', 'edit', 'comment'] }
+const GH_WRITES: Record<string, string[]> = { pr: ['create', 'edit', 'comment', 'review', 'merge', 'close', 'reopen'], issue: ['create', 'edit', 'comment', 'close', 'reopen'] }
+const GH_COMMENTS = new Set(['comment', 'review', 'close', 'reopen'])
 
 async function judgeGh($: EngineInterface, ctx: Ctx, j: Judged, v: Verdict) {
   const a = j.cmd.args
   if (a[0] !== 'gh' || !(GH_WRITES[a[1] ?? ''] ?? []).includes(a[2] ?? '')) return
-  const what = a[2] === 'comment' || a[2] === 'review' ? 'comment' : a[1] === 'pr' ? 'pull request' : 'issue'
+  const what = GH_COMMENTS.has(a[2] ?? '') ? 'comment' : a[1] === 'pr' ? 'pull request' : 'issue'
   let scan = ctx.surface
   for (let i = 3; i < a.length; i++) {
     const t = a[i]!
@@ -299,7 +304,7 @@ async function judgeGh($: EngineInterface, ctx: Ctx, j: Judged, v: Verdict) {
     if (file !== undefined && file !== '-') scan += `\n${(await readText($, resolve(j.dir, file, ctx.home))) ?? ''}`
   }
   if (ATTRIBUTION.test(scan)) v.deny ??= `AI-attribution in ${what === 'issue' ? 'an' : 'a'} ${what} (Co-Authored-By: Claude …, Claude-Session:, "Generated with Claude Code", a claude.ai/code URL) is refused: ${what === 'pull request' ? 'PRs' : `${what}s`} made by Achilles agents carry no AI attribution. Remove it from the title and body.${REFS(COMMIT_REF, OUTBOUND_REF)}`
-  if (v.deny === undefined && (a[1] === 'issue' || a[2] === 'comment' || a[2] === 'review')) {
+  if (v.deny === undefined && (a[1] === 'issue' || GH_COMMENTS.has(a[2] ?? ''))) {
     const unreachable = await unreachableFiles($, scan)
     if (unreachable.length > 0) v.deny = unreachableDeny(`this ${what}`, unreachable).replace(/^achilles: /, '')
   }
