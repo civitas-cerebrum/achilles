@@ -16,6 +16,7 @@ import {
   readRuns,
   readText,
   run,
+  slugOf,
   under,
   walk,
   who,
@@ -26,6 +27,7 @@ import { basename } from './posix'
 import { consoleFinding, harFindings } from './secrets'
 import { commands, nestedCommand } from './shell'
 import { flowProblem as sharedFlowProblem, listedSteps, manifestFlowSteps, stepActs, type FlowStep } from '../../cli/lib/full-flow.mjs'
+import { CAUSES, addUp, countLine, isBlocked, judgeRecord, rowsOf, settle, type AttemptRow } from '../../cli/lib/defect-record.mjs'
 
 // Hook 3, sign-off: a ticket transition to a completed state and a non-draft `gh pr create|ready`
 // are the moments a verdict leaves the run. The adapter records the reviewers' sign-off receipt
@@ -53,6 +55,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DEGENERATE = new Set(['', '-', '.', '..', 'evidence', 'json', 'head'])
 const MAX_READ = 4 * 1024 * 1024
 const CONFIRMATIONS = '.achilles/defect-confirmations'
+/** Every dispatch on a defect with its attempts and outcome, also the ones that reached no verdict; a confirmation is only ever a verdict. */
+const ATTEMPTS = '.achilles/defect-attempts'
 const CONFIRM_REF = 'skills/achilles-orchestrator/references/verify-change/phase-7a-defect-confirmation.md'
 const CREATE = /createJiraIssue|create_issue|createIssue/
 const SEARCH = /search|jql|query|list_?issues|getJiraIssue|get_issue|getIssue/i
@@ -353,6 +357,30 @@ export async function confirmationOf($: EngineInterface, top: string, defectId: 
   return { verdict: str(c.verdict), path, record: c as Record<string, unknown> }
 }
 
+type Attempts = { ticket: string; 'defect-id': string; dispatches: { by: string; report?: string; at: string; outcome: string; needs?: string[]; rows: AttemptRow[] }[] }
+const attemptsPath = (top: string, id: string) => `${top}/${ATTEMPTS}/${id.replace(/-D[0-9]+$/, '')}/${id}.json`
+
+/** The dispatches on record for a defect, and whether this session's adapter wrote them; a file changed since then is not read. */
+async function attemptsOf($: EngineInterface, top: string, id: string): Promise<{ dispatches: Attempts['dispatches']; own: boolean }> {
+  const path = attemptsPath(top, id)
+  const text = await readText($, path)
+  const recorded = (await readReceiptHashes($))[path]
+  if (text === undefined || (recorded !== undefined && recorded !== hashText(text))) return { dispatches: [], own: false }
+  try {
+    const d = (JSON.parse(text) as Attempts).dispatches
+    return { dispatches: Array.isArray(d) ? d : [], own: recorded !== undefined }
+  } catch {
+    return { dispatches: [], own: false }
+  }
+}
+
+/** What an unconfirmed defect needs, when the last dispatch left it without a verdict; undefined otherwise. */
+async function unconfirmedNeeds($: EngineInterface, top: string, id: string): Promise<string | undefined> {
+  const { dispatches, own } = await attemptsOf($, top, id)
+  const last = dispatches.at(-1)
+  return own && last?.outcome === 'unconfirmed' ? (last.needs ?? []).join('; ') : undefined
+}
+
 /** The ticket's defect ids its sentinels cite: `[SENTINEL <KEY>-D<n>]` in any spec under the checkout. */
 async function sentinelIds($: EngineInterface, top: string, key: string): Promise<string[]> {
   const re = new RegExp(`\\[SENTINEL (${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}-D[0-9]+)\\]`, 'g')
@@ -384,7 +412,9 @@ async function unconfirmedForSignoff($: EngineInterface, top: string, key: strin
   const out: string[] = []
   for (const id of await sentinelIds($, top, key)) {
     const c = await confirmationOf($, top, id)
-    if ('missing' in c) out.push(`the sentinel [SENTINEL ${id}]: ${c.missing}`)
+    const needs = 'missing' in c ? await unconfirmedNeeds($, top, id) : undefined
+    if (needs !== undefined) out.push(`the sentinel [SENTINEL ${id}]: ${id} is unconfirmed (it needs ${needs}): remove the sentinel, or keep the test without test.fail`)
+    else if ('missing' in c) out.push(`the sentinel [SENTINEL ${id}]: ${c.missing}`)
     else if (c.verdict !== 'bug') out.push(`the sentinel [SENTINEL ${id}]: the reproducer's verdict is \`${c.verdict}\`, not \`bug\``)
   }
   if (surface.kind === 'comment' && surface.body && REPORTS_DEFECTS.test(surface.body)) {
@@ -393,7 +423,11 @@ async function unconfirmedForSignoff($: EngineInterface, top: string, key: strin
     if (cited.length === 0 && held.length === 0) out.push(`this comment reports defects for ${key}, and no defect of ${key} has a recorded confirmation`)
     for (const id of cited) {
       const c = await confirmationOf($, top, id)
-      if ('missing' in c) out.push(`the comment cites ${c.missing}`)
+      if (!('missing' in c)) continue
+      const needs = await unconfirmedNeeds($, top, id)
+      if (needs === undefined) out.push(`the comment cites ${c.missing}`)
+      // an unconfirmed defect may be reported as what it is
+      else if (!surface.body.split('\n').some(l => l.includes(id) && /\b(unconfirmed|not confirmed)\b/i.test(l))) out.push(`${id} is unconfirmed, and the comment does not say so: write "${id}: unconfirmed, needs ${needs}" on its line`)
     }
   }
   return out
@@ -408,10 +442,13 @@ export async function judgeFiling($: EngineInterface, text: string, w?: Who): Pr
   if (cited.length === 0)
     return { deny: `achilles: this files a defect that cites no confirmed defect id (<TICKET>-D<n>). ${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/<ticket>/<defect-id>.json; then file it citing that id. A defect the reproducer did not call a bug is filed only on the user's decision, from the main session (${CONFIRM_REF}).` }
   const problems: string[] = []
+  const open: string[] = []
   let bug = false
   for (const id of cited) {
     const c = await confirmationOf($, top, id)
-    if ('missing' in c) problems.push(c.missing)
+    const needs = 'missing' in c ? await unconfirmedNeeds($, top, id) : undefined
+    if (needs !== undefined) open.push(`${id} is unconfirmed: it needs ${needs}`)
+    else if ('missing' in c) problems.push(c.missing)
     else if (c.verdict !== 'bug') problems.push(`${id}: the reproducer's verdict is \`${c.verdict}\`, not \`bug\``)
     else {
       const gaps = await crossPlatformGaps(c.record, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${top}/${p}`).catch(() => undefined)))
@@ -422,6 +459,8 @@ export async function judgeFiling($: EngineInterface, text: string, w?: Who): Pr
     }
   }
   if (bug) return {}
+  if (problems.length === 0) return { deny: `achilles: nothing is filed for a defect no reproducer could confirm:\n${open.map(s => `  - ${s}`).join('\n')}\nList it in the report as unconfirmed with what it needs, and go on with the run (${CONFIRM_REF}).` }
+  problems.push(...open)
   return { deny: `achilles: this defect filing has no independently confirmed bug behind it:\n${problems.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/<ticket>/<defect-id>.json. A defect with another verdict is filed only on the user's decision, from the main session (${CONFIRM_REF}).` }
 }
 
@@ -551,13 +590,13 @@ export async function recordReceipt($: EngineInterface, w: Who, e: TurnCompleteI
   }
 }
 
-/** The defect-repro blocks a reproducer's report or hand-back carries: fenced json with a defect-id and a verdict. */
+/** The defect-repro blocks a reproducer's report or hand-back carries: fenced json with a defect-id and a verdict, or a blocked status. */
 export function confirmationBlocks(text: string): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = []
   for (const m of text.matchAll(/```json\s*\n([\s\S]*?)```/g)) {
     try {
       const v = JSON.parse(m[1]!) as Record<string, unknown>
-      if (v && typeof v === 'object' && typeof v['defect-id'] === 'string' && typeof v.verdict === 'string') out.push(v)
+      if (v && typeof v === 'object' && typeof v['defect-id'] === 'string' && (typeof v.verdict === 'string' || isBlocked(v))) out.push(v)
     } catch {
       /* not a confirmation block */
     }
@@ -578,6 +617,9 @@ export async function evidenceGaps($: EngineInterface, cwd: string, block: Recor
   if (video === 'skipped') {
     if (!optedOut) gaps.push(`a bug with video: skipped, and the run did not opt out of evidence videos (ACHILLES_EVIDENCE_VIDEO=off, or "Evidence video: off (<reason>)" in the brief); record the captioned MP4 with npx --no-install achilles-video (${VIDEO_REF})`)
     else if (!/^opted out/.test(skipped)) gaps.push('a bug with video: skipped and no video-skipped reason ("opted out: <why>")')
+  } else if (video === 'not-captured') {
+    // the verdict rests on what was seen; a defect that shows rarely may never be on a recording
+    if (str(block['video-not-captured']).trim().length < 12) gaps.push('a bug with video: not-captured and no video-not-captured reason (when it was seen without a recording, and how many recorded attempts did not show it)')
   } else if (!/\.mp4$/.test(video)) gaps.push(`a bug with no captioned reproduction MP4 (video: <path>.mp4, recorded with npx --no-install achilles-video; a .webm alone is not one) (${VIDEO_REF})`)
   else {
     const st = await $.fs.stat(at(video)).catch(() => undefined)
@@ -937,6 +979,33 @@ export async function baselineGaps(
   return gaps
 }
 
+/** The files a record names outside its evidence list, that do not exist: a ruled-out cause's capture, the report of an earlier attempt. A sentence or a URL where a capture belongs is told what to write. */
+async function namedFileGaps(block: Record<string, unknown>, isFile: (p: string) => Promise<boolean>): Promise<string[]> {
+  const causes = (block['other-causes'] ?? {}) as Record<string, { 'shown-by'?: unknown } | undefined>
+  const earlier = (block.reproduction as { earlier?: { report?: unknown }[] } | undefined)?.earlier
+  const named = [...CAUSES.map(k => [`other-causes.${k}.shown-by`, str(causes[k]?.['shown-by'])]), ...(Array.isArray(earlier) ? earlier.map(e => ['reproduction.earlier.report', str(e?.report) || '(none)']) : [])]
+  const out: string[] = []
+  for (const [at, f] of named) if (f && !(await isFile(f)))
+    out.push(at.endsWith('.shown-by') && /\s|:\/\//.test(f)
+      ? `${at} is not the path of a file: "${f}". Save what it says to a file in your evidence folder and write only that path here (shown-by: .achilles/runs/<run>/…/<name>.txt); the sentence belongs in how`
+      : `${at}: ${f} does not exist, or is not a file`)
+  return out
+}
+
+// Two reproducers of one defect may end their turns at the same moment. A session's experts share this module, so reading
+// what is on record, settling and writing run one after the other per defect; the checks before them stay parallel.
+const settling = new Map<string, Promise<unknown>>()
+async function inTurn<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const mine = (settling.get(id) ?? Promise.resolve()).then(work)
+  const done = mine.catch(() => undefined)
+  settling.set(id, done)
+  try {
+    return await mine
+  } finally {
+    if (settling.get(id) === done) settling.delete(id)
+  }
+}
+
 /** Called at a reproducer's turn end (hooks.ts): records each verdict it reported as the defect's confirmation. */
 export async function recordConfirmation($: EngineInterface, w: Who, e: TurnCompleteInput) {
   if (w.role !== 'reproducer' || !w.expert) return
@@ -947,6 +1016,11 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const refused: string[] = []
   const incomplete: string[] = []
   const unverified: string[] = []
+  const told: string[] = []
+  const at = new Date(await $.clock.now()).toISOString()
+  const label = slugOf(w.expert.report ?? w.expert.brief) ?? w.expert.agentId
+  const here = (p: string) => $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).then(Boolean, () => false)
+  const isFile = (p: string) => $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).then(st => Boolean(st) && st.kind !== 'dir', () => false)
   const optedOut = await videoOptedOut($, { agentId: w.expert.agentId, run: w.run, brief: w.expert.brief ? under(cwd, w.expert.brief) : undefined })
   // The PR or branch the change build claims to be is the one the brief put under test.
   const brief = w.expert.brief ? await readText($, under(cwd, w.expert.brief)) : undefined
@@ -978,20 +1052,72 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     checks.set(sha, { command: command.join(' '), exit: r.ok ? r.exitCode : -1, ...(parents ? { parents } : {}), ...(fetched.length ? { fetched } : {}), ...(!ok && missing ? { missing } : {}) })
     return parents ?? (missing ? null : undefined)
   }
+  // What is on record for a defect: every earlier dispatch, and a bug this session's adapter vouches for or an earlier session wrote.
+  const onRecord = async (id: string, path: string) => {
+    const c = await confirmationOf($, top, id)
+    const vouched = !('missing' in c)
+    const known = (await readReceiptHashes($))[path] !== undefined
+    // a record changed since the adapter wrote it is nobody's word; one from an earlier session counts, and is not vouched for
+    const held = vouched ? c.record : known ? undefined : await readJson<Record<string, unknown>>($, path)
+    const { dispatches } = await attemptsOf($, top, id)
+    const by = str((held?.recordedBy as { agentId?: unknown } | undefined)?.agentId) || 'an earlier record'
+    const history = held && !dispatches.some(d => d.by === by) ? [{ by, at: str(held.recordedAt), outcome: str(held.verdict), rows: rowsOf(held, slugOf(str(held.report)) ?? by) }, ...dispatches] : dispatches
+    // the same reproducer completing its own report replaces it
+    return { history, held, vouched, heldBug: held?.verdict === 'bug' && by !== w.expert!.agentId }
+  }
+  const addAttempts = async (id: string, ticket: string, block: Record<string, unknown>, outcome: string, history: Attempts['dispatches'], needs?: string[]): Promise<string> => {
+    const dispatches = [...history.filter(d => d.by !== w.expert!.agentId), { by: w.expert!.agentId, ...(w.expert!.report ? { report: w.expert!.report } : {}), at, outcome, ...(needs ? { needs } : {}), rows: rowsOf(block, label) }]
+    const text = `${JSON.stringify({ ticket, 'defect-id': id, dispatches }, null, 2)}\n`
+    await $.fs.write(attemptsPath(top, id), text)
+    await writeReceiptHash($, attemptsPath(top, id), hashText(text))
+    return countLine(addUp(dispatches))
+  }
+  // A dispatch that changes no verdict: its attempts are added, a recorded bug stays, and without one the defect is unconfirmed.
+  const settleOpen = async (id: string, ticket: string, block: Record<string, unknown>): Promise<string> => {
+    const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
+    const { history, held, vouched, heldBug } = await onRecord(id, path)
+    const s = settle(block, w.expert!.agentId, history, heldBug)
+    if (s.outcome !== 'keep-bug') {
+      const line = await addAttempts(id, ticket, block, 'unconfirmed', history, s.needs)
+      const stands = vouched && held && held.verdict !== 'bug' ? ` The recorded verdict stays \`${str(held.verdict)}\`.` : ''
+      return `${id} is unconfirmed: it needs ${(s.needs ?? []).join('; ')}${line ? ` (seen ${line})` : ''}.${stands} List it in the report as "unconfirmed, needs …", file nothing, write no sentinel, ask nobody, and go on with the run.`
+    }
+    const line = await addAttempts(id, ticket, block, isBlocked(block) ? 'blocked' : str(block.verdict), history)
+    if (vouched) {
+      const text = `${JSON.stringify({ ...held, 'attempts-total': line }, null, 2)}\n`
+      await $.fs.write(path, text)
+      await writeReceiptHash($, path, hashText(text))
+    }
+    return `${id} stays \`bug\`${isBlocked(block) ? '' : `, not \`${str(block.verdict)}\``}: ${s.why}. Attempts so far: ${line}.${vouched ? '' : ' The bug was recorded in an earlier session: filing it needs a reproduction in this one.'}`
+  }
   let gaps: string[] = []
   for (const block of blocks) {
     const id = String(block['defect-id'])
     const ticket = String(block.ticket ?? '')
     const verdict = String(block.verdict)
+    const judged = judgeRecord(block)
+    const seen = Number((block.reproduction as { observed?: unknown })?.observed) >= 1
+    // no verdict: blocked, or a bug with a cause nobody could test
+    const open = isBlocked(block) || (verdict === 'bug' && seen && judged.open.length > 0)
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*-D[0-9]+$/.test(id) || id.replace(/-D[0-9]+$/, '') !== ticket) refused.push(`"${id}": the defect id must be <ticket>-D<n> for its ticket ("${ticket}")`)
+    else if (open) told.push(await inTurn(`${top}/${id}`, () => settleOpen(id, ticket, block)))
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
-    else if (verdict === 'bug' && !(Number((block.reproduction as { observed?: unknown })?.observed) >= 1)) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
-    else if (verdict === 'bug' && (gaps = await evidenceGaps($, cwd, block, optedOut)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
-    else if ((gaps = await baselineGaps(block, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).catch(() => undefined)), brief, parentsOf(prNumber(block)))).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
-    else {
+    else if (verdict === 'bug' && !seen) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
+    // every gap at once, so the reproducer completes its record in one answer
+    else if ((gaps = [...judged.gaps, ...(await namedFileGaps(block, isFile)), ...(verdict === 'bug' ? await evidenceGaps($, cwd, block, optedOut) : []), ...(await baselineGaps(block, here, brief, parentsOf(prNumber(block))))]).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
+    else await inTurn(`${top}/${id}`, async () => {
       const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
+      const { history, held, heldBug } = await onRecord(id, path)
+      const s = settle(block, w.expert!.agentId, history, heldBug)
+      if (s.outcome === 'keep-bug' || s.outcome === 'unconfirmed') {
+        told.push(await settleOpen(id, ticket, block))
+        return
+      }
+      const line = await addAttempts(id, ticket, block, verdict, history)
+      if (verdict !== 'bug' && (await sentinelIds($, top, ticket)).includes(id)) told.push(`${id} is \`${verdict}\`${held ? ', no longer a bug' : ''}; stale: [SENTINEL ${id}] still expects it to fail. Remove the sentinel, or keep the test without test.fail, and correct the known-defect notes.`)
+      if (block.video === 'not-captured') told.push(`${id} is a bug and has no video (${str(block['video-not-captured'])}). The verdict stands on its other evidence; say so in the report.${Number((block.reproduction as { attempts?: unknown }).attempts) === Number((block.reproduction as { observed?: unknown }).observed) ? ' It showed on every attempt, so message this reproducer once to record it.' : ''}`)
       const mergeRefCheck = checks.get(str(((block.baseline as Record<string, unknown> | undefined)?.['change-build'] as Record<string, unknown> | undefined)?.['merge-ref']))
-      const record = { ...block, ...(mergeRefCheck ? { mergeRefCheck } : {}), report: w.expert.report, recordedBy: { agentId: w.expert.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }
+      const record: Record<string, unknown> = { ...block, 'attempts-total': line, ...(mergeRefCheck ? { mergeRefCheck } : {}), report: w.expert!.report, recordedBy: { agentId: w.expert!.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }
       const text = `${JSON.stringify(record, null, 2)}\n`
       await $.fs.write(path, text)
       await writeReceiptHash($, path, hashText(text))
@@ -1000,10 +1126,11 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
       if (cross.length > 0) incomplete.push(...cross.map(g => `${id}: ${g}`))
       const refGaps = mergeRefGaps(record)
       if (refGaps.length > 0) unverified.push(...refGaps.map(g => `${id}: ${g}`))
-    }
+    })
   }
   if (incomplete.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect without saying where else it happens:\n- ${incomplete.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the same reproducer returns its cross-platform record (${BASELINE_REF} §"Other platforms: where else it happens").`)
   if (unverified.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect on a merge-ref build whose parents could not be checked:\n- ${unverified.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the merge ref is checked or its parents are cited from CI metadata.`)
+  if (told.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId}'s return is recorded:\n- ${told.join('\n- ')}\n(${CONFIRM_REF} §"What the orchestrator does with the verdicts")`)
   if (blocks.length === 0) refused.push('its return carries no defect-repro JSON block (defect-id, verdict)')
   if (refused.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} handed back a confirmation the adapter could not record:\n- ${refused.join('\n- ')}\nThe defect stays unconfirmed; message this reproducer with the gap quoted so it completes its report, and dispatch a fresh one only if that answer is still incomplete (${CONFIRM_REF}).`)
 }

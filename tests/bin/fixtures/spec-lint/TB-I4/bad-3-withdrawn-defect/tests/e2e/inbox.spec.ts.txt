@@ -1,0 +1,28 @@
+// spec-lint fixture: a sentinel whose defect was found not to be one still expects the failure
+import { test, expect } from './fixtures/base';
+
+// defect: SHOP-12-D2
+test('TCIB-000301 · [SENTINEL SHOP-12-D2] a gift card pays the order @known-defect', async ({ steps }) => { // EXPECT TB-I4
+  await steps.verifyText('badge', 'InboxPage', '2');
+});
+
+// another pointer that resolves does not hide the withdrawn one in the title
+// defect: tests/e2e/docs/known-issues.md
+test('TCIB-000302 · [SENTINEL SHOP-12-D2] a gift card pays half the order @known-defect', async ({ steps }) => { // EXPECT TB-I4
+  await steps.verifyText('badge', 'InboxPage', '2');
+});
+
+// defect: SHOP-12-D1
+test('TCIB-000303 · [SENTINEL SHOP-12-D1] the badge counts unread only @known-defect', async ({ steps }) => {
+  await steps.verifyText('badge', 'InboxPage', '2');
+});
+
+// defect: SHOP-12-D3
+test('TCIB-000304 · a rare order loses its note @known-defect', async ({ steps }) => {
+  await steps.verifyText('badge', 'InboxPage', '2');
+});
+
+// defect: SHOP-12-D2
+test('TCIB-000305 · the test kept as an ordinary one', async ({ steps }) => {
+  await steps.verifyText('badge', 'InboxPage', '2');
+});

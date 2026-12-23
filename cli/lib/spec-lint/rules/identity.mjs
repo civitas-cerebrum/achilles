@@ -8,7 +8,7 @@ import { globToRegExp } from '../config-scope.mjs';
 import { isCall, isMember, propName, unwrap, anyNode, declarations, tagsOf, testModifier, propKey, isStr, strValue } from '../shapes.mjs';
 import { STEP_FORBIDDEN } from '../../../scenario-lint.mjs';
 import { idPattern, idOf, INDEX_FILE } from '../ids.mjs';
-import { pointersAbove, resolveRef, SENTINEL_TITLE } from '../defects.mjs';
+import { pointersAbove, resolveRef, SENTINEL_TITLE, withdrawn } from '../defects.mjs';
 
 const RULEBOOK = 'skills/achilles-orchestrator/references/test-baseline.md';
 
@@ -16,7 +16,7 @@ export const RULES = [
   { id: 'TB-I1', title: 'test without a stable id', severity: 'blocking', appliesTo: ['spec'], do: "Start the title with the test's id in the project's pattern, then ` · ` and the behaviour (`TCLG-000420 · a wrong password is rejected`)." },
   { id: 'TB-I2', title: 'id used twice in the suite, or missing from the id index', severity: 'blocking', appliesTo: ['spec'], do: 'Give the new case a fresh id and list it in the id index (`achilles-spec-lint --id-index` regenerates it).' },
   { id: 'TB-I3', title: 'title or tags differ from the scenario block', severity: 'blocking', appliesTo: ['spec'], do: "Title the test '<ID> · <the block's title>' and give it the block's Type tags (the `tag` option preferred)." },
-  { id: 'TB-I4', title: 'expected-red test without a resolvable defect pointer', severity: 'blocking', appliesTo: ['spec'], do: 'Add `// defect: <path#anchor | KEY-n | TICKET-Dn>` to the comment block directly above the test (or its @known-defect describe), pointing at a record that exists.' },
+  { id: 'TB-I4', title: 'expected-red test without a resolvable defect pointer', severity: 'blocking', appliesTo: ['spec'], do: 'Add `// defect: <path#anchor | KEY-n | TICKET-Dn>` to the comment block directly above the test (or its @known-defect describe), pointing at a record that exists. When the record withdrew the defect, remove the test or make it an ordinary one instead.' },
   { id: 'TB-I5', title: 'test without its scenario in plain language', severity: 'advisory', appliesTo: ['spec'], do: "Give the test's details an `annotation` list: one `{ type: 'step', description: '<what the tester does or checks>' }` per step, in order, and one `{ type: 'expected', description: '<what the user sees when it works>' }`; written out in the details, as string literals, in user language (no selectors, element keys, code, or waits in a step)." },
 ];
 
@@ -203,8 +203,10 @@ export function visitors(project) {
   function pointers(file) {
     const d = declarations(file);
     const stmtLine = (call) => { const st = findStatement(file, call); return st ? st.loc.start.line : call.loc.start.line; };
-    const check = (call) => {
+    const stale = (call, title = '') => [...pointersAbove(file, stmtLine(call)).map((p) => p.ref), (SENTINEL_TITLE.exec(title) || [])[1] || ''].map((id) => withdrawn(project.root, id)).find(Boolean);
+    const check = (call, gone = stale(call)) => {
       const ps = pointersAbove(file, stmtLine(call));
+      if (gone) return { ok: false, problem: gone };
       if (!ps.length) return { ok: false, problem: 'no `// defect:` pointer in its own comment block' };
       const rs = ps.map((p) => ({ p, r: resolveRef(project.root, p.ref) }));
       const good = rs.find((x) => x.r.ok);
@@ -225,8 +227,9 @@ export function visitors(project) {
         || (x.type === 'AssignmentExpression' && isMember(x.left) && propName(x.left) === 'expectedStatus' && info(x.left.object));
       const sentinel = mods.includes('fail') || anyNode(t.fn.body, marks, { intoFunctions: false }) || SENTINEL_TITLE.test(t.title ? t.title.text : '');
       if (!known && !sentinel) continue;
-      if (t.describes.some((y) => coveredDescribes.has(y))) continue;
-      const r = check(t.call);
+      const gone = stale(t.call, t.title ? t.title.text : '');
+      if (!gone && t.describes.some((y) => coveredDescribes.has(y))) continue;
+      const r = check(t.call, gone);
       if (r.ok) continue;
       const tt = file.testsByNode.get(t.call);
       push(file, 'TB-I4', t.line, `${known ? '@known-defect test' : 'test.fail sentinel'}: ${r.problem}`, { test: tt ? { title: tt.title, id: tt.id, line: tt.line } : null });

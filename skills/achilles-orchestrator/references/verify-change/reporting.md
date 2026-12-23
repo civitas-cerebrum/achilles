@@ -36,7 +36,7 @@ Report defects the diff review found even when every AC passes: they are the val
 
 Never silently upgrade a defect into an AC failure, or silently drop one because the ACs passed.
 
-The defect list is the `bug` verdicts of [`defect-audit.md`](phase-7a-defect-confirmation.md) and nothing else. `real-in-source` findings are listed apart as code findings, `spec-ambiguity` verdicts as questions for the product owner; `not-a-bug` verdicts are not reported as defects at all.
+The defect list is the `bug` verdicts of [`defect-audit.md`](phase-7a-defect-confirmation.md) and nothing else. `real-in-source` findings are listed apart as code findings, `spec-ambiguity` verdicts as questions for the product owner; unconfirmed defects by id as `unconfirmed, needs <what>`; `not-a-bug` verdicts are not reported as defects at all.
 
 Each defect is placed by its origin, the baseline on the main build ([`../baseline-reproduction.md`](../baseline-reproduction.md)):
 
@@ -141,7 +141,7 @@ created: moving the parent back to development, raising its priority, setting th
 filing, check the tracker's automation (or a recent rework's parent history) and put the effect in
 the hand-back, so the user is not surprised by a ticket that moved.
 
-**Reproduction evidence goes with every defect**: the reproducer's captures and its captioned reproduction MP4, its closing card stating ✗ DEFECT REPRODUCED (unless the run opted out of evidence videos), attached to the ticket (or linked where the reader can open it, per [`../outbound-text.md`](../outbound-text.md)). A defect with no evidence is not filed.
+**Reproduction evidence goes with every defect**: the reproducer's captures and its captioned reproduction MP4, its closing card stating ✗ DEFECT REPRODUCED (unless the run opted out of evidence videos, or the confirmation says `video: not-captured`; the ticket then says so), attached to the ticket (or linked where the reader can open it, per [`../outbound-text.md`](../outbound-text.md)). A defect with no evidence is not filed.
 
 **The ticket text comes from the audit**: the steps as the reproducer wrote them (one action per
 step, no shorthand, starting from a state a reader with no context can reach), the actual and

@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Honest defect records** (`cli/lib/defect-record.mjs`, `skills/defect-confirmation/SKILL.md` §"Is it the product?", §"Attempts add up").
+  - **Why:** a refusal by an outside service was recorded and filed as a bug while its own report called the test account the likely cause; a crash seen live was downgraded because the last reproducer missed it; a blocked return's placeholder verdict was recorded as a verdict.
+  - **Other causes:** a `bug` names the `failing-party` and says in `other-causes` how account, test data, environment and (without a proven change build) the build were tried or ruled out. A cause nobody could test leaves the defect unconfirmed: not filed, no sentinel, no question, and the run goes on. A record that contradicts its verdict is refused, with every gap in one note.
+  - **The account:** whoever failed, it needs a second account that shows the defect or a capture; "only one account was tried" is unconfirmed. A flow nobody signs in to says `reproduction.account: none`, and its steps must bear that out. For every cause a `tried` with 0 seen, more seen than tried or no whole numbers is refused, and a sentence in `shown-by` is told to be saved to a file.
+  - **At once:** two reproducers of one defect that finish together are recorded one after the other, so no attempt is lost and a bug is not overwritten.
+  - **Attempts:** the adapter adds up every dispatch per build and account in `.achilles/defect-attempts/`; a later clean pass does not downgrade a bug, and `not-a-bug` over one needs the varied attempt that shows the cause. `status: blocked` carries no verdict.
+  - **Video:** `video: not-captured` with its reason keeps a bug that no recording caught. A cited video is checked as before.
+  - **Stale sentinels:** `TB-I4` and a note at recording time name a sentinel whose defect was withdrawn.
+- **An unreachable criterion shows as blocked at once** (`claude-code/hooks/progress.ts`, verify-change phase 4b): an expert's `Unreachable: <criterion>: <reason>` line goes to the status line, the pane, `progress.json` (`blocked`) and one message; the run asks nothing, finishes what it can decide and hands back once.
+
 - **Evidence videos show the full flow, from a clean start** (`cli/lib/full-flow.mjs`, `skills/evidence-capture/references/evidence-video.md` §"The full flow, from a clean start").
   - **Why:** a reproduction video opened an existing unpaid order's page and showed "Paid by PayPal", instead of checkout, PayPal, cancel and then the order page; the owner rejected it. A video of only the end state, or of the data proving it, does not show how the result came about.
   - **The rule:** every evidence video, web and device, defect and pass, shows every step of the flow it demonstrates as written (a defect's `steps`, a scenario's steps), from a clean start (the app or entry page opened, signed in off camera) to the outcome. A page a user reaches by acting is reached by those actions, never by a deep link; a static-page defect (typo, layout, missing label) is shown by navigating to it as a user does. An evidence page or API capture adds proof after the flow; it never replaces it.

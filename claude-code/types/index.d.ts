@@ -91,6 +91,8 @@ export type AchillesRun = {
   step?: string
   /** The experts that handed back, oldest first, the last few kept. */
   finished?: AchillesFinished[]
+  /** Criteria an expert's return showed the environment cannot reach (`Unreachable: <criterion>: <reason>`), until one is reached after all. */
+  blocked?: { criterion: string; reason: string; by: string; at: number }[]
   /** Test-code files the run's agents wrote, the latest write per agent and file. */
   touched?: AchillesTouched[]
   /** The compliance verdicts reviewers returned in this run, by the absolute path of the file: the content reviewed (git object id), the verdict, the failing rule ids, the reviewer and when. Written only from a reviewer's own return. */
