@@ -28,13 +28,14 @@ const NOUNS = {
   environment: '(?:(?:staging|test|sandbox|preview)\\s+(?:environment|server)|environment (?:issue|problem|fault))\\b',
 };
 const OTHER = { account: `(?:second|other|another|different)\\s+(?:[\\w-]+\\s+){0,2}${WHO}\\b`, 'test-data': '(?:second|other|another|different)\\s+(?:[\\w-]+\\s+){0,2}(?:data ?set|test[- ]data)\\b', environment: '(?:second|other|another|different)\\s+(?:[\\w-]+\\s+){0,2}environment\\b' };
-const HEDGE = "\\b(?:likely|probably|presumably|possibly|perhaps|may be|might be|suspect(?:ed)?|unconfirmed|not confirmed|unverified):?\\s+(?:[\\w'-]+\\s+){0,4}?";
+/** A doubt, not denied ("not likely the test account"), up to four words before what it points at, and not about who is hit. */
+const HEDGE = "(?<!\\bnot )(?<!n't )\\b(?:likely|probably|presumably|possibly|perhaps|may be|might be|suspect(?:ed)?|unconfirmed|not confirmed|unverified):?\\s+(?:(?!(?:affect|hit|impact|block)(?:s|ing)?\\b)[\\w'-]+\\s+){0,4}?";
 /** A sentence that leaves `cause` open: a doubt that points at it, or a second one that was not there to try. */
 const LEAVES_OPEN = Object.fromEntries(Object.keys(NOUNS).map((k) => [k, [
   new RegExp(HEDGE + NOUNS[k], 'i'),
   new RegExp(`\\bno\\s+${OTHER[k]}\\s+(?:to\\s|was\\s|is\\s|available|exists|could\\s)`, 'i'),
   new RegExp(`\\b(?:not|cannot|can't|couldn't|never|didn't)\\s+(?:be\\s+)?(?:try|tried|test|tested|check|checked|use|used)\\s+(?:with\\s+|on\\s+)?(?:an?\\s+)?${OTHER[k]}`, 'i'),
-  ...(k === 'environment' ? [] : [new RegExp(`\\b(?:confirm|retest|re-test|repeat|try)\\s+(?:it\\s+|this\\s+|again\\s+)?(?:with|using)\\s+(?:an?\\s+)?(?:[\\w-]+\\s+){0,3}(?:${WHO}|data ?set)\\b`, 'i')]),
+  ...(k === 'environment' ? [] : [new RegExp(`\\b(?:confirm|retest|re-test|repeat|try)\\s+(?:it\\s+|this\\s+|again\\s+)?(?:with|using)\\s+(?:an?\\s+)?(?:[\\w-]+\\s+){0,3}${k === 'account' ? WHO : '(?:data ?set|test[- ]data)'}\\b`, 'i')]),
 ]]));
 
 function sentences(block) {
@@ -111,6 +112,9 @@ export function rowsOf(block, by) {
   return rows;
 }
 
+/** Main is one build here; a change build is the commit it names, and one nobody named is kept apart. */
+const sameBuild = (a, b) => (a.commit && b.commit ? sameCommit(a.commit, b.commit) : a.build === 'main' || !a.commit === !b.commit);
+
 /** The attempts of every dispatch, per build and per variation; an attempt two records cite (the walk's) counts once. */
 export function addUp(history) {
   const groups = [];
@@ -122,7 +126,7 @@ export function addUp(history) {
       cited.add(id);
     }
     const varied = r.with ?? '';
-    const g = groups.find((x) => x.build === r.build && (x.varied === varied) && (!x.commit || !r.commit || sameCommit(x.commit, r.commit)) && (varied !== '' || !x.with || !r.account || x.with === r.account));
+    const g = groups.find((x) => x.build === r.build && (x.varied === varied) && sameBuild(x, r) && (varied !== '' || !x.with || !r.account || x.with === r.account));
     if (g) {
       g.attempts += r.attempts; g.observed += r.observed; g.commit ||= r.commit ?? ''; if (varied === '') g.with ||= r.account ?? '';
       const f = g.from.find((x) => x.source === r.source);
@@ -134,7 +138,7 @@ export function addUp(history) {
 
 /** "2 of 20 on the change build (4f2a9c1): walk 1/4, … ; 0 of 8 on main: …" */
 export function countLine(totals) {
-  return totals.map((t) => `${t.observed} of ${t.attempts} on ${t.build === 'main' ? 'main' : 'the change build'}${t.build === 'change' && t.commit ? ` (${t.commit.slice(0, 7)})` : ''}${t.with ? ` with ${t.with}` : ''}: ${t.from.map((f) => `${f.source} ${f.observed}/${f.attempts}`).join(', ')}`).join('; ');
+  return totals.map((t) => `${t.observed} of ${t.attempts} on ${t.build === 'main' ? 'main' : 'the change build'}${t.build === 'change' ? ` (${t.commit ? t.commit.slice(0, 7) : 'commit not named'})` : ''}${t.with ? ` with ${t.with}` : ''}: ${t.from.map((f) => `${f.source} ${f.observed}/${f.attempts}`).join(', ')}`).join('; ');
 }
 
 /** Clean attempts that would have shown a defect seen `observed` of `attempts` times: three times its expected gap. */

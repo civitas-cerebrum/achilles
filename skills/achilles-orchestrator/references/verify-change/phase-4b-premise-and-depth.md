@@ -33,7 +33,8 @@ so. The answer resumes the run at step 5 with the intake and the diff review kep
 A change that is merely not deployed yet is not a gone premise: it is `BLOCKED` on the environment,
 as before.
 
-**A criterion the environment cannot reach is blocked, and said at once.** The expert that shows it
+**A criterion the environment cannot reach is blocked, and said at once.** This is about one
+criterion's path; a gone premise or a change that is not deployed follows the rules above. The expert that shows it
 (not one that suspects it) returns the line `Unreachable: <criterion>: <reason>`, and the run's
 progress shows it from then on. Do not ask and do not stop: finish the criteria that can still be
 decided and the regression check, then hand back once. A blocked criterion is never a pass.

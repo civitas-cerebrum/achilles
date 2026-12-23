@@ -104,7 +104,7 @@ Every verdict carries:
 - **The reproduction evidence**: the captures behind the verdict (the script's runs, traces and
   screenshots), and for every `bug`, whatever its surface, the captioned reproduction MP4 (one
   caption per step, ending on a closing card that states ✗ DEFECT REPRODUCED, recorded in its manifest; [`../../../evidence-capture/references/evidence-video.md`](../../../evidence-capture/references/evidence-video.md)),
-  or `video: skipped` with its reason under the opt-out. Other verdicts get no recording. A `bug`
+  or `video: skipped` with its reason under the opt-out, or `not-captured` with its reason. Other verdicts get no recording. A `bug`
   without evidence is not recorded as confirmed.
 - **The baseline on the main build** for `bug` and `real-in-source`: what happened there, the counts, both build identities, the main build's commit and the proof it is on main, its drift from the merge-base, how each failure was confirmed to be this defect, and the defect's `origin` (`introduced`, `worsened`, `goal-not-met`, `pre-existing`, `undetermined` with its reason). The verdict stays the change build's; the origin decides where the defect is reported ([`../baseline-reproduction.md`](../baseline-reproduction.md) §"The record").
 - **What it created and deleted.**

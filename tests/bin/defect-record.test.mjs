@@ -156,3 +156,28 @@ test('settle: blocked is never a verdict, whatever placeholder the record carrie
   assert.equal(settle(blocked, 'r2', [entry('r1', 'bug', FIRST)], true).outcome, 'keep-bug');
   assert.equal(settle(REFUSED, 'r1', [], false).outcome, 'unconfirmed');
 });
+
+test('the text check speaks about one cause at a time, and only about a doubt in the cause', () => {
+  const says = (explanation, reason) => judgeRecord(bug({ 'root-cause': [{ layer: 'app', location: 'a.ts:1', explanation }], ...(reason ? { severity: { level: 'high', reason } } : {}) })).gaps;
+  const account = says('The link is refused. Confirm with a sandbox account that holds no gift card.');
+  assert.equal(account.length, 1, account.join('\n'));
+  assert.match(account[0], /other-causes\.account/);
+  const data = says('The total is wrong. Repeat it with another data set.');
+  assert.equal(data.length, 1, data.join('\n'));
+  assert.match(data[0], /other-causes\.test-data/);
+  for (const [cause, severity] of [
+    ['The handler drops the id.', 'Likely affects every other user who pays by card.'],
+    ['The handler drops the id.', 'This probably hits all other customers too.'],
+    ['Not likely a test account problem: the handler drops the id.'],
+    ['It is not possibly the test data: the handler never reads any.'],
+    ['Unlikely the test account: the handler drops the id for everyone.'],
+    ['The handler drops the id; the same with a second account.'],
+  ]) assert.deepEqual(says(cause, severity), [], `${cause} ${severity ?? ''}`);
+});
+
+test('attempts on a change build nobody named are not counted for a build that was named', () => {
+  const later = bug({ verdict: 'not-a-bug', baseline: undefined, reproduction: { attempts: 3, observed: 1 } });
+  const line = countLine(addUp([{ by: 'first', rows: rowsOf(bug(), 'first') }, { by: 'later', rows: rowsOf(later, 'later') }]));
+  assert.match(line, /4 of 4 on the change build \(aaaaaaa\): first 4\/4/);
+  assert.match(line, /1 of 3 on the change build \(commit not named\): later 1\/3/);
+});

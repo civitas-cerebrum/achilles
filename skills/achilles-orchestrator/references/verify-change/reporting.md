@@ -141,7 +141,7 @@ created: moving the parent back to development, raising its priority, setting th
 filing, check the tracker's automation (or a recent rework's parent history) and put the effect in
 the hand-back, so the user is not surprised by a ticket that moved.
 
-**Reproduction evidence goes with every defect**: the reproducer's captures and its captioned reproduction MP4, its closing card stating ✗ DEFECT REPRODUCED (unless the run opted out of evidence videos), attached to the ticket (or linked where the reader can open it, per [`../outbound-text.md`](../outbound-text.md)). A defect with no evidence is not filed.
+**Reproduction evidence goes with every defect**: the reproducer's captures and its captioned reproduction MP4, its closing card stating ✗ DEFECT REPRODUCED (unless the run opted out of evidence videos, or the confirmation says `video: not-captured`; the ticket then says so), attached to the ticket (or linked where the reader can open it, per [`../outbound-text.md`](../outbound-text.md)). A defect with no evidence is not filed.
 
 **The ticket text comes from the audit**: the steps as the reproducer wrote them (one action per
 step, no shorthand, starting from a state a reader with no context can reach), the actual and

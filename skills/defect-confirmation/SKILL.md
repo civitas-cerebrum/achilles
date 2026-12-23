@@ -109,7 +109,7 @@ Exactly one:
 
 **The written text decides between `bug` and the other two.** When a criterion or a spec row states the expected result and the product does otherwise, the verdict is `bug`, also when the code does it on purpose, is commented or is unit-tested: deliberate code that contradicts the written spec is a defect against the spec, and the report says the divergence is deliberate so the reader can choose between changing the code and changing the spec. `spec-ambiguity` needs two readings you can quote from the text; "the developer may have meant it" is not a reading. If you cannot quote a second reading, it is a `bug` or it is `not-a-bug`.
 
-A `bug` without reproduction evidence is not recorded: every defect report needs it, and its captioned MP4 (or the opt-out's `video: skipped`).
+A `bug` without reproduction evidence is not recorded: every defect report needs it, and its captioned MP4 (or the opt-out's `video: skipped`, or `not-captured` with its reason).
 
 Never call something a `bug` from the source alone, and never upgrade `real-in-source` because
 the code reading is convincing.
