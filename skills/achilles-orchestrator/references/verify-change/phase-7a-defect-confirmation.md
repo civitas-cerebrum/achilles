@@ -43,7 +43,7 @@ When in doubt it is a suspected defect. Triage removes questions from the reprod
 
 Dispatch one fresh reproducer per suspected defect (agent `achilles-reproducer`, skill
 `defect-confirmation`), all in one message when the environment allows parallel sessions; a defect whose reproduction
-changes account-wide state is dispatched alone, after the others have returned. Suspicions of low
+changes account-wide state is dispatched alone, after the others have returned, and so is one whose baseline swaps the build on a device (the main build installed in place of the change build). Suspicions of low
 severity on the same screen and in the same state (two at most: a reproduction fills about half of what a reproducer holds) may share one reproducer, which
 returns one verdict and one `defect-repro` block per defect id; a defect that loses data, money,
 access or work always has a reproducer of its own.
@@ -59,7 +59,9 @@ Each brief carries:
    suggested name untouched.
 2. **The acceptance criteria verbatim**, and the ticket text they come from.
 3. **The environment**: URL, the account and role to use (by `.env` key name, never the value),
-   the flags and add-ons that must be on, any fixture file to upload.
+   the flags and add-ons that must be on, any fixture file to upload. It names the change under
+   test as `Change under test: <PR or branch>`; the reproducer records the same name as
+   `change-build.under-test`, and the adapter refuses a change build recorded as another one.
 4. **Read access to the application source**, frontend and backend where both exist, and where
    that source lives (a checkout, a branch, a container image and its build date).
 5. **What the reproducer must not read**: the suite, the run's knowledge base, the scenario files,
@@ -69,8 +71,10 @@ Each brief carries:
    and that everything it creates is deleted before it hands back. A reproduction that needs
    more budget than the brief grants returns `blocked` and says how much.
 7. **The suspect script** the walk left for this suspicion (`tests/e2e/inspect/<ticket>/suspect-<n>.spec.ts`, phase 6 §6f) and the command that runs it. It shows how to trigger the claim; it does not decide it. A suspicion without a script is reproduced by hand.
-8. **The defect id** `<TICKET>-D<n>`, which the sentinel, the audit and any filed ticket cite.
-9. **The return schema** `schemas/subagent-returns/defect-repro.schema.json`.
+8. **The main build** for the baseline ([`../baseline-reproduction.md`](../baseline-reproduction.md)): on the web the URL of the environment without the change and the commit it serves; on a device the main-branch debug build (its path or CI artifact, app id and build number), the change build to reinstall afterwards, and the grant for a main baseline on that device (any main-branch build, tip or merge-base, as many swaps as the baseline needs, and the reinstall), on a line of its own that names who granted it (the reproducer returns it as `install-grant`); the reproducer still proves the build is main and records its drift before using it, and for a defect seen on main names the criterion it maps to; for source, the main ref. When none can be had, the brief says so and why, and the reproducer returns `baseline not checked` with that reason.
+9. **The product's client platforms** (web, android, ios, from the app context, the capabilities files or the user) and, for each other than the defect's, where its main build is: the staging URL built from main, or the platform's main debug build and device, with the budget that applies there ([`../baseline-reproduction.md`](../baseline-reproduction.md) §"Other platforms: where else it happens").
+10. **The defect id** `<TICKET>-D<n>`, which the sentinel, the audit and any filed ticket cite.
+11. **The return schema** `schemas/subagent-returns/defect-repro.schema.json`.
 
 ## The verdicts
 
@@ -99,10 +103,11 @@ Every verdict carries:
   caption per step, ending on a closing card that states ✗ DEFECT REPRODUCED, recorded in its manifest; [`../../../evidence-capture/references/evidence-video.md`](../../../evidence-capture/references/evidence-video.md)),
   or `video: skipped` with its reason under the opt-out. Other verdicts get no recording. A `bug`
   without evidence is not recorded as confirmed.
+- **The baseline on the main build** for `bug` and `real-in-source`: what happened there, the counts, both build identities, the main build's commit and the proof it is on main, its drift from the merge-base, how each failure was confirmed to be this defect, and the defect's `origin` (`introduced`, `worsened`, `goal-not-met`, `pre-existing`, `undetermined` with its reason). The verdict stays the change build's; the origin decides where the defect is reported ([`../baseline-reproduction.md`](../baseline-reproduction.md) §"The record").
 - **What it created and deleted.**
 
-A verdict without a reproduction count, or `bug` with no live reproduction, is an incomplete
-return: message the same reproducer with what is missing, once. It has the reproduction in hand, and
+A verdict without a reproduction count, `bug` with no live reproduction, or `bug` or
+`real-in-source` with no baseline, is an incomplete return: message the same reproducer with what is missing, once. It has the reproduction in hand, and
 finishing its own report costs no independence. Dispatch a fresh reproducer only when that answer
 is still incomplete, or when the claim itself was worded wrong. A verdict is never re-run to change
 its form.
@@ -130,9 +135,9 @@ session, which the harness never binds; the ticket records that decision.
 A doc-writer consolidates the recorded confirmations (and the reproducers' reports they point to)
 into one file per ticket:
 
-1. A verdict table: id, ticket and AC, verdict, severity, one line.
-2. One section per defect: the evidence, the root cause with `file:line`, and the reproduction
-   steps as the reproducer wrote them.
+1. A verdict table: id, ticket and AC, verdict, origin (`introduced`, `worsened`, `goal-not-met`, `pre-existing`, `undetermined: <reason>`), other platforms (one line each: reproduced n/m, not reproduced, not applicable, not checked), severity, one line.
+2. One section per defect: the evidence, the root cause with `file:line`, the reproduction
+   steps as the reproducer wrote them, and the baseline (main build, counts, origin).
 3. The source versions read (commit or image build date), and the total budget spent.
 
 The audit is what phase 7, §8c and §9 read. A sentinel cites its audit entry, R5 is scored from it,

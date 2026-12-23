@@ -1,0 +1,99 @@
+handover:
+  role: reproducer
+  status: verdict-reached
+  next-action: add the D2 entry to defect-audit.md
+ticket: ABC-450
+defect-id: ABC-450-D2
+verdict: bug
+surface: ui
+reproduction:
+  attempts: 4
+  observed: 4
+  identified-by: the saved paragraph 3 shows the address in the birth-month blank, the claimed signature
+baseline:
+  result: reproduced
+  origin: pre-existing
+  method: live
+  platform: web
+  change-build:
+    id: https://abc-450-dialog-stacking.feature.example.test
+    commit: e1f2a3b4
+    source:
+      kind: ci-metadata
+      ref: the CI run for PR 77
+      build-job: the build job printed version abc-450-dialog-stacking-e1f2a3b4 for commit e1f2a3b4
+      deploy-job: the feature deploy job shipped image tag abc-450-dialog-stacking-e1f2a3b4
+      served-version: the page served abc-450-dialog-stacking-e1f2a3b4 at the start and end of every attempt
+    under-test: PR 77
+    head-check: gh pr view 77 --json headRefOid
+    merge-ref: e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0
+    base: 7a8b9c0d
+    merge-ref-parents: [7a8b9c0d, 3c4d5e6f]
+    merge-ref-verified:
+      command: git rev-list --parents -n1 e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0
+      exit: 0
+    target: full server-rendered deploy
+  main-build:
+    id: https://staging.example.test
+    commit: d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3
+    target: full server-rendered deploy
+  main-commit: d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3
+  main-commit-date: 2026-12-18T13:50:03Z
+  main-commit-source:
+    kind: ci-metadata
+    ref: the CI run of the push to main at d4e5f6a7
+    build-job: the build job checked out d4e5f6a7 and printed version 0.1.500
+    deploy-job: the staging deploy job shipped image tag 0.1.500
+    served-version: the page served 0.1.500 at the start and end of every attempt
+  main-verified:
+    command: git fetch origin +refs/heads/main:refs/remotes/origin/main && git merge-base --is-ancestor d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3 origin/main
+    exit: 0
+    against: d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3
+  drift:
+    merge-base: 7a8b9c0d
+    direction: ahead
+    ahead: 47
+    behind: 0
+    days: 8
+    overlap:
+      hunks: []
+    checked: git rev-list --count both ways; git diff on the root-cause files, no hunks
+  outside-git:
+    - what: the translation dictionary, served by a translations service at runtime
+      checked: fetched the key on both hosts and compared its text
+      same: "yes"
+  criterion: none
+  signature-match: full
+  identified-by: the same misplaced address on staging, paragraph 3
+  attempts: 4
+  observed: 4
+  evidence:
+    - .achilles/runs/qa-x/repro-d2/main-04-paragraph-3.png
+cross-platform:
+  platforms: [web]
+  own: web
+  source: tests/e2e/docs/app-context.md describes a web application with no native clients
+root-cause:
+  - layer: frontend
+    location: src/app/save/save-step.component.html:10
+    explanation: the partial warning names only the missing name fields
+  - layer: backend
+    location: not available; no backend source in the brief
+severity:
+  level: high
+  reason: the saved document carries a value in the wrong blank and the user is not told
+steps:
+  - Log in as the account owner (E2E_OWNER_EMAIL / E2E_OWNER_PASSWORD in .env).
+  - Open Templates and click the + button.
+  - Upload tests/e2e/fixtures/files/contract.docx and wait for the scan to finish.
+  - Click Create template, then Save anyway.
+expected: every field in its own blank, and any skipped field named in the warning
+actual: the address is written into the birth-month blank and the date of birth is dropped
+evidence:
+  - .achilles/runs/qa-x/repro-d2/04-paragraph-3.png
+  - .achilles/runs/qa-x/repro-d2/apply-response.json
+video: .achilles/runs/qa-x/repro-d2/ABC-450-D2.mp4
+cleanup:
+  created: [template "repro-d2"]
+  deleted: [template "repro-d2"]
+budget-spent: 1 metered scan
