@@ -1107,9 +1107,15 @@ test('a merge ref the clone lacks is fetched and checked; when it stays out of r
   h.write(`${ROOT}/.achilles/runs/x/repro/main-01.png`, 'png')
   await searched($, orchestrator)
   let fetched = false
-  h.procs.unshift(argv => {
+  let asked = 0
+  h.procs.unshift((argv, init) => {
     if (argv[0] !== 'git') return undefined
-    if (argv.includes('fetch')) return fetched ? '' : { exitCode: 128, stderr: 'fatal: unable to access the remote: connection timed out' }
+    if (argv.includes('fetch')) {
+      // nobody is there to type a password
+      expect(init?.env?.GIT_TERMINAL_PROMPT).toBe('0')
+      asked += 1
+      return fetched ? '' : { exitCode: 128, stderr: 'fatal: unable to access the remote: connection timed out' }
+    }
     if (argv.includes('rev-list')) return fetched ? `${MERGE_REF} ${MERGE_BASE} ${PR_HEAD}\n` : { exitCode: 128, stderr: 'bad object' }
     return undefined
   })
@@ -1118,6 +1124,7 @@ test('a merge ref the clone lacks is fetched and checked; when it stays out of r
   await reproduce($, h, orchestrator, { ...WEB_RECORD, 'defect-id': 'ABC-1-D1' }, 'repro-mr1')
   const record = JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`) ?? '{}')
   expect(record.mergeRefCheck.exit).toBe(128)
+  expect(asked).toBeGreaterThan(0)
   expect(h.ran.some(r => r.argv.join(' ').includes(`fetch origin ${MERGE_REF}`))).toBe(true)
   expect(h.ran.some(r => r.argv.join(' ').includes('refs/pull/77/merge'))).toBe(true)
   expect(notes(session, orchestrator).join('\n')).toContain('could not be checked here')
@@ -1516,4 +1523,125 @@ test('video: not-captured is refused for a bug that showed on every attempt, unl
   await reproduce($, h, orchestrator, { ...none, 'video-not-captured': 'the month is closed and cannot be opened again', 'not-captured-because': 'state-gone' }, 'repro-d6b')
   expect(h.files.has(at)).toBe(true)
   expect(notes(session, orchestrator).at(-1)).toContain('has no video (the month is closed and cannot be opened again)')
+})
+
+// Review of #172 (2026-12-23): a bug that was seen leaves a trace, whatever its record lacks.
+const jira = (agentId: string, args: Record<string, unknown>) => ({ tool: 'mcp__claude_ai_Atlassian_MCP__transitionJiraIssue', cloudId: 'acme', issueIdOrKey: 'ABC-1', agentId, ...args })
+const WRONG_PATH = { ...BUG, video: '.achilles/runs/x/repro/not-there.mp4' }
+
+test('a refused record of a defect that was seen keeps its sightings: the ticket is not done, and the report may say what it needs', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await searched($, orchestrator)
+  bundle(h, 'abc-1-widget-toggle-20260812-150715')
+  const at = (id: string) => `${CONFIRM_DIR}/ABC-1/${id}.json`
+  const done = () => $.tool.call(jira(orchestrator, { targetStatus: { name: 'Done' } }) as never)
+  // seen 4 of 4, with a wrong path to its video
+  await reproduce($, h, orchestrator, WRONG_PATH)
+  expect(h.files.has(at('ABC-1-D1'))).toBe(false)
+  expect(notes(session, orchestrator).at(-1)).toContain('does not exist or is empty')
+  expect(notes(session, orchestrator).at(-1)).toContain('ABC-1-D1 was seen 4 of 4')
+  expect((await done()).deny).toContain('ABC-1-D1: unconfirmed, needs a complete record')
+  // the honest comment goes through; one that calls it a defect does not
+  expect((await comment($, orchestrator, 'QA report: AC1 passes. Possible defect ABC-1-D1: unconfirmed, needs a video.')).deny).toBeUndefined()
+  expect((await comment($, orchestrator, 'QA report: AC1 passes. Defect ABC-1-D1 breaks AC2.')).deny).toContain('ABC-1-D1 is unconfirmed')
+  // the record completed: a bug, and the ticket is as free as with any other
+  await reproduce($, h, orchestrator, BUG, 'repro-d1b')
+  expect(h.files.has(at('ABC-1-D1'))).toBe(true)
+  expect((await done()).deny).toBeUndefined()
+
+  // seen 4 of 4 on a device that could not get its build back; one clean attempt by another does not make it source only
+  h.write(`${ROOT}/${GRANT.brief}`, 'brief')
+  const device = { ...BUG, 'defect-id': 'ABC-1-D2', baseline: { ...ANDROID_BASELINE, restored: false } }
+  await reproduce($, h, orchestrator, device, 'repro-d2')
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D2', verdict: 'real-in-source', reproduction: { attempts: 1, observed: 0 } }, 'repro-d2b')
+  expect(h.files.has(at('ABC-1-D2'))).toBe(false)
+  expect((await done()).deny).toContain('ABC-1-D2: unconfirmed')
+
+  // refused with nothing seen: no trace, as before
+  await reproduce($, h, orchestrator, { ...WRONG_PATH, 'defect-id': 'ABC-1-D3', reproduction: { ...BUG.reproduction, observed: 0 } }, 'repro-d3')
+  expect(h.files.has(`${ATTEMPTS_DIR}/ABC-1/ABC-1-D3.json`)).toBe(false)
+})
+
+test('the same reproducer completing its refused record replaces what was kept', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const agent = await reproduce($, h, orchestrator, WRONG_PATH)
+  h.write(`${ROOT}/.achilles/runs/x/reports/repro-d1.md`, `\`\`\`json\n${JSON.stringify(BUG)}\n\`\`\`\n`)
+  await $.turn.complete(ended(agent, 'DONE\nThe path is corrected.'))
+  expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)!)['attempts-total']).toContain('4 of 4 on the change build')
+  expect(JSON.parse(h.files.get(`${ATTEMPTS_DIR}/ABC-1/ABC-1-D1.json`)!).dispatches.length).toBe(1)
+})
+
+test('a sighting after a verdict that called it no live bug opens the defect again', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const done = () => $.tool.call(jira(orchestrator, { targetStatus: { name: 'Done' } }) as never)
+  await reproduce($, h, orchestrator, { ...BUG, verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 } }, 'a')
+  expect((await done()).deny).toBeUndefined()
+  await reproduce($, h, orchestrator, WRONG_PATH, 'b')
+  expect((await done()).deny).toContain('ABC-1-D1: unconfirmed')
+  // blocked with nothing seen leaves a verdict as it is
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D2', verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 } }, 'c')
+  await reproduce($, h, orchestrator, { ...BLOCKED, 'defect-id': 'ABC-1-D2', reproduction: { attempts: 1, observed: 0 } }, 'd')
+  expect((await done()).deny).not.toContain('ABC-1-D2')
+})
+
+test('an unconfirmed defect that was seen is not cleared by a bare not-a-bug or a spec-ambiguity with no question', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const at = (id: string) => `${CONFIRM_DIR}/ABC-1/${id}.json`
+  const done = () => $.tool.call(jira(orchestrator, { targetStatus: { name: 'Done' } }) as never)
+  const clear = (over: Record<string, unknown>, slug: string) => reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D4', verdict: 'not-a-bug', reproduction: { attempts: 1, observed: 0 }, 'other-causes': {}, ...over }, slug)
+  await reproduce($, h, orchestrator, { ...BLOCKED, 'defect-id': 'ABC-1-D4' }, 'repro-d4')
+  await clear({}, 'bare')
+  expect(h.files.has(at('ABC-1-D4'))).toBe(false)
+  expect(notes(session, orchestrator).at(-1)).toContain('intended-by')
+  await clear({ verdict: 'spec-ambiguity' }, 'no-question')
+  expect(h.files.has(at('ABC-1-D4'))).toBe(false)
+  expect((await done()).deny).toContain('ABC-1-D4: unconfirmed')
+  // the second account it needed, which shows the account is the cause: cleared, and the ticket is free
+  await clear({ 'other-causes': { account: { result: 'is-the-cause', how: 'only the first shopper is refused', tried: { with: 'SHOPPER_B', attempts: 2, observed: 0 } } } }, 'shown')
+  expect(JSON.parse(h.files.get(at('ABC-1-D4'))!).verdict).toBe('not-a-bug')
+  expect((await done()).deny).toBeUndefined()
+})
+
+test('the move to done is read from Jira\'s own arguments; a bare transition id is refused only while a defect is unconfirmed', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const move = async (args: Record<string, unknown>) => (await $.tool.call(jira(orchestrator, args) as never)).deny
+  const moves = [{ targetStatus: { name: 'Done' } }, { targetStatus: { name: 'Tested' } }, { transition: { name: 'Review->Done' } }, { transition: { id: '31' } }, { targetStatus: { id: '31' } }, { transition: '31' }]
+  // an ordinary ticket never notices
+  for (const m of moves) expect(await move(m)).toBeUndefined()
+  await reproduce($, h, orchestrator, { ...BLOCKED, 'defect-id': 'ABC-1-D4' }, 'repro-d4')
+  for (const m of moves) expect(await move(m)).toContain('ABC-1-D4: unconfirmed')
+  // a bare id says how to go on, and naming the state does
+  expect(await move({ transition: { id: '31' } })).toContain('targetStatus: { name:')
+  for (const state of ['In Progress', 'In Test', 'Ready for test', 'To be tested', 'Not tested', 'Rework']) expect(await move({ targetStatus: { name: state } })).toBeUndefined()
+  expect(await move({ transition: { name: 'Start Progress' } })).toBeUndefined()
+  // a sprint move or a closure that is no sign-off changes nothing
+  expect(await move({ assignToBacklog: true })).toBeUndefined()
+  expect(await move({ targetStatus: { name: "Won't do" } })).toBeUndefined()
+})
+
+test('an unconfirmed defect of an earlier session still holds the move to done', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  h.write(`${ATTEMPTS_DIR}/ABC-1/ABC-1-D4.json`, JSON.stringify({ ticket: 'ABC-1', 'defect-id': 'ABC-1-D4', dispatches: [{ by: 'earlier', at: '2026-12-22T10:00:00.000Z', outcome: 'unconfirmed', needs: ['account: a second shopper'], rows: [{ source: 'repro', build: 'change', attempts: 3, observed: 3 }] }] }))
+  expect((await $.tool.call(jira(orchestrator, { targetStatus: { name: 'Done' } }) as never)).deny).toContain('ABC-1-D4: unconfirmed, needs account: a second shopper')
+})
+
+test('a squash-merged change is found in the main build by the commit it was merged as', async () => {
+  const squash = 'b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6'
+  const B = WEB_RECORD.baseline
+  const gaps = (mergedAs?: string) => baselineGaps({ ...WEB_RECORD, baseline: { ...B, 'change-build': { ...FEATURE_BUILD, ...(mergedAs ? { 'merged-as': mergedAs } : {}) } } }, async () => true, undefined, undefined, async (commit, build) => build === MAIN_TIP && commit === squash)
+  expect((await gaps(squash)).join('\n')).toContain(`already contains the change (git merge-base --is-ancestor ${squash}`)
+  expect(await gaps()).toEqual([])
+  expect((await gaps('main')).join('\n')).toContain('merged-as')
 })

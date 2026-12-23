@@ -167,7 +167,9 @@ export function notCapturedGaps(block) {
 
 /** The live attempts one record reports: [{ source, build, commit, account?, with?, attempts, observed, report? }]. `with` marks a varied attempt. */
 export function rowsOf(block, by) {
-  const rep = obj(block.reproduction);
+  // numbers that cannot be (seen 3 of 1) still say it was seen: never more often than it was tried
+  const claimed = obj(block.reproduction);
+  const rep = count(claimed.observed) > count(claimed.attempts) ? { ...claimed, attempts: Math.max(1, count(claimed.attempts)), observed: Math.max(1, count(claimed.attempts)) } : claimed;
   const b = obj(block.baseline);
   const commit = changeCommit(block);
   const account = str(rep.account);
@@ -215,10 +217,20 @@ export function countLine(totals) {
 /** Clean attempts that would have shown a defect seen `observed` of `attempts` times: three times its expected gap. */
 const cleanNeeded = (attempts, observed) => Math.ceil((3 * attempts) / observed);
 
+/** A dispatch's own sighting of the claim on the change build; a row with a report is copied from the walk. */
+export const isSighting = (row) => row.build === 'change' && !row.with && !row.report && count(row.observed) > 0;
+
+/** Whether a `not-a-bug` explains what was seen: a varied attempt that shows the cause, tried `need` times, or the rule that makes it intended. */
+export const explains = (block, need) => str(block.verdict) === 'not-a-bug' && (str(block['intended-by']) !== '' || CAUSES.some((k) => {
+  const c = obj(obj(block['other-causes'])[k]);
+  return c.result === 'is-the-cause' && !triedFault(c) && count(obj(c.tried).attempts) >= need && count(obj(c.tried).observed) === 0;
+}));
+
 /**
  * What a new record comes to, given the dispatches before it and whether a confirmed bug is on record. An observation
  * forbids only a later "real only in the source"; `not-a-bug` stands when a varied attempt shows the cause. A
- * `spec-ambiguity` over a confirmed bug keeps the bug and adds its question. Blocked and untested are never a verdict,
+ * `spec-ambiguity` over a confirmed bug keeps the bug and adds its question. A defect another dispatch saw and could not
+ * confirm is cleared by the same proof, or by a `spec-ambiguity` with its question. Blocked and untested are never a verdict,
  * and never replace one.
  */
 export function settle(block, by, history, heldBug) {
@@ -241,14 +253,16 @@ export function settle(block, by, history, heldBug) {
     const why = here ? `it was seen live on this build (${countLine(seen)})` : `it was seen live ${observed} of ${attempts} times on another build, and ${clean} clean attempts are too few to say it is gone (${cleanNeeded(attempts, observed)} needed)`;
     return heldBug ? { outcome: 'keep-bug', why } : { outcome: 'unconfirmed', needs: [`a live observation by a reproducer: ${why}`] };
   }
-  if (verdict === 'not-a-bug' && heldBug && !str(block['intended-by'])) {
+  const doubted = others.some((h) => h.outcome === 'unconfirmed' && (h.rows ?? []).some(isSighting));
+  if (verdict === 'spec-ambiguity' && doubted && !str(block.question)) return { outcome: 'unconfirmed', needs: ['the question the product owner has to answer (question): another reproducer saw this defect'] };
+  if (verdict === 'not-a-bug' && (heldBug || doubted)) {
     const seen = all.filter((t) => claim(t) && t.build === 'change');
     const attempts = seen.reduce((n, t) => n + t.attempts, 0);
     const observed = seen.reduce((n, t) => n + t.observed, 0);
     // a defect that shows most of the time needs one attempt without it; a rare one needs enough to have shown up
     const need = observed > 0 && observed * 2 < attempts ? cleanNeeded(attempts, observed) : 1;
-    const shown = CAUSES.some((k) => { const c = obj(obj(block['other-causes'])[k]); const t = obj(c.tried); return c.result === 'is-the-cause' && !triedFault(c) && count(t.attempts) >= need && count(t.observed) === 0; });
-    if (!shown) return { outcome: 'keep-bug', why: `a recorded bug is withdrawn by a varied attempt that shows the cause (other-causes.<cause>: is-the-cause, tried at least ${need} time(s), seen 0) or by the rule that makes it intended (intended-by)` };
+    const proof = `a varied attempt that shows the cause (other-causes.<cause>: is-the-cause, tried at least ${need} time(s), seen 0) or the rule that makes it intended (intended-by)`;
+    if (!explains(block, need)) return heldBug ? { outcome: 'keep-bug', why: `a recorded bug is withdrawn by ${proof}` } : { outcome: 'unconfirmed', needs: [`what explains the ${observed} of ${attempts} attempts that showed it: ${proof}`] };
   }
   return { outcome: verdict };
 }

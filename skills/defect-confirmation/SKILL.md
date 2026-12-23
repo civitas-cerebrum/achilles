@@ -64,7 +64,7 @@ with what is missing. Do not fill the gap from the suite.
    storyboard to its steps, without a browser:
    `npx --no-install achilles-video <run dir>/<defect-id>.video.json --check --steps <run dir>/<defect-id>.record.json`.
    It names a step no video step matches before the flow has run, and spares a paid or rate-limited service a second
-   run. Fix the storyboard, not the steps: they stay what a user does. A captions file is checked the same way
+   run. When it misses an action, fix the storyboard: the steps stay what a user does. Only a last step that is a result and reads as an action ("Delete icon too small") may be reworded, to start with "See". A captions file is checked the same way
    (`achilles-caption <captions.json> --check --steps …`). Film made-up people and test accounts only, a sign-in inside
    the flow included (evidence-video.md §"Private data on camera"). Record it, then check the manifest (`status: "ok"`, the expectations,
    `closing.verdict`, `decoded: true`), run `npx --no-install achilles-video --verify <run dir>/<defect-id>.mp4`, then watch it:
@@ -161,7 +161,8 @@ The harness adds the attempts of every dispatch on a defect, per build and per a
 
 - Seen live once, by anyone, a defect is not `real-in-source` on that build. A clean pass after a bug adds to the count; the bug stays.
 - `spec-ambiguity` after an earlier bug keeps the bug and adds your `question` beside it. When the product owner's answer makes the behaviour intended, that is `not-a-bug` with `intended-by`.
-- `not-a-bug` over an earlier bug needs the varied attempt that shows the cause, or the rule that makes it intended (`intended-by`).
+- `not-a-bug` over an earlier bug, or over a defect another reproducer saw and could not confirm, needs the varied attempt that shows the cause, or the rule that makes it intended (`intended-by`). A `spec-ambiguity` over the second needs its `question`.
+- A return the harness cannot record because something is missing still counts as seen: the defect stays unconfirmed until you complete the record.
 - A defect only read in the source records `reproduction.method: source`.
 
 ## Baseline on the main build

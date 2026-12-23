@@ -148,7 +148,8 @@ and the report's defect list is drawn from it.
 
 ## What the orchestrator does with the verdicts
 
-- List an unconfirmed defect in the report as `<id>: unconfirmed, needs <what>`, the ones that lose data, money or access first, and hand back `DONE_WITH_CONCERNS`. The ticket is not moved to done with it open; the user may close it, or have it filed, from the main session. Do not dispatch again for it unless what it needs is there.
+- List an unconfirmed defect in the report as `<id>: unconfirmed, needs <what>`, the ones that lose data, money or access first, and hand back `DONE_WITH_CONCERNS`. The ticket is not moved to done with it open; the user may close it, or have it filed, from the main session. Do not dispatch again for it unless what it needs is there. A defect whose record was refused is one of these: message its reproducer for what is missing first, as above.
+- Move a ticket by the name of its target state, not by a transition's id: while a defect is unconfirmed, a call with only an id is refused, since it does not say where it leads.
 - A withdrawn defect (`not-a-bug` after a `bug`) leaves a stale sentinel: remove it or keep the test as an ordinary one, and correct the known-defect notes, in the same pass.
 - Correct the run's own notes, knowledge base and scenario files wherever they called a
   non-`bug` verdict a defect, in the same pass.

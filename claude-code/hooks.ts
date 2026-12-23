@@ -287,8 +287,16 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (isDisabled()) return next(e)
-    const w = whoIs(await readRuns($), e.agentId)
-    if (!w) return next(e)
+    const live = await readRuns($)
+    const w = whoIs(live, e.agentId)
+    if (!w) {
+      // a reproducer that handed back and was messaged for what its record lacked: its answer is recorded like its first
+      for (const run of live) {
+        const expert = run.returned?.find(x => x.agentId === e.agentId)
+        if (expert && e.reason === 'answer') await recordConfirmation($, { run, role: expert.role, expert }, e)
+      }
+      return next(e)
+    }
     if (w.role === 'orchestrator') {
       if (e.reason === 'answer') {
         const first = e.answer.split('\n').find(l => l.trim() !== '')?.trim() ?? ''
@@ -319,7 +327,7 @@ export const register: Register = on => {
       if (interim && !(w.expert?.report && (await exists($, under(await $.session.cwd(), w.expert.report))))) return next(e)
       // An expert's end: it leaves the run first, so a slow guard below can never keep it
       // counted; then the guards read its hand-back side by side, inside one budget.
-      const runs = await editRun($, w.run.id, r => ({ ...r, experts: r.experts.filter(x => x.agentId !== e.agentId) }))
+      const runs = await editRun($, w.run.id, r => ({ ...r, experts: r.experts.filter(x => x.agentId !== e.agentId), ...(w.expert?.role === 'reproducer' ? { returned: [...(r.returned ?? []).filter(x => x.agentId !== e.agentId), w.expert] } : {}) }))
       const after = runs.find(r => r.id === w.run.id)
       // The last expert of a held run has reported. The harness does not reliably wake an
       // orchestrator whose turn already ended, so the held hand-back is delivered now, naming the

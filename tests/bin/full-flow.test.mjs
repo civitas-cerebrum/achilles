@@ -246,3 +246,21 @@ test('a result that starts with the name of a control is what the screen shows, 
   // an action that ends the steps still has to be shown acting, and the refusal says how a result is worded
   assert.match(flowProblem(story([['Open checkout', 'goto'], ['The Pay button', 'expect']]), ['Open checkout', 'Tap Pay']), /"Tap Pay" \(an action\): .*; when the last step is what the screen shows, not an action, start it with "See"/);
 });
+
+// Review of #172 (2026-12-23).
+test('results worded as a failure or a missing control, and a reload by its key, are read as what they are', () => {
+  for (const shown of ['Save fails with a 500 error', 'Delete option missing from the menu', 'Send message fails', 'Edit link greyed out', 'Search field is empty', 'Submit button does nothing']) {
+    assert.equal(stepActs(shown), false, shown);
+    assert.equal(flowProblem(story([['Open the form', 'goto'], ['Click Clear', 'click'], [shown, 'expect']]), ['Open the form', 'Click Clear', shown]), undefined, shown);
+  }
+  for (const acts of ['Set status to open', 'Set the status to disabled', 'Select enabled items', 'Delete empty rows', 'Remove hidden column', 'Leave the quantity empty', 'Select all visible', 'Click Save and it fails', 'Tap Pay fails', 'Change view to list']) assert.equal(stepActs(acts), true, acts);
+  const draft = ['Open the note', 'Type a note', 'Press F5 to reload the page', 'The Draft field is empty'];
+  assert.equal(flowProblem(story([['Open the note', 'goto'], ['Type a note', 'fill'], ['Press F5 to reload the page', 'goto'], ['The Draft field is empty', 'expect']]), draft), undefined);
+  // a key that is not a reload is pressed
+  assert.match(flowProblem(story([['Open the note', 'goto'], ['Type a note', 'fill'], ['Press Enter on the note', 'goto'], ['The Draft field is empty', 'expect']]), [draft[0], draft[1], 'Press Enter on the note', draft[3]]), /"Press Enter on the note" \(an action\)/);
+});
+
+test('a video that says it cuts away from the outcome is refused', () => {
+  const v = story([['Open checkout', 'goto'], ['Click Pay', 'click'], ['The order is paid', 'expect']]);
+  for (const actual of ['The recording cuts to the home screen', 'The video then cuts to the order list']) assert.match(flowProblem(v, undefined, { actual }), /closing card says the outcome is not on camera/, actual);
+});

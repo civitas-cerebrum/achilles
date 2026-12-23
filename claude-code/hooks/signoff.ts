@@ -27,7 +27,7 @@ import { basename } from './posix'
 import { consoleFinding, harFindings } from './secrets'
 import { commands, nestedCommand } from './shell'
 import { flowProblem as sharedFlowProblem, listedSteps, manifestFlowSteps, stepActs, type FlowStep } from '../../cli/lib/full-flow.mjs'
-import { CAUSES, addUp, countLine, isBlocked, judgeRecord, notCapturedGaps, rowsOf, settle, type AttemptRow } from '../../cli/lib/defect-record.mjs'
+import { CAUSES, addUp, countLine, isBlocked, explains, isSighting, judgeRecord, notCapturedGaps, rowsOf, settle, type AttemptRow } from '../../cli/lib/defect-record.mjs'
 
 // Hook 3, sign-off: a ticket transition to a completed state and a non-draft `gh pr create|ready`
 // are the moments a verdict leaves the run. The adapter records the reviewers' sign-off receipt
@@ -48,7 +48,7 @@ const REF = 'skills/achilles-orchestrator/workflows/verify-change.md'
 const RECEIPTS = '.achilles/adversarial-verification'
 const TRANSITION = /save_issue|transitionJiraIssue|update_issue|editJiraIssue/
 const COMMENT = /save_comment|addCommentToJiraIssue|create_comment/
-const DONE = /done|complete|closed|resolved|shipped|released|merged|accepted/i
+const DONE = /done|complete|closed|resolved|shipped|released|merged|accepted|(?<!\b(?:not|be|being|un)[ -]?)\btested\b/i
 const NOT_QA = /won'?t ?do|wontfix|duplicate|superseded|abandoned|cancell?ed|obsolete|invalid|not ?a ?bug/i
 const VERDICTISH = /qa (test )?report|acceptance criteri|verdict|sign.?off|AC-[0-9]/i
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -111,8 +111,10 @@ const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ?
 
 function stateOf(args: Record<string, unknown>): string {
   const f = (args.fields ?? {}) as Record<string, unknown>
-  return [args.state, args.status, args.stateId, args.transition, f.status, f.state].map(str).filter(Boolean).join(' ')
+  return [args.state, args.status, args.stateId, args.transition, args.targetStatus, f.status, f.state].map(str).filter(Boolean).join(' ')
 }
+/** A state given by an id only (Jira's transition: { id: "31" }, Linear's stateId): what it leads to is not in the call. */
+const isBareId = (state: string) => state !== '' && state.split(' ').every(w => /^\d+$/.test(w) || UUID.test(w))
 
 const keyOf = (args: Record<string, unknown>) => str(args.identifier ?? args.key ?? args.issueIdOrKey ?? args.issue ?? args.issueId ?? args.id)
 
@@ -407,7 +409,10 @@ async function crossPlatformForSignoff($: EngineInterface, top: string, key: str
   return out
 }
 
-/** The ticket's defects whose last dispatch ended without a verdict and that have none on record, from this session or an earlier one. */
+/**
+ * The ticket's defects whose last dispatch ended without a verdict and that have none on record, from this session or
+ * an earlier one. A verdict other than `bug` or a proven `not-a-bug` does not cover a sighting that came after it.
+ */
 async function unconfirmedOfTicket($: EngineInterface, top: string, key: string): Promise<{ id: string; needs: string }[]> {
   const out: { id: string; needs: string }[] = []
   for (const d of await listDir($, `${top}/${ATTEMPTS}`)) {
@@ -417,11 +422,16 @@ async function unconfirmedOfTicket($: EngineInterface, top: string, key: string)
       if (!e.name.endsWith('.json')) continue
       const id = e.name.slice(0, -'.json'.length)
       const last = (await attemptsOf($, top, id)).dispatches.at(-1)
-      if (last?.outcome === 'unconfirmed' && (await readText($, `${top}/${CONFIRMATIONS}/${d.name}/${e.name}`)) === undefined) out.push({ id, needs: (last.needs ?? []).join('; ') || 'a verdict' })
+      if (last?.outcome !== 'unconfirmed') continue
+      const held = await readJson<Record<string, unknown>>($, `${top}/${CONFIRMATIONS}/${d.name}/${e.name}`)
+      if (held === undefined || (held.verdict !== 'bug' && !explains(held, 1) && last.rows.some(isSighting))) out.push({ id, needs: (last.needs ?? []).join('; ') || 'a verdict' })
     }
   }
   return out
 }
+
+const unconfirmedDeny = (key: string, left: { id: string; needs: string }[], bareId = false) =>
+  `achilles: ${key} has a suspected defect that is not confirmed and not ruled out:\n${left.map(d => `  - ${d.id}: unconfirmed, needs ${d.needs}`).join('\n')}\n${bareId ? 'This call moves the ticket by an id, which does not say where to. When that is not a done state, name it (targetStatus: { name: "<status>" }) and the call goes through. When it is: leave' : 'Leave'} the ticket where it is and hand back DONE_WITH_CONCERNS with these listed first when they lose data, money or access. Get what each one needs, or let the user close the ticket with it open, from the main session (${CONFIRM_REF} §"What the orchestrator does with the verdicts").`
 
 /** What makes a sign-off report defects nobody confirmed: sentinels without a `bug` verdict, a defect-reporting comment with no confirmation at all. */
 async function unconfirmedForSignoff($: EngineInterface, top: string, key: string, surface: Surface): Promise<string[]> {
@@ -514,8 +524,7 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
     return { deny: `achilles: this sign-off reports defects that no independent reproducer confirmed:\n${unconfirmed.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/${key}/<defect-id>.json. Sign off once every defect has a recorded verdict; remove the sentinel of any defect whose verdict is not \`bug\` (${CONFIRM_REF}).` }
   // A suspected defect nobody could confirm is not a passed ticket: the user decides whether it is done with it open.
   const left = await unconfirmedOfTicket($, top, key)
-  if (left.length > 0 && surface.kind === 'transition')
-    return { deny: `achilles: ${key} has a suspected defect that is not confirmed and not ruled out:\n${left.map(d => `  - ${d.id}: unconfirmed, needs ${d.needs}`).join('\n')}\nLeave the ticket where it is and hand back DONE_WITH_CONCERNS with these listed first when they lose data, money or access. Get what each one needs and dispatch its reproducer again, or let the user close the ticket with it open, from the main session (${CONFIRM_REF} §"What the orchestrator does with the verdicts").` }
+  if (left.length > 0 && surface.kind === 'transition') return { deny: unconfirmedDeny(key, left) }
   const problems: string[] = []
   const unsaid = left.filter(d => !(surface.body ?? '').includes(d.id))
   if (unsaid.length > 0) problems.push(`it does not name ${unsaid.map(d => `${d.id} (unconfirmed, needs ${d.needs})`).join(', ')}: write "<id>: unconfirmed, needs <what>" for each`)
@@ -765,6 +774,7 @@ export function buildGaps(b: Record<string, unknown>, live: boolean, brief?: str
     }
     // Always: the commit seen in the build is the head or the merge ref, never a third commit.
     if (SHA.test(head) && !sameCommit(commit, head) && !(SHA.test(mergeRef) && sameCommit(commit, mergeRef))) gaps.push(`the change build's commit ${commit} is neither the head ${head} of ${ut} nor its merge ref${mergeRef ? ` ${mergeRef}` : ''}: it is not a build of the PR or branch under test`)
+    if (change['merged-as'] !== undefined && !SHA.test(str(change['merged-as']))) gaps.push('change-build.merged-as is not a commit (the commit a merged PR became on main: gh pr view <n> --json mergeCommit)')
     if (ut && brief !== undefined && !briefNames(brief, ut)) gaps.push(`the brief does not name ${ut}, the PR or branch the change build is recorded as`)
     if (main && SHA.test(str(main.commit))) {
       // work not committed yet stands on a commit that may be main's own: the difference is the files changed, not the commit
@@ -985,8 +995,11 @@ export async function baselineGaps(
 
   // The product without the change: a build of main made after the change was merged has the change in it, and shows what it introduced.
   const mainBuilt = str(b['main-commit']) || str((b['main-build'] as Record<string, unknown> | undefined)?.commit)
-  if (mainBuild && contains && !uncommittedWork(cbRec) && SHA.test(str(cbRec.head)) && SHA.test(mainBuilt) && (await contains(str(cbRec.head), mainBuilt)) === true)
-    gaps.push(`the main build ${mainBuilt} already contains the change (git merge-base --is-ancestor ${str(cbRec.head)} ${mainBuilt} exits 0), so it cannot show what the product does without it: use a build of the merge-base, or return result: not-checked, origin: undetermined with that reason and no main build (${BASELINE_REF} §"The main build")`)
+  if (mainBuild && contains && !uncommittedWork(cbRec) && SHA.test(mainBuilt)) for (const c of [str(cbRec.head), str(cbRec['merged-as'])]) {
+    if (!SHA.test(c) || (await contains(c, mainBuilt)) !== true) continue
+    gaps.push(`the main build ${mainBuilt} already contains the change (git merge-base --is-ancestor ${c} ${mainBuilt} exits 0), so it cannot show what the product does without it: use a build of the merge-base, or return result: not-checked, origin: undetermined with that reason and no main build (${BASELINE_REF} §"The main build")`)
+    break
+  }
 
   // Counts: a clean main needs enough attempts to have seen it; a main that shows it needs as many attempts as the change build, at a comparable rate.
   const ra = num(rep.attempts)
@@ -1066,6 +1079,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const incomplete: string[] = []
   const unverified: string[] = []
   const told: string[] = []
+  const kept: string[] = []
   const at = new Date(await $.clock.now()).toISOString()
   const label = slugOf(w.expert.report ?? w.expert.brief) ?? w.expert.agentId
   const here = (p: string) => $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).then(Boolean, () => false)
@@ -1168,11 +1182,13 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     const id = String(block['defect-id'])
     const ticket = String(block.ticket ?? '')
     const verdict = String(block.verdict)
+    const before = refused.length
     const judged = judgeRecord(block)
     const seen = Number((block.reproduction as { observed?: unknown })?.observed) >= 1
     // no verdict: blocked, or a bug with a cause nobody could test
     const open = isBlocked(block) || (verdict === 'bug' && seen && judged.open.length > 0)
-    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*-D[0-9]+$/.test(id) || id.replace(/-D[0-9]+$/, '') !== ticket) refused.push(`"${id}": the defect id must be <ticket>-D<n> for its ticket ("${ticket}")`)
+    const validId = /^[A-Za-z0-9][A-Za-z0-9_.-]*-D[0-9]+$/.test(id) && id.replace(/-D[0-9]+$/, '') === ticket
+    if (!validId) refused.push(`"${id}": the defect id must be <ticket>-D<n> for its ticket ("${ticket}")`)
     else if (open) told.push(await inTurn(`${top}/${id}`, () => settleOpen(id, ticket, block)))
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
     else if (verdict === 'bug' && !seen) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
@@ -1200,12 +1216,22 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
       const refGaps = mergeRefGaps(record)
       if (refGaps.length > 0) unverified.push(...refGaps.map(g => `${id}: ${g}`))
     })
+    // a record that cannot be taken yet is still a sighting: kept as unconfirmed, with what the record lacks, until a complete one replaces it
+    if (refused.length > before && seen && validId) {
+      const lacks = refused.slice(before).map(g => g.slice(id.length + 2))
+      const needs = `a complete record (${lacks.slice(0, 2).map(g => (g.length > 160 ? `${g.slice(0, 157)}...` : g)).join('; ')}${lacks.length > 2 ? `; and ${lacks.length - 2} more` : ''})`
+      await inTurn(`${top}/${id}`, async () => {
+        const { history } = await onRecord(id, `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`)
+        const line = await addAttempts(id, ticket, block, 'unconfirmed', history, [needs])
+        kept.push(`${id} was seen ${line}`)
+      })
+    }
   }
   if (incomplete.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect without saying where else it happens:\n- ${incomplete.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the same reproducer returns its cross-platform record (${BASELINE_REF} §"Other platforms: where else it happens").`)
   if (unverified.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect on a merge-ref build whose parents could not be checked:\n- ${unverified.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the merge ref is checked or its parents are cited from CI metadata.`)
   if (told.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId}'s return is recorded:\n- ${told.join('\n- ')}\n(${CONFIRM_REF} §"What the orchestrator does with the verdicts")`)
   if (blocks.length === 0) refused.push('its return carries no defect-repro JSON block (defect-id, verdict)')
-  if (refused.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} handed back a confirmation the adapter could not record:\n- ${refused.join('\n- ')}\nThe defect stays unconfirmed; message this reproducer with the gap quoted so it completes its report, and dispatch a fresh one only if that answer is still incomplete (${CONFIRM_REF}).`)
+  if (refused.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} handed back a confirmation the adapter could not record:\n- ${refused.join('\n- ')}\n${kept.length > 0 ? `What was seen is kept, and the ticket is not moved to done until the record is complete: ${kept.join('; ')}.\n` : ''}The defect stays unconfirmed; message this reproducer with the gap quoted so it completes its report, and dispatch a fresh one only if that answer is still incomplete (${CONFIRM_REF}).`)
 }
 
 /** The issue type, labels and text a create call carries, for the defect-filing check. */
@@ -1278,6 +1304,12 @@ export function registerSignoff(on: On) {
     const args = e as unknown as Record<string, unknown>
     if (isTransition) {
       const state = stateOf(args)
+      // an id alone says nothing about the state, so it is stopped only when moving to done would be: an open unconfirmed defect
+      if (isBareId(state)) {
+        const top = await checkoutRoot($, await $.session.cwd())
+        const left = DEGENERATE.has(keyOf(args).toLowerCase()) ? [] : await unconfirmedOfTicket($, top, keyOf(args))
+        return left.length > 0 ? { deny: unconfirmedDeny(keyOf(args), left, true) } : next(e)
+      }
       if (NOT_QA.test(state) || !DONE.test(state)) return next(e)
     } else {
       const body = [args.body, args.commentBody, args.comment, args.text].filter((x): x is string => typeof x === 'string').join('\n')

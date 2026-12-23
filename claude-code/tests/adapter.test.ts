@@ -67,7 +67,7 @@ test('delegate_qa starts the orchestrator and answers RUNNING; its hand-back is 
 })
 
 test('delegate_qa with run resumes that run: same id and directory, resume.json read first; a run with no resume file, a bad id or one still running is refused', async ($, on) => {
-  const h = engine(on, { files: { [`${ROOT}/.achilles/runs/qa-old/resume.json`]: '{"run-id":"qa-old"}' } })
+  const h = engine(on, { files: { [`${ROOT}/.achilles/runs/qa-old/resume.json`]: '{"run-id":"qa-old"}', [`${ROOT}/.achilles/runs/qa-old/progress.json`]: JSON.stringify({ run: 'qa-old', blocked: [{ criterion: 'AC2', reason: 'the flag is off', by: 'walk', at: 1 }] }) } })
   await $.session.start(START)
 
   const missing = await $.tool.call({ tool: DELEGATE, task: 'go on', run: 'qa-none' } as never)
@@ -80,6 +80,8 @@ test('delegate_qa with run resumes that run: same id and directory, resume.json 
   expect(String(call.result)).toMatch(/^RUNNING qa-old\n/)
   expect(h.spawns[0]?.prompt).toMatch(/^\[achilles run=qa-old\]\nResume run qa-old: read \.achilles\/runs\/qa-old\/resume\.json before anything else/)
   expect(h.spawns[0]?.prompt).toContain('Task: resume run qa-old')
+  // what the run had shown unreachable is still blocked after the resume
+  expect(JSON.parse(h.files.get(`${ROOT}/.achilles/runs/qa-old/progress.json`) ?? '{}').blocked?.map((b: { criterion: string }) => b.criterion)).toEqual(['AC2'])
   expect(h.spawns[0]?.prompt).toContain('the model server is back')
 
   const twice = await $.tool.call({ tool: DELEGATE, task: 'again', run: 'qa-old' } as never)

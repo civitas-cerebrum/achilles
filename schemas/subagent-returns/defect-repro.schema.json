@@ -374,6 +374,11 @@
               "pattern": "^[0-9a-f]{7,40}$",
               "description": "With merge-ref: the main commit the head was merged onto."
             },
+            "merged-as": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{7,40}$",
+              "description": "For a PR that is already merged: the commit it became on main (gh pr view <n> --json mergeCommit). A squash or rebase merge leaves the head out of main, so only this one shows whether a main build contains the change."
+            },
             "target": {
               "type": "string",
               "minLength": 1,
@@ -2951,7 +2956,7 @@
     "intended-by": {
       "type": "string",
       "minLength": 1,
-      "description": "For not-a-bug over an earlier bug: the criterion, document or test that makes the behaviour intended."
+      "description": "For not-a-bug over an earlier bug, or over a defect another reproducer saw: the criterion, document or test that makes the behaviour intended."
     },
     "question": {
       "type": "string",
