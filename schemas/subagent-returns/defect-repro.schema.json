@@ -95,7 +95,7 @@
         "account": {
           "type": "string",
           "minLength": 1,
-          "description": "The account used, by its .env key name."
+          "description": "The account used, by its .env key name; none when nobody signs in on this flow, on the product or on a service it calls."
         },
         "commit": {
           "type": "string",
@@ -2326,7 +2326,7 @@
     "other-causes": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Whether something other than the product explains the result. Required for bug: account, test-data, environment, and build where baseline.change-build does not prove it; none of them not-tested. Rule: skills/defect-confirmation/SKILL.md, Is it the product?",
+      "description": "Whether something other than the product explains the result. Required for bug: account, test-data, environment, and build where baseline.change-build does not prove it; none of them not-tested, and a tried that shows the defect. The account needs a tried or a shown-by whoever failed, or, on a flow nobody signs in to, reproduction.account: none. Rule: skills/defect-confirmation/SKILL.md, Is it the product?",
       "properties": {
         "account": {
           "type": "object",
@@ -2375,7 +2375,7 @@
             "shown-by": {
               "type": "string",
               "minLength": 1,
-              "description": "Path of the capture that shows it (the product's own error, a response)."
+              "description": "Path of the capture that shows it (the product's own error, a response saved to a file); a path only, never a sentence or a URL."
             },
             "needs": {
               "type": "string",
@@ -2497,7 +2497,7 @@
             "shown-by": {
               "type": "string",
               "minLength": 1,
-              "description": "Path of the capture that shows it (the product's own error, a response)."
+              "description": "Path of the capture that shows it (the product's own error, a response saved to a file); a path only, never a sentence or a URL."
             },
             "needs": {
               "type": "string",
@@ -2619,7 +2619,7 @@
             "shown-by": {
               "type": "string",
               "minLength": 1,
-              "description": "Path of the capture that shows it (the product's own error, a response)."
+              "description": "Path of the capture that shows it (the product's own error, a response saved to a file); a path only, never a sentence or a URL."
             },
             "needs": {
               "type": "string",
@@ -2741,7 +2741,7 @@
             "shown-by": {
               "type": "string",
               "minLength": 1,
-              "description": "Path of the capture that shows it (the product's own error, a response)."
+              "description": "Path of the capture that shows it (the product's own error, a response saved to a file); a path only, never a sentence or a URL."
             },
             "needs": {
               "type": "string",
@@ -3213,6 +3213,15 @@
                       "ruled-out",
                       "not-plausible"
                     ]
+                  },
+                  "tried": {
+                    "type": "object",
+                    "properties": {
+                      "observed": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
                   }
                 }
               },
@@ -3224,6 +3233,15 @@
                       "ruled-out",
                       "not-plausible"
                     ]
+                  },
+                  "tried": {
+                    "type": "object",
+                    "properties": {
+                      "observed": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
                   }
                 }
               },
@@ -3235,6 +3253,15 @@
                       "ruled-out",
                       "not-plausible"
                     ]
+                  },
+                  "tried": {
+                    "type": "object",
+                    "properties": {
+                      "observed": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
                   }
                 }
               },
@@ -3246,8 +3273,81 @@
                       "ruled-out",
                       "not-plausible"
                     ]
+                  },
+                  "tried": {
+                    "type": "object",
+                    "properties": {
+                      "observed": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
                   }
                 }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "verdict"
+        ],
+        "properties": {
+          "verdict": {
+            "const": "bug"
+          },
+          "reproduction": {
+            "type": "object",
+            "not": {
+              "required": [
+                "account"
+              ],
+              "properties": {
+                "account": {
+                  "type": "string",
+                  "pattern": "^(?:[Nn]one|[Gg]uest|[Nn]obody|[Aa]nonymous|[Nn]ot |[Nn]o |[Ss]igned out|[Ll]ogged out)"
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "other-causes": {
+            "type": "object",
+            "properties": {
+              "account": {
+                "type": "object",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "tried"
+                    ],
+                    "properties": {
+                      "tried": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "shown-by"
+                    ],
+                    "properties": {
+                      "shown-by": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
               }
             }
           }

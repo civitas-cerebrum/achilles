@@ -48,8 +48,45 @@ function sentences(block) {
 }
 
 const plain = (t) => str(t).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+/** What is wrong with the numbers of a `tried`, or '' (also when nothing was tried). */
+const triedFault = (c) => {
+  if (c.tried === undefined) return '';
+  const { attempts, observed } = obj(c.tried);
+  if (!Number.isInteger(attempts) || !Number.isInteger(observed) || attempts < 1 || observed < 0) return `needs whole numbers, attempts of at least 1 and observed of at least 0 (attempts ${JSON.stringify(attempts)}, observed ${JSON.stringify(observed)})`;
+  return observed > attempts ? `says observed ${observed} of ${attempts} attempts` : '';
+};
 /** Seen with the cause changed, or shown by a capture: more than a sentence. */
-const hasProof = (c) => count(obj(c.tried).observed) > 0 || str(c['shown-by']) !== '';
+const hasProof = (c) => (!triedFault(c) && count(obj(c.tried).observed) > 0) || str(c['shown-by']) !== '';
+
+// ── a flow nobody signs in to ──
+
+/** `reproduction.account` of a flow nobody signs in to: "none", "guest (no account)", "none (signed out)"; anything else in it names an account. */
+const NOBODY = /^(?=none|nobody|guest|anonymous|signed out|logged out|no|not)(?:(?:none|nobody|guest|anonymous|(?:signed|logged) out|not (?:signed|logged) in|no (?:env )?(?:account|login)|order|basket|checkout|shopper|visitor|session)(?: |$))+$/;
+const DENIED = "(?<!(?:\\b(?:not|never|without|before|nobody|no one)|n['’]t)\\s+(?:\\w+\\s+)?)";
+const SIGN_IN = '(?:(?:sign|log)(?:s|ging|ned|ged|ing)?[\\s-]?in|sign(?:ing)?[\\s-]?up|register(?:s|ing|ed)?)\\b';
+const SIGNS_IN = new RegExp(`${DENIED}\\b${SIGN_IN}(?!\\s+(?:page|form|screen|dialog|link|button|heading|label)\\b)`, 'i');
+const PRESSES_SIGN_IN = new RegExp(`\\b(?:click|tap|press|select|choose|hit)\\b[^.;]*?${DENIED}\\b${SIGN_IN}(?!\\s+(?:page|form|screen|dialog)\\b)`, 'i');
+const ACCOUNT_KEY = /\b(?=[A-Z0-9]*_)[A-Z0-9_]*(?:EMAIL|USER|LOGIN|PASSW|ACCOUNT)[A-Z0-9_]*\b/;
+const ONLY_ONE = new RegExp(`\\b(?:only|just)\\s+(?:one|1|a single|this|the)\\s+(?:[\\w-]+\\s+){0,2}${WHO}\\b`, 'i');
+const WORKS_WITH_ANOTHER = new RegExp(`(?<!\\b(?:not|never|neither|no longer)\\s+)\\bwork(?:s|ed)?\\s+(?:fine\\s+)?(?:with|for|on)\\s+(?:an?\\s+|the\\s+)?(?:other|another|second|different|new)\\s+(?:[\\w-]+\\s+){0,2}${WHO}\\b`, 'i');
+const nobody = (account) => NOBODY.test(plain(account));
+
+/**
+ * Whether the record says nobody signs in, and what in it says otherwise: { said, against? }. It is a claim about the
+ * flow that the record's own steps bear out (the adapter holds those against the video), never a reason in words.
+ */
+function signedOut(block, c) {
+  const rep = obj(block.reproduction);
+  if (!nobody(rep.account)) return { said: false };
+  const steps = (Array.isArray(block.steps) ? block.steps : []).map(str).filter(Boolean);
+  if (steps.length === 0) return { said: true, against: 'the record has no steps that show it' };
+  const step = steps.find((s) => ACCOUNT_KEY.test(s) || PRESSES_SIGN_IN.test(s) || SIGNS_IN.test(s.replace(/"[^"]*"|“[^”]*”|`[^`]*`/g, '""')));
+  if (step) return { said: true, against: `its steps use one: "${step.slice(0, 160)}"` };
+  const earlier = (Array.isArray(rep.earlier) ? rep.earlier : []).map((e) => str(obj(e).account)).find((a) => a && !nobody(a));
+  if (earlier) return { said: true, against: `an earlier attempt used ${earlier}` };
+  const words = [str(c.how), str(block.summary)].find((t) => ONLY_ONE.test(t) || WORKS_WITH_ANOTHER.test(t));
+  return { said: true, ...(words ? { against: `its own text speaks of one: "${words.slice(0, 160)}"` } : {}) };
+}
 
 /**
  * What stands between a record and its verdict. `gaps`: the record contradicts itself or leaves out how a cause was
@@ -61,6 +98,9 @@ export function judgeRecord(block) {
   const open = [];
   const rep = obj(block.reproduction);
   const verdict = str(block.verdict);
+  const causes = obj(block['other-causes']);
+  const faulty = new Set(CAUSES.filter((k) => str(obj(causes[k]).result) !== 'not-tested' && triedFault(obj(causes[k]))));
+  for (const k of faulty) gaps.push(`other-causes.${k}.tried ${triedFault(obj(causes[k]))}`);
   if (count(rep.observed) > count(rep.attempts)) gaps.push(`reproduction says observed ${rep.observed} of ${rep.attempts} attempts`);
   if (verdict === 'real-in-source' && count(rep.observed) > 0 && rep.method !== 'source') gaps.push('a real-in-source verdict with a defect seen live (reproduction.observed > 0): seen live is a bug; when it was only read in the source, say so (reproduction.method: source)');
   if (verdict !== 'bug') return { gaps, open };
@@ -68,7 +108,6 @@ export function judgeRecord(block) {
   if (plain(block.expected) && plain(block.expected) === plain(block.actual)) gaps.push('expected and actual say the same, so the record shows no defect');
   const party = str(block['failing-party']);
   if (!FAILING_PARTIES.includes(party)) gaps.push(`a bug that does not say who returned the wrong result (failing-party: ${FAILING_PARTIES.join(' or ')}) (${RULE})`);
-  const causes = obj(block['other-causes']);
   const buildProven = SHA.test(str(obj(obj(block.baseline)['change-build']).commit)) || obj(block.baseline).origin === 'not-applicable';
   for (const k of CAUSES) {
     const at = `other-causes.${k}`;
@@ -76,13 +115,22 @@ export function judgeRecord(block) {
     if (causes[k] === undefined && k === 'build' && buildProven) continue;
     const result = str(c.result);
     if (!CAUSE_RESULTS.includes(result)) { gaps.push(`${at} does not say whether the ${k.replace('-', ' ')} could cause this (result: ${CAUSE_RESULTS.join(', ')}; how) (${RULE})`); continue; }
-    if (result === 'not-tested') { open.push(`${k}: ${str(c.needs) || str(c.how) || 'not tested'}`); continue; }
+    if (result === 'not-tested') { open.push(`${k}: ${str(c.needs) || (k === 'account' ? 'a second account' : str(c.how)) || 'not tested'}`); continue; }
     if (str(c.how).length < 12) gaps.push(`${at} is ${result} with nothing that says how`);
     if (result === 'is-the-cause') gaps.push(`${at} is the cause, so the verdict is not-a-bug, not bug`);
-    if (result === 'not-plausible' && party === 'outside-service' && (k === 'account' || k === 'test-data')) gaps.push(`${at} cannot be not-plausible when an outside service refuses: try another one, show it from the service's answer, or return blocked (${RULE})`);
-    if (result === 'ruled-out') {
-      if (c.tried === undefined && !str(c['shown-by'])) gaps.push(`${at} is ruled-out with neither tried or shown-by (tried: with, attempts, observed; shown-by: a capture)`);
-      else if (c.tried !== undefined && !hasProof(c)) gaps.push(`${at} is ruled-out, yet the defect went away with another one (${count(obj(c.tried).observed)} of ${count(obj(c.tried).attempts)} with ${str(obj(c.tried).with) || 'it'}): that points at the ${k.replace('-', ' ')}`);
+    if (result === 'not-plausible' && party === 'outside-service' && k === 'test-data') gaps.push(`${at} cannot be not-plausible when an outside service refuses: try another one, show it from the service's answer, or return blocked (${RULE})`);
+    const seenWithout = result !== 'is-the-cause' && !faulty.has(k) && c.tried !== undefined && count(obj(c.tried).observed) === 0;
+    if (seenWithout) gaps.push(`${at} is ${result}, yet the defect went away with another one (0 of ${obj(c.tried).attempts} with ${str(obj(c.tried).with) || 'it'}): that points at the ${k.replace('-', ' ')}. When only one kind of it shows a product fault, try another one of that kind; attempts on the main build belong in baseline, not here`);
+    else if (result === 'ruled-out' && !faulty.has(k) && !hasProof(c)) gaps.push(`${at} is ruled-out with neither tried or shown-by (tried: with, attempts, observed; shown-by: the path of a capture)`);
+    if (k === 'account' && result !== 'is-the-cause' && !faulty.has(k) && !seenWithout) {
+      const own = plain(rep.account);
+      if (hasProof(c) && WORKS_WITH_ANOTHER.test(str(c.how))) gaps.push(`${at}.how says it works with another account, and the record says the defect shows without it: tried.observed counts the attempts that showed the defect, not those that went well`);
+      else if (c.tried !== undefined && own && !nobody(rep.account) && plain(obj(c.tried).with) === own) gaps.push(`${at}.tried is with the same account as the reproduction (${str(rep.account)}): that is no second account`);
+      else if (result === 'not-plausible' && !hasProof(c)) {
+        const flow = party === 'outside-service' ? { said: false } : signedOut(block, c);
+        if (flow.against) gaps.push(`${at}: reproduction.account says nobody signs in, and ${flow.against}. Try a second account (tried), or show it (shown-by)`);
+        else if (!flow.said) gaps.push(`${at} is not-plausible in words only, and ${party === 'outside-service' ? 'an outside service refused' : 'words do not rule an account out, whoever failed'}. Give one: a second account that shows it too (tried: with, attempts, observed), or a capture that shows the account is not the cause (shown-by: its path)${party === 'outside-service' ? '' : ', or, when nobody signs in on this flow, reproduction.account: none'}. With no second account, return status: blocked with result: not-tested and needs: a second account, and ask nobody (${RULE})`);
+      }
     }
     if (LEAVES_OPEN[k] && !hasProof(c)) {
       const s = sentences(block).find((x) => LEAVES_OPEN[k].some((re) => re.test(x)));
@@ -107,7 +155,7 @@ export function rowsOf(block, by) {
   if (b.method !== 'source') add({ source: by, build: 'main', commit: str(b['main-commit']), account, attempts: b.attempts, observed: b.observed });
   for (const k of CAUSES) {
     const t = obj(obj(obj(block['other-causes'])[k]).tried);
-    add({ source: by, build: 'change', commit, with: `${k}: ${str(t.with) || 'another'}`, attempts: t.attempts, observed: t.observed });
+    if (!triedFault({ tried: t })) add({ source: by, build: 'change', commit, with: `${k}: ${str(t.with) || 'another'}`, attempts: t.attempts, observed: t.observed });
   }
   return rows;
 }
@@ -174,7 +222,7 @@ export function settle(block, by, history, heldBug) {
     const observed = seen.reduce((n, t) => n + t.observed, 0);
     // a defect that shows most of the time needs one attempt without it; a rare one needs enough to have shown up
     const need = observed > 0 && observed * 2 < attempts ? cleanNeeded(attempts, observed) : 1;
-    const shown = CAUSES.some((k) => { const c = obj(obj(block['other-causes'])[k]); const t = obj(c.tried); return c.result === 'is-the-cause' && count(t.attempts) >= need && count(t.observed) === 0; });
+    const shown = CAUSES.some((k) => { const c = obj(obj(block['other-causes'])[k]); const t = obj(c.tried); return c.result === 'is-the-cause' && !triedFault(c) && count(t.attempts) >= need && count(t.observed) === 0; });
     if (!shown) return { outcome: 'keep-bug', why: `a recorded bug is withdrawn by a varied attempt that shows the cause (other-causes.<cause>: is-the-cause, tried at least ${need} time(s), seen 0) or by the rule that makes it intended (intended-by)` };
   }
   return { outcome: verdict };

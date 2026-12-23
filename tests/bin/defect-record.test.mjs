@@ -55,7 +55,7 @@ test('an untested cause leaves the defect open: not a gap to repair, an unconfir
 });
 
 test('an outside service that refuses needs account and test data tried or shown, never waved away', () => {
-  const waved = judgeRecord(bug({ 'failing-party': 'outside-service' }));
+  const waved = judgeRecord(bug({ 'failing-party': 'outside-service', 'other-causes': { ...CAUSES, account: ruled('the same for every account we know') } }));
   assert.match(waved.gaps.join('\n'), /other-causes\.account.*outside service/);
   assert.match(waved.gaps.join('\n'), /other-causes\.test-data.*outside service/);
   const tried = { result: 'ruled-out', how: 'a second shopper is refused the same way', tried: { with: 'SHOPPER_B', attempts: 2, observed: 2 } };
@@ -126,6 +126,14 @@ test('the same account again is not a second account', () => {
   const again = (w, account = 'SHOPPER_A') => accountGaps({ result: 'ruled-out', how: 'tried again with an account', tried: { with: w, attempts: 1, observed: 1 } }, { reproduction: { attempts: 3, observed: 3, account } });
   for (const w of ['SHOPPER_A', 'shopper_a', ' SHOPPER_A ']) assert.match(again(w).join('\n'), /same account/, w);
   for (const w of ['SHOPPER_A_2', 'a new shopper instead of SHOPPER_A']) assert.deepEqual(again(w), [], w);
+});
+
+test('a second account the text says it works with is not one that shows the defect', () => {
+  const says = (how, x = { tried: { with: 'SHOPPER_B', attempts: 1, observed: 1 } }) => accountGaps({ result: 'ruled-out', how, ...x });
+  assert.match(says('works with another account 1/1').join('\n'), /observed counts/);
+  assert.match(says('it worked fine with a second shopper account', { 'shown-by': 'evidence/ok.png' }).join('\n'), /observed counts/);
+  assert.deepEqual(says('it never works with another account either'), []);
+  assert.deepEqual(says('refused with another account too'), []);
 });
 
 test('no second account: the defect is unconfirmed and says so, also when the record names no need', () => {

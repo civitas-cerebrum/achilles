@@ -979,14 +979,31 @@ export async function baselineGaps(
   return gaps
 }
 
-/** The files a record names outside its evidence list, that do not exist: a ruled-out cause's capture, the report of an earlier attempt. */
-async function namedFileGaps(block: Record<string, unknown>, exists: (p: string) => Promise<boolean>): Promise<string[]> {
+/** The files a record names outside its evidence list, that do not exist: a ruled-out cause's capture, the report of an earlier attempt. A sentence or a URL where a capture belongs is told what to write. */
+async function namedFileGaps(block: Record<string, unknown>, isFile: (p: string) => Promise<boolean>): Promise<string[]> {
   const causes = (block['other-causes'] ?? {}) as Record<string, { 'shown-by'?: unknown } | undefined>
   const earlier = (block.reproduction as { earlier?: { report?: unknown }[] } | undefined)?.earlier
   const named = [...CAUSES.map(k => [`other-causes.${k}.shown-by`, str(causes[k]?.['shown-by'])]), ...(Array.isArray(earlier) ? earlier.map(e => ['reproduction.earlier.report', str(e?.report) || '(none)']) : [])]
   const out: string[] = []
-  for (const [at, f] of named) if (f && !(await exists(f))) out.push(`${at}: ${f} does not exist`)
+  for (const [at, f] of named) if (f && !(await isFile(f)))
+    out.push(at.endsWith('.shown-by') && /\s|:\/\//.test(f)
+      ? `${at} is not the path of a file: "${f}". Save what it says to a file in your evidence folder and write only that path here (shown-by: .achilles/runs/<run>/…/<name>.txt); the sentence belongs in how`
+      : `${at}: ${f} does not exist, or is not a file`)
   return out
+}
+
+// Two reproducers of one defect may end their turns at the same moment. A session's experts share this module, so reading
+// what is on record, settling and writing run one after the other per defect; the checks before them stay parallel.
+const settling = new Map<string, Promise<unknown>>()
+async function inTurn<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const mine = (settling.get(id) ?? Promise.resolve()).then(work)
+  const done = mine.catch(() => undefined)
+  settling.set(id, done)
+  try {
+    return await mine
+  } finally {
+    if (settling.get(id) === done) settling.delete(id)
+  }
 }
 
 /** Called at a reproducer's turn end (hooks.ts): records each verdict it reported as the defect's confirmation. */
@@ -1003,6 +1020,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const at = new Date(await $.clock.now()).toISOString()
   const label = slugOf(w.expert.report ?? w.expert.brief) ?? w.expert.agentId
   const here = (p: string) => $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).then(Boolean, () => false)
+  const isFile = (p: string) => $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).then(st => st?.kind === 'file', () => false)
   const optedOut = await videoOptedOut($, { agentId: w.expert.agentId, run: w.run, brief: w.expert.brief ? under(cwd, w.expert.brief) : undefined })
   // The PR or branch the change build claims to be is the one the brief put under test.
   const brief = w.expert.brief ? await readText($, under(cwd, w.expert.brief)) : undefined
@@ -1082,24 +1100,24 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     // no verdict: blocked, or a bug with a cause nobody could test
     const open = isBlocked(block) || (verdict === 'bug' && seen && judged.open.length > 0)
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*-D[0-9]+$/.test(id) || id.replace(/-D[0-9]+$/, '') !== ticket) refused.push(`"${id}": the defect id must be <ticket>-D<n> for its ticket ("${ticket}")`)
-    else if (open) told.push(await settleOpen(id, ticket, block))
+    else if (open) told.push(await inTurn(`${top}/${id}`, () => settleOpen(id, ticket, block)))
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
     else if (verdict === 'bug' && !seen) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
     // every gap at once, so the reproducer completes its record in one answer
-    else if ((gaps = [...judged.gaps, ...(await namedFileGaps(block, here)), ...(verdict === 'bug' ? await evidenceGaps($, cwd, block, optedOut) : []), ...(await baselineGaps(block, here, brief, parentsOf(prNumber(block))))]).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
-    else {
+    else if ((gaps = [...judged.gaps, ...(await namedFileGaps(block, isFile)), ...(verdict === 'bug' ? await evidenceGaps($, cwd, block, optedOut) : []), ...(await baselineGaps(block, here, brief, parentsOf(prNumber(block))))]).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
+    else await inTurn(`${top}/${id}`, async () => {
       const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
       const { history, held, heldBug } = await onRecord(id, path)
-      const s = settle(block, w.expert.agentId, history, heldBug)
+      const s = settle(block, w.expert!.agentId, history, heldBug)
       if (s.outcome === 'keep-bug' || s.outcome === 'unconfirmed') {
         told.push(await settleOpen(id, ticket, block))
-        continue
+        return
       }
       const line = await addAttempts(id, ticket, block, verdict, history)
       if (verdict !== 'bug' && (await sentinelIds($, top, ticket)).includes(id)) told.push(`${id} is \`${verdict}\`${held ? ', no longer a bug' : ''}; stale: [SENTINEL ${id}] still expects it to fail. Remove the sentinel, or keep the test without test.fail, and correct the known-defect notes.`)
       if (block.video === 'not-captured') told.push(`${id} is a bug and has no video (${str(block['video-not-captured'])}). The verdict stands on its other evidence; say so in the report.${Number((block.reproduction as { attempts?: unknown }).attempts) === Number((block.reproduction as { observed?: unknown }).observed) ? ' It showed on every attempt, so message this reproducer once to record it.' : ''}`)
       const mergeRefCheck = checks.get(str(((block.baseline as Record<string, unknown> | undefined)?.['change-build'] as Record<string, unknown> | undefined)?.['merge-ref']))
-      const record: Record<string, unknown> = { ...block, 'attempts-total': line, ...(mergeRefCheck ? { mergeRefCheck } : {}), report: w.expert.report, recordedBy: { agentId: w.expert.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }
+      const record: Record<string, unknown> = { ...block, 'attempts-total': line, ...(mergeRefCheck ? { mergeRefCheck } : {}), report: w.expert!.report, recordedBy: { agentId: w.expert!.agentId, run: w.run.id }, recordedAt: new Date(await $.clock.now()).toISOString() }
       const text = `${JSON.stringify(record, null, 2)}\n`
       await $.fs.write(path, text)
       await writeReceiptHash($, path, hashText(text))
@@ -1108,7 +1126,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
       if (cross.length > 0) incomplete.push(...cross.map(g => `${id}: ${g}`))
       const refGaps = mergeRefGaps(record)
       if (refGaps.length > 0) unverified.push(...refGaps.map(g => `${id}: ${g}`))
-    }
+    })
   }
   if (incomplete.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect without saying where else it happens:\n- ${incomplete.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the same reproducer returns its cross-platform record (${BASELINE_REF} §"Other platforms: where else it happens").`)
   if (unverified.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect on a merge-ref build whose parents could not be checked:\n- ${unverified.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the merge ref is checked or its parents are cited from CI metadata.`)
