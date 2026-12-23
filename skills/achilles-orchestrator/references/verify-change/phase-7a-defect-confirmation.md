@@ -110,10 +110,35 @@ Every verdict carries:
 - **What it created and deleted.**
 
 A verdict without a reproduction count, `bug` with no live reproduction, or `bug` or
-`real-in-source` with no baseline, is an incomplete return: message the same reproducer with what is missing, once. It has the reproduction in hand, and
-finishing its own report costs no independence. Dispatch a fresh reproducer only when that answer
-is still incomplete, or when the claim itself was worded wrong. A verdict is never re-run to change
-its form.
+`real-in-source` with no baseline, is an incomplete return, and is completed as below. A verdict is never re-run to change it.
+
+### When a record is refused or incomplete
+
+The harness says what a record lacks: it could not be recorded, it does not say where else the defect happens, or its
+merge ref could not be checked. An expert that has handed back cannot be reached, so **a fresh reproducer completes it, once**.
+What the first one saw stays on record, and the attempts of both are added up. Its brief carries the parts above, and:
+
+1. **The same defect id**, and "complete the record of `<id>`", with a report path of its own, never the first one's.
+2. **What is missing**, quoted from the note.
+3. **What is taken over by path**: the captures, the video with its manifest and watch record (the brief gives the
+   `steps` word for word, because the watch record names them), and the proof of both builds. The reproducer opens each
+   file it cites, and replaces what does not hold. When the change build has moved on since, the video and the change
+   build's proof are of another build: film again and prove it again.
+4. **The attempts so far**, per build and account, with the first report's path. They are on record: the reproducer
+   does not add them to its own numbers.
+
+The brief gives the first one's facts, not its opinion, and the reproducer does not read the first report. **What it
+costs:** at least one live attempt of its own on the change build, and as many on main as the counts ask for (one
+against one; a device needs its build swapped again). Nothing is filmed again when the video holds. When the claim itself was
+worded wrong, the brief words it right and takes nothing over.
+
+**Once per defect.** When the second record lacks something too, stop: list the defect as `unconfirmed, needs <what is
+missing>` and end in `DONE_WITH_CONCERNS`. Stop at once when all that is missing cannot come from a dispatch: a second
+account the brief does not have, a device that cannot get its change build back. The harness counts, across runs, and
+its note says which it is. A later run tries once more only when what was missing is there now, or when the user asks.
+
+For a defect that shows now and then, the counts of both decide. It may not show for the fresh one. It then returns `blocked` with its counts; the defect stays
+unconfirmed with both, and the run ends in `DONE_WITH_CONCERNS`.
 
 ## The standard defect evidence
 
@@ -148,7 +173,7 @@ and the report's defect list is drawn from it.
 
 ## What the orchestrator does with the verdicts
 
-- List an unconfirmed defect in the report as `<id>: unconfirmed, needs <what>`, the ones that lose data, money or access first, and hand back `DONE_WITH_CONCERNS`. The ticket is not moved to done with it open; the user may close it, or have it filed, from the main session. Do not dispatch again for it unless what it needs is there. A defect whose record was refused is one of these: message its reproducer for what is missing first, as above.
+- List an unconfirmed defect in the report as `<id>: unconfirmed, needs <what>`, the ones that lose data, money or access first, and hand back `DONE_WITH_CONCERNS`. The ticket is not moved to done with it open; the user may close it, or have it filed, from the main session. Do not dispatch again for it unless what it needs is there. A defect whose record was refused is one of these, and what it needs is a complete record: dispatch a fresh reproducer for it, once (§"When a record is refused or incomplete").
 - Move a ticket by the name of its target state, not by a transition's id: while a defect is unconfirmed, a call with only an id is refused, since it does not say where it leads.
 - A withdrawn defect (`not-a-bug` after a `bug`) leaves a stale sentinel: remove it or keep the test as an ordinary one, and correct the known-defect notes, in the same pass.
 - Correct the run's own notes, knowledge base and scenario files wherever they called a

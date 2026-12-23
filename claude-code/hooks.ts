@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AchillesRun } from './types'
+import type { AchillesExpert, AchillesRun } from './types'
 import { registerBashJudge } from './hooks/bash-hook'
 import { dispatchAdvice } from './hooks/dispatch'
 import { registerOutbound } from './hooks/outbound'
@@ -14,7 +14,7 @@ import { closeSessions, registerReporting } from './hooks/reporting'
 import { registerReturnTracking, reviewReturn } from './hooks/returns'
 import { closeSelectorScope, registerSelector } from './hooks/selector'
 import { recordConfirmation, recordReceipt, registerSignoff, videoOptOut } from './hooks/signoff'
-import { ORCHESTRATOR, checkoutRoot, editRun, exists, expertLabel, isDisabled, isExpert, note, readJson, readRuns, roleOf, setDisabled, under, whoIs, writeRuns } from './hooks/context'
+import { ORCHESTRATOR, checkoutRoot, editRun, exists, expertLabel, hashText, isDisabled, isExpert, note, readJson, readRuns, readText, roleOf, setDisabled, under, whoIs, writeRuns } from './hooks/context'
 
 const CONTRACT_REF = 'skills/achilles-orchestrator/references/controller-contract.md'
 
@@ -199,6 +199,12 @@ async function recordedDefects($: EngineInterface, run: AchillesRun, body: strin
   return out
 }
 
+/** Whether the expert's report is on disk, and is not the one that was there before it started. */
+async function ownReport($: EngineInterface, x: AchillesExpert): Promise<boolean> {
+  const text = x.report ? await readText($, under(await $.session.cwd(), x.report)) : undefined
+  return text !== undefined && (x.oldReport === undefined || hashText(text) !== x.oldReport)
+}
+
 async function handBack($: EngineInterface, run: AchillesRun, body: string) {
   const blocked = run.blocked?.length ? `Blocked, not passed: ${run.blocked.map(b => `${b.criterion}: ${b.reason}`).join('; ')}.` : ''
   const warn = [unconfirmedDefectsLine(run, body, await recordedDefects($, run, body)), blocked].filter(Boolean).join('\n')
@@ -290,7 +296,7 @@ export const register: Register = on => {
     const live = await readRuns($)
     const w = whoIs(live, e.agentId)
     if (!w) {
-      // a reproducer that handed back and was messaged for what its record lacked: its answer is recorded like its first
+      // a reproducer that handed back and answers again (a person can message it from the main session): its answer is recorded like its first
       for (const run of live) {
         const expert = run.returned?.find(x => x.agentId === e.agentId)
         if (expert && e.reason === 'answer') await recordConfirmation($, { run, role: expert.role, expert }, e)
@@ -324,7 +330,7 @@ export const register: Register = on => {
       // background work (a spec run, a sub-step): it is still at work, so it stays counted and
       // nothing is read yet. A written report means it has finished, status word or not.
       const interim = e.reason === 'answer' && !TERMINAL.test(e.answer.split('\n').find(l => l.trim() !== '')?.trim() ?? '')
-      if (interim && !(w.expert?.report && (await exists($, under(await $.session.cwd(), w.expert.report))))) return next(e)
+      if (interim && !(w.expert && (await ownReport($, w.expert)))) return next(e)
       // An expert's end: it leaves the run first, so a slow guard below can never keep it
       // counted; then the guards read its hand-back side by side, inside one budget.
       const runs = await editRun($, w.run.id, r => ({ ...r, experts: r.experts.filter(x => x.agentId !== e.agentId), ...(w.expert?.role === 'reproducer' ? { returned: [...(r.returned ?? []).filter(x => x.agentId !== e.agentId), w.expert] } : {}) }))
@@ -332,10 +338,14 @@ export const register: Register = on => {
       // The last expert of a held run has reported. The harness does not reliably wake an
       // orchestrator whose turn already ended, so the held hand-back is delivered now, naming the
       // reports that arrived after it; a resume picks the run up from there.
+      // A reproducer's verdict is recorded first, so the hand-back does not call its defect unconfirmed; a check that takes long is not waited for.
+      const recording = e.reason === 'answer' ? recordConfirmation($, w, e) : undefined
+      if (after?.held !== undefined && after.experts.length === 0 && recording)
+        await Promise.race([recording.catch(() => undefined), new Promise<void>(done => void $.clock.after(20_000, () => done()))])
       if (after?.held !== undefined && after.experts.length === 0)
         await handBack($, after, `${after.held}\n\nNote: the experts still at work when this hand-back was written have since reported; read ${after.dir}/reports/ before resuming.`)
       await Promise.all([
-        ...(e.reason === 'answer' ? [reviewReturn($, w, e), recordReceipt($, w, e), recordConfirmation($, w, e), complianceReturn($, w, e).catch(() => undefined)] : []),
+        ...(e.reason === 'answer' ? [reviewReturn($, w, e), recordReceipt($, w, e), recording, complianceReturn($, w, e).catch(() => undefined)] : []),
         closeSelectorScope($, w, e),
         closeSessions($, w),
         recordFinished($, w, e),

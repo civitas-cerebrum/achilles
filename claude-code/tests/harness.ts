@@ -25,6 +25,8 @@ export type Harness = {
   write: (path: string, content: string, mtimeMs?: number) => void
   remove: (path: string) => void
   procs: Proc[]
+  /** A host command that hangs until the promise settles, and paths that cannot be written. */
+  world: { hang?: (argv: readonly string[]) => Promise<void> | undefined; full?: RegExp }
   ran: { argv: string[]; stdin?: string; cwd?: string }[]
   spawns: { subagentType: string; prompt: string; agentId: string; description: string; background: boolean }[]
   prompts: string[]
@@ -69,6 +71,7 @@ export function engine(on: On, opts: { env?: Record<string, string>; files?: Rec
   const prompts: string[] = []
   const ran: Harness['ran'] = []
   const procs: Proc[] = []
+  const world: Harness['world'] = {}
   let status: string | undefined
   let n = 0
 
@@ -111,6 +114,7 @@ export function engine(on: On, opts: { env?: Record<string, string>; files?: Rec
     return held === undefined ? next(e) : { value: held }
   })
   on('fs.write', (_, e) => {
+    if (world.full?.test(e.path)) throw new Error('disk full')
     write(e.path, e.text, 1_700_000_000_000)
     writtenPaths.push(e.path)
     return { value: undefined }
@@ -134,7 +138,7 @@ export function engine(on: On, opts: { env?: Record<string, string>; files?: Rec
     }
     return { value: [...seen.values()] }
   })
-  on('process.run', (_, e) => {
+  const answer = (e: { argv: readonly string[]; init?: Parameters<Proc>[1] }) => {
     ran.push({ argv: [...e.argv], stdin: e.init?.stdin, cwd: e.init?.cwd })
     for (const p of procs) {
       const r = p(e.argv, e.init)
@@ -149,8 +153,12 @@ export function engine(on: On, opts: { env?: Record<string, string>; files?: Rec
     const clean = e.argv.some(a => a.endsWith('test-id-scan.js')) ? '{"untagged":[],"duplicates":[]}' : e.argv.some(a => a.endsWith('import-boundary-scan.js')) ? '{"scope":"tests","offenders":[]}' : e.argv.some(a => a.endsWith('validate.mjs')) ? '{"ok":true}' : e.argv.some(a => a.endsWith('archive-run.mjs')) ? '{"archived":false,"why":"no artefacts on disk"}' : e.argv.some(a => a.endsWith('/cli/watch-video.mjs')) ? 'watched: clean' : undefined
     if (clean !== undefined) return { value: { exitCode: 0, stdout: clean, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     return { value: { exitCode: 127, stdout: '', stderr: `not mocked: ${e.argv.join(' ')}`, isStdoutTruncated: false, isStderrTruncated: false } }
+  }
+  on('process.run', (_, e) => {
+    const hang = world.hang?.(e.argv)
+    return hang ? hang.then(() => answer(e)) : answer(e)
   })
-  return { files, mtimes, write, remove, procs, ran, spawns, prompts, status: () => status, written: () => writtenPaths, tools, agents, clock }
+  return { files, mtimes, write, remove, procs, world, ran, spawns, prompts, status: () => status, written: () => writtenPaths, tools, agents, clock }
 }
 
 /** A fake git object id for a text: stable, 40 hex digits. */

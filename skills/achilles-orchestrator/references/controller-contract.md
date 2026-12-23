@@ -39,7 +39,7 @@ An expert ends with the envelope `handover: { role, cycle, status, next-action }
 |---|---|
 | `DONE` or the workflow's result word | record; dispatch the review |
 | `DONE_WITH_CONCERNS` | rule on each concern (one ledger line each); then review |
-| `NEEDS_CONTEXT` | answer from the state file or your own ruling and resume the same expert; a question only the user can answer is carried upward in your own `NEEDS_CONTEXT` while independent work continues |
+| `NEEDS_CONTEXT` | answer from the state file or your own ruling and dispatch the expert again, its brief carrying the answers and the path of its first report; a question only the user can answer is carried upward in your own `NEEDS_CONTEXT` while independent work continues |
 | `BLOCKED` | owner action, split the task, or re-dispatch with a stronger model; never retry blindly; never perform the action the expert's scope refused |
 
 Shape check on receipt: [finding-and-ledger-schema.md](finding-and-ledger-schema.md) §4.1. A malformed return is re-dispatched once with the violation quoted; a second malformed return is `blocked-dispatch-failure` in the state file.

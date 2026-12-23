@@ -2,7 +2,7 @@
 type Block = Record<string, unknown>
 export type AttemptRow = { source: string; build: 'change' | 'main'; commit?: string; account?: string; with?: string; attempts: number; observed: number; report?: string }
 export type AttemptTotal = { build: 'change' | 'main'; commit: string; with: string; varied: string; attempts: number; observed: number; from: { source: string; attempts: number; observed: number }[] }
-export type Dispatch = { by: string; outcome?: string; rows?: AttemptRow[] }
+export type Dispatch = { by: string; outcome?: string; report?: string; rows?: AttemptRow[] }
 export type Settled = { outcome: string; why?: string; needs?: string[] }
 export declare const CAUSES: string[]
 export declare const CAUSE_RESULTS: string[]
@@ -12,7 +12,7 @@ export declare function judgeRecord(block: Block): { gaps: string[]; open: strin
 export declare const NOT_CAPTURED_BECAUSE: string[]
 export declare function notCapturedGaps(block: Block): string[]
 export declare function rowsOf(block: Block, by: string): AttemptRow[]
-export declare function addUp(history: { rows?: AttemptRow[] }[]): AttemptTotal[]
+export declare function addUp(history: { report?: string; rows?: AttemptRow[] }[]): AttemptTotal[]
 export declare function countLine(totals: AttemptTotal[]): string
 export declare function isSighting(row: AttemptRow): boolean
 export declare function explains(block: Block, need: number): boolean
