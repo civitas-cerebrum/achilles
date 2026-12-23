@@ -39,6 +39,7 @@ export function registerPane(on: On) {
                 {cut(`  ${stageMark(s, currentStage(run.stages))} ${s.name}${ENDED.has(s.status) && s.status !== 'completed' ? ` (${s.status})` : ''}`)}
               </Text>
             ))}
+            {(run.blocked ?? []).map(b => <Text key={`b${b.criterion}`} color="yellow">{cut(`  ✗ blocked: ${b.criterion}: ${b.reason}`)}</Text>)}
             {run.experts.length === 0 && <Text dimColor>  no expert running</Text>}
             {run.experts.map(x => (
               <Text key={x.agentId}>{cut(`  ${x.role} ${x.agentId}${x.brief ? ` · ${x.brief}` : ''}${clock(x.since)}`)}</Text>

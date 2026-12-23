@@ -1,0 +1,17 @@
+// Types for defect-record.mjs, imported by the sign-off and progress hooks.
+type Block = Record<string, unknown>
+export type AttemptRow = { source: string; build: 'change' | 'main'; commit?: string; account?: string; with?: string; attempts: number; observed: number; report?: string }
+export type AttemptTotal = { build: 'change' | 'main'; commit: string; with: string; varied: string; attempts: number; observed: number; from: { source: string; attempts: number; observed: number }[] }
+export type Dispatch = { by: string; rows?: AttemptRow[] }
+export type Settled = { outcome: string; why?: string; needs?: string[] }
+export declare const CAUSES: string[]
+export declare const CAUSE_RESULTS: string[]
+export declare const FAILING_PARTIES: string[]
+export declare function isBlocked(block: Block): boolean
+export declare function judgeRecord(block: Block): { gaps: string[]; open: string[] }
+export declare function rowsOf(block: Block, by: string): AttemptRow[]
+export declare function addUp(history: { rows?: AttemptRow[] }[]): AttemptTotal[]
+export declare function countLine(totals: AttemptTotal[]): string
+export declare function settle(block: Block, by: string, history: Dispatch[], heldBug: boolean): Settled
+export declare function staleVerdict(record: unknown): string | undefined
+export declare function reachLines(text: string): { unreachable: { criterion: string; reason: string }[]; reachable: string[] }
