@@ -1085,9 +1085,8 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     else if (open) told.push(await settleOpen(id, ticket, block))
     else if (!VERDICTS.has(verdict)) refused.push(`${id}: "${verdict}" is not a verdict (bug, real-in-source, spec-ambiguity, not-a-bug)`)
     else if (verdict === 'bug' && !seen) refused.push(`${id}: a bug verdict with no live observation (reproduction.observed < 1)`)
-    else if ((gaps = [...judged.gaps, ...(await namedFileGaps(block, here))]).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
-    else if (verdict === 'bug' && (gaps = await evidenceGaps($, cwd, block, optedOut)).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
-    else if ((gaps = await baselineGaps(block, async p => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).catch(() => undefined)), brief, parentsOf(prNumber(block)))).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
+    // every gap at once, so the reproducer completes its record in one answer
+    else if ((gaps = [...judged.gaps, ...(await namedFileGaps(block, here)), ...(verdict === 'bug' ? await evidenceGaps($, cwd, block, optedOut) : []), ...(await baselineGaps(block, here, brief, parentsOf(prNumber(block))))]).length > 0) refused.push(...gaps.map(g => `${id}: ${g}`))
     else {
       const path = `${top}/${CONFIRMATIONS}/${ticket}/${id}.json`
       const { history, held, heldBug } = await onRecord(id, path)

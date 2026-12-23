@@ -8,7 +8,7 @@ import { globToRegExp } from '../config-scope.mjs';
 import { isCall, isMember, propName, unwrap, anyNode, declarations, tagsOf, testModifier, propKey, isStr, strValue } from '../shapes.mjs';
 import { STEP_FORBIDDEN } from '../../../scenario-lint.mjs';
 import { idPattern, idOf, INDEX_FILE } from '../ids.mjs';
-import { pointersAbove, resolveRef, SENTINEL_TITLE } from '../defects.mjs';
+import { pointersAbove, resolveRef, SENTINEL_TITLE, withdrawn } from '../defects.mjs';
 
 const RULEBOOK = 'skills/achilles-orchestrator/references/test-baseline.md';
 
@@ -203,8 +203,10 @@ export function visitors(project) {
   function pointers(file) {
     const d = declarations(file);
     const stmtLine = (call) => { const st = findStatement(file, call); return st ? st.loc.start.line : call.loc.start.line; };
-    const check = (call) => {
+    const stale = (call, title = '') => [...pointersAbove(file, stmtLine(call)).map((p) => p.ref), (SENTINEL_TITLE.exec(title) || [])[1] || ''].map((id) => withdrawn(project.root, id)).find(Boolean);
+    const check = (call, gone = stale(call)) => {
       const ps = pointersAbove(file, stmtLine(call));
+      if (gone) return { ok: false, problem: gone };
       if (!ps.length) return { ok: false, problem: 'no `// defect:` pointer in its own comment block' };
       const rs = ps.map((p) => ({ p, r: resolveRef(project.root, p.ref) }));
       const good = rs.find((x) => x.r.ok);
@@ -225,8 +227,9 @@ export function visitors(project) {
         || (x.type === 'AssignmentExpression' && isMember(x.left) && propName(x.left) === 'expectedStatus' && info(x.left.object));
       const sentinel = mods.includes('fail') || anyNode(t.fn.body, marks, { intoFunctions: false }) || SENTINEL_TITLE.test(t.title ? t.title.text : '');
       if (!known && !sentinel) continue;
-      if (t.describes.some((y) => coveredDescribes.has(y))) continue;
-      const r = check(t.call);
+      const gone = stale(t.call, t.title ? t.title.text : '');
+      if (!gone && t.describes.some((y) => coveredDescribes.has(y))) continue;
+      const r = check(t.call, gone);
       if (r.ok) continue;
       const tt = file.testsByNode.get(t.call);
       push(file, 'TB-I4', t.line, `${known ? '@known-defect test' : 'test.fail sentinel'}: ${r.problem}`, { test: tt ? { title: tt.title, id: tt.id, line: tt.line } : null });
