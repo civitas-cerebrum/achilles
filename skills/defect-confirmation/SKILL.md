@@ -1,6 +1,6 @@
 ---
 name: defect-confirmation
-description: Independent reproduction of one suspected defect, loaded by an `achilles-reproducer` dispatch. Decides from the claim, the acceptance criteria, the live application and the source whether the defect is a bug, real only in the source, a spec ambiguity or intended, and returns that verdict as the standard defect evidence the adapter records. Triggers: verify-change step 7a, "is this really a bug", "reproduce this defect", "confirm before filing", any defect that is about to become a sentinel or a ticket.
+description: Independent reproduction of one suspected defect, loaded by an `achilles-reproducer` dispatch. Decides from the claim, the acceptance criteria, the live application and the source whether the defect is a bug, real only in the source, a spec ambiguity or intended, then repeats the reproduction on the main build to classify the defect as introduced by the change or pre-existing, and returns both as the standard defect evidence the adapter records. Triggers: verify-change step 7a, "is this really a bug", "reproduce this defect", "confirm before filing", any defect that is about to become a sentinel or a ticket.
 ---
 
 # Defect confirmation
@@ -104,6 +104,19 @@ A `bug` without reproduction evidence is not recorded: every defect report needs
 Never call something a `bug` from the source alone, and never upgrade `real-in-source` because
 the code reading is convincing.
 
+## Baseline on the main build
+
+A `bug` or `real-in-source` verdict on a change is not finished until you have run the same reproduction on the main build, the product without the change, and classified the defect's origin: `introduced`, `worsened`, `goal-not-met`, `pre-existing`, `undetermined` or `not-applicable`. Before you use a main build, prove it is main: read its commit from its own metadata or from the CI run whose artifact hash matches the file you install, fetch `+refs/heads/main:refs/remotes/origin/main`, run `git merge-base --is-ancestor` (exit 128 is an error of the check, not a verdict), and record its drift from the merge-base either way, judging whether overlapping hunks touch the defect's code path; prefer a build of the merge-base, and go to it when the tip's overlap is related (resolve the root cause's classes and resources to file paths first, `git grep -l <name>`, and record the check as `tip-overlap`); match a failure on the defect's claim and oracle, not its title (`signature-match`); for a defect seen on main, record the `criterion` it maps to and how you read it (`change-goal` or `still-works`); on each build, confirm a failure is this defect and not another (`identified-by`). The rule, what counts as the main build on the web and on a device, how many attempts main needs and how each origin is reported: [`../achilles-orchestrator/references/baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md). Your brief names the main build (a URL, or a main-branch debug build and the grant to install it); with none named and none you can reach without changing a shared environment, return `result: not-checked`, `origin: undetermined` and the reason.
+
+- **Web UI**: the same steps, account role, data, browser and viewport against the main environment, in a second session of your own (a slug of 6 to 28 characters, such as `<slug>m`), or the suspect script with the main environment's base URL. Never replay a reproduction that writes data on production.
+- **Platform**: install the main build in place of the change build on the same device, drive the same steps in your own device session (`npx wdio session -s <slug> …`, [`../achilles-orchestrator/references/platform-inspection-protocol.md`](../achilles-orchestrator/references/platform-inspection-protocol.md)), then reinstall the change build and verify its identity before you hand back, also when the baseline failed halfway (`restored`).
+- **Both builds, proven**: read the commit from the change build as you do from main's, and check it is the head of the PR or branch your brief puts under test, or the merge ref CI built from it. The main build's commit is `main-commit`, never the change build's, and on the web its host is not the change build's host. Note the kind of build on both (`target`) and any runtime content outside git the code path reads (`outside-git`).
+- **`real-in-source`**: read the same lines on the main branch (`git show <main-ref>:<file>`), `method: source`.
+
+**Other platforms.** When the product has other client platforms (web and native apps), check a `bug` on each other platform's main build too (web: staging built from main; a device: that platform's main debug build), same claim and oracle, staging only and within the brief's budget, and return the `cross-platform` record: `platforms`, `own`, `source`, and per other platform `checked`, `not-applicable` (with `checked-how`) or `not-checked` (for a listed `reason-kind`). Rule: [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"Other platforms: where else it happens".
+
+The verdict is about the change build and does not move with the baseline: a defect seen on both builds is still a `bug`, with `origin: pre-existing`. The baseline's captures go under your run directory with the others; the recording of a `bug` stays the change build's reproduction, and a pre-existing defect's main-build screenshot or response is enough evidence of the baseline.
+
 ## The standard defect evidence (your return)
 
 Write your report to the path in your brief. It ends with one fenced `json` block that validates
@@ -116,7 +129,9 @@ The block carries:
 - `handover` (`role: reproducer`, `status: verdict-reached` or `blocked`, `next-action`);
 - `ticket` (the ticket key under test) and `defect-id` (`<TICKET>-D<n>`, from the brief);
 - `verdict`;
-- `reproduction` (`attempts`, `observed`, and `varied` when it varied);
+- `reproduction` (`attempts`, `observed`, `identified-by` for a `bug`: how each failure was confirmed to be this defect, and `varied` when it varied);
+- `cross-platform` (required for `bug`): the product's client platforms and, for each one other than the defect's, its check, as [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"Other platforms: where else it happens" defines it;
+- `baseline` (required for `bug` and `real-in-source`): `result`, `origin`, `method`, `platform`, `change-build` and `main-build` (records, not free text: §"The main build"), `target-mismatch`, `outside-git`, `main-commit`, `main-commit-date`, `main-commit-source`, `main-verified`, `drift`, `tip-overlap`, `merge-base-build`, `criterion`, `criterion-reading`, `not-the-goal`, `signature-match`, `signature-diff`, `claim-reproduced`, `attempts`, `observed`, `identified-by`, `goal`, `restored` and `install-grant` on a device, `reason`, `evidence`, as [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"The record" defines them;
 - `root-cause`: one entry per layer, `file:line` or why that source was unavailable;
 - `severity`: `level`, one of `critical`, `high`, `medium`, `low`, `info` by the ordered questions of the severity rubric ([`finding-and-ledger-schema.md`](../achilles-orchestrator/references/finding-and-ledger-schema.md) §"Severity rubric (the single authority)"), and the `reason` in a sentence: what is lost, by whom, whether there is a way round. No ranges, no conditions, no other scale;
 - `steps`: one action per step for a reader with no context. Every button and menu by its

@@ -1,0 +1,96 @@
+handover:
+  role: reproducer
+  status: verdict-reached
+  next-action: add the D2 entry to defect-audit.md
+ticket: ABC-450
+defect-id: ABC-450-D2
+verdict: bug
+surface: ui
+reproduction:
+  attempts: 4
+  observed: 4
+  identified-by: the saved paragraph 3 shows the address in the birth-month blank, the claimed signature
+baseline:
+  result: reproduced
+  origin: pre-existing
+  criterion: none
+  method: live
+  platform: android
+  change-build:
+    id: com.example.app 5.12.0 (build 51203)
+    commit: 4f2a9c1
+    source:
+      kind: embedded
+      ref: the about screen, build commit
+    under-test: PR 1234
+    head: 4f2a9c1
+    head-check: gh pr view 1234 --json headRefOid
+    target: debug build
+  main-build:
+    id: com.example.app 5.12.0 (build 51190)
+    commit: 9b07e3d
+    target: debug build
+  main-commit: 9b07e3d
+  main-commit-date: 2026-12-10
+  main-commit-source:
+    kind: ci-metadata
+    ref: https://ci.example.test/runs/88123 (main, commit 9b07e3d)
+    artifact-sha256: 3f1c9a7e2b4d6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708
+    installed-sha256: 3f1c9a7e2b4d6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708
+  main-verified:
+    command: git merge-base --is-ancestor 9b07e3d origin/main
+    exit: 0
+    against: 2c4e8a1
+  drift:
+    merge-base: 5d1f0aa
+    direction: ahead
+    ahead: 14
+    behind: 0
+    days: 2
+    overlap:
+      hunks:
+        - file: app/src/main/java/com/example/app/DetailsViewModel.kt
+          summary: a loyalty FAQ entry added to the help list
+        - file: app/src/main/res/values/strings.xml
+          summary: a plural string for loyalty points
+    checked: git rev-list --count both ways; git diff 5d1f0aa 9b07e3d on the root-cause files
+  attempts: 4
+  observed: 4
+  identified-by: the same status message on the same screen after closing the payment tab
+  signature-match: full
+  evidence:
+    - .achilles/runs/qa-x/repro-d3/main-status.png
+  restored: true
+  reason: the same status on the main build at the same rate; PR build reinstalled and verified
+  install-grant:
+    brief: .achilles/runs/qa-x/briefs/repro-d2.md
+    line: "Main build: you may install the main debug build in place of the PR build on this device, then reinstall the PR build."
+    granted-by: the user, in the delegate context
+cross-platform:
+  platforms: [android]
+  own: android
+  source: "tests/platform/docs/app-context.md: the product ships an android app only"
+root-cause:
+  - layer: frontend
+    location: src/app/save/save-step.component.html:10
+    explanation: the partial warning names only the missing name fields
+  - layer: backend
+    location: not available; no backend source in the brief
+severity:
+  level: high
+  reason: the saved document carries a value in the wrong blank and the user is not told
+steps:
+  - Log in as the account owner (E2E_OWNER_EMAIL / E2E_OWNER_PASSWORD in .env).
+  - Open Templates and click the + button.
+  - Upload tests/e2e/fixtures/files/contract.docx and wait for the scan to finish.
+  - Click Create template, then Save anyway.
+expected: every field in its own blank, and any skipped field named in the warning
+actual: the address is written into the birth-month blank and the date of birth is dropped
+evidence:
+  - .achilles/runs/qa-x/repro-d2/04-paragraph-3.png
+  - .achilles/runs/qa-x/repro-d2/apply-response.json
+video: .achilles/runs/qa-x/repro-d2/ABC-450-D2.mp4
+cleanup:
+  created: [template "repro-d2"]
+  deleted: [template "repro-d2"]
+budget-spent: 1 metered scan

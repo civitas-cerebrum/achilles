@@ -16,6 +16,8 @@
 //                         every mechanical rule has an achilles-spec-lint rule and fixtures
 //  16 since-labels        every "<version>+" label of the Steps API reference names the first published release
 //                         of its Steps methods (the shipped surfaces under cli/lib/spec-lint/surfaces/)
+//  17 baseline-rule       the baseline-reproduction rule keeps its web and platform how-to, the schema's origin
+//                         and restored fields, and the citations from the files that run and report defects
 //
 // Checks 3, 4, 7, 9 and 13 (hook manifest, role map, mandate ledger, activation
 // list, factory manifest) left with the bash hook runtime and the role kernel
@@ -34,9 +36,10 @@ import * as roleDispatchSites from './lint/role-dispatch-sites.mjs';
 import * as prose from './lint/prose.mjs';
 import * as testBaseline from './lint/test-baseline.mjs';
 import * as sinceLabels from './lint/since-labels.mjs';
+import * as baselineRule from './lint/baseline-rule.mjs';
 
 const { report, state } = makeReport();
-for (const check of [registry, links, hookRefs, docsCounts, optInSurfaces, agents, anchors, roleDispatchSites, prose, testBaseline, sinceLabels]) check.run(report);
+for (const check of [registry, links, hookRefs, docsCounts, optInSurfaces, agents, anchors, roleDispatchSites, prose, testBaseline, sinceLabels, baselineRule]) check.run(report);
 
 if (state.failed) {
   console.error('\nlint-doc-drift: drift detected (see [FAIL] lines above).');

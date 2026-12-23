@@ -21,7 +21,7 @@ citation is void and scores 0.** The reviewer is scoring what it can *see*, not 
 | R2 | **Discrimination**: does the suite fail where the fix is absent? | never run against a build without the fix | negative control run and read *per test*, plus mutation by owner |
 | R3 | **Outcome fidelity**: is the user-visible outcome asserted? | every AC rests on a proxy/mechanism | outcome asserted directly; each surviving proxy justified in writing |
 | R4 | **Environment honesty**: do the claims match what was run? | claims cover browsers/viewports/builds never executed | every claim scoped to the matrix actually run, with the matrix stated |
-| R5 | **Defect quality**: are findings reproducible and bounded? | severities asserted; no repro; no boundary; or any reported defect without an independent 7a verdict | each defect has a 7a verdict in `defect-audit.md` with a reproduction count, a root cause by `file:line`, steps a reader with no context can follow, and a severity with a reason |
+| R5 | **Defect quality**: are findings reproducible and bounded? | severities asserted; no repro; no boundary; or any reported defect without an independent 7a verdict | each defect has a 7a verdict in `defect-audit.md` with a reproduction count, a root cause by `file:line`, steps a reader with no context can follow, and a severity with a reason, and its origin from the baseline on the main build ([`../baseline-reproduction.md`](../baseline-reproduction.md)) |
 | R6 | **Self-scepticism**: was the harness itself controlled? | results believed without a control | no-op control, applied-checks, and at least one earlier conclusion retracted on evidence |
 
 **Thresholds: the part that makes it a gate rather than a decoration:**
