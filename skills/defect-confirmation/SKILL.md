@@ -86,7 +86,9 @@ with what is missing. Do not fill the gap from the suite.
    too: its steps on screen, then the request and response, the log line or the stored record on the
    evidence page. When your brief carries `Evidence video: off (<reason>)`, or the environment has
    `ACHILLES_EVIDENCE_VIDEO=off`, record nothing and return `video: skipped` with
-   `video-skipped: "opted out: <reason>"`.
+   `video-skipped: "opted out: <reason>"`. A defect you saw live and could not get on a recording
+   (a crash that shows now and then) stays a `bug`: return `video: not-captured`, say why in
+   `video-not-captured`, and cite the evidence you have (the crash log, the response).
 6. **Repeat** when the behaviour depends on anything non-deterministic (an AI result, timing,
    ordering). Record attempts and observations; say what varied.
 7. **Stay inside the budget** the brief sets for metered or rate-limited services. A
@@ -112,6 +114,29 @@ A `bug` without reproduction evidence is not recorded: every defect report needs
 Never call something a `bug` from the source alone, and never upgrade `real-in-source` because
 the code reading is convincing.
 
+**No verdict is `blocked`.** When something you need is missing, return `status: blocked` with no `verdict` and the `blocked-reason`; never a placeholder verdict. Do not ask: the run lists the defect as unconfirmed with what it needs, files nothing, and goes on.
+
+## Is it the product?
+
+A wrong result can come from the account, the test data, the environment or the build instead. Before you return `bug`, try or rule out each one, and record it:
+
+- `failing-party`: `product`, or `outside-service` when a service the product calls refused or failed.
+- `other-causes`: `account`, `test-data`, `environment`, and `build` when no `baseline.change-build` proves which build ran. Each has a `result` and `how`:
+  - `ruled-out`: the defect also shows with another one (`tried`: `with`, `attempts`, `observed`), or a capture shows the product's own fault (`shown-by`);
+  - `not-plausible`: it cannot reach this result, and `how` says why. Not allowed for `account` and `test-data` when the failing party is an outside service;
+  - `is-the-cause`: the defect goes away with another one. The verdict is `not-a-bug`;
+  - `not-tested`: you have no second one to try; `needs` says what is missing. The return is `blocked`, not `bug`.
+
+The report's prose and these fields say the same thing: a cause called "likely" or "unconfirmed" in the text is not ruled out.
+
+## Attempts add up
+
+The harness adds the attempts of every dispatch on a defect, per build and per account. Keep the counts apart: `reproduction` holds your attempts under the claim's own conditions on the change build, `baseline` those on main, `tried` those with something changed. Copy the attempts your brief reports from before you (the walk's) into `reproduction.earlier` with their report.
+
+- Seen live once, by anyone, a defect is not `real-in-source` on that build. A clean pass after a bug adds to the count; the bug stays.
+- `not-a-bug` over an earlier bug needs the varied attempt that shows the cause, or the rule that makes it intended (`intended-by`).
+- A defect only read in the source records `reproduction.method: source`.
+
 ## Baseline on the main build
 
 A `bug` or `real-in-source` verdict on a change is not finished until you have run the same reproduction on the main build, the product without the change, and classified the defect's origin: `introduced`, `worsened`, `goal-not-met`, `pre-existing`, `undetermined` or `not-applicable`. Before you use a main build, prove it is main: read its commit from its own metadata or from the CI run whose artifact hash matches the file you install, fetch `+refs/heads/main:refs/remotes/origin/main`, run `git merge-base --is-ancestor` (exit 128 is an error of the check, not a verdict), and record its drift from the merge-base either way, judging whether overlapping hunks touch the defect's code path; prefer a build of the merge-base, and go to it when the tip's overlap is related (resolve the root cause's classes and resources to file paths first, `git grep -l <name>`, and record the check as `tip-overlap`); match a failure on the defect's claim and oracle, not its title (`signature-match`); for a defect seen on main, record the `criterion` it maps to and how you read it (`change-goal` or `still-works`); on each build, confirm a failure is this defect and not another (`identified-by`). The rule, what counts as the main build on the web and on a device, how many attempts main needs and how each origin is reported: [`../achilles-orchestrator/references/baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md). Your brief names the main build (a URL, or a main-branch debug build and the grant to install it); with none named and none you can reach without changing a shared environment, return `result: not-checked`, `origin: undetermined` and the reason.
@@ -136,8 +161,9 @@ The block carries:
 
 - `handover` (`role: reproducer`, `status: verdict-reached` or `blocked`, `next-action`);
 - `ticket` (the ticket key under test) and `defect-id` (`<TICKET>-D<n>`, from the brief);
-- `verdict`;
-- `reproduction` (`attempts`, `observed`, `identified-by` for a `bug`: how each failure was confirmed to be this defect, and `varied` when it varied);
+- `verdict` (none when `blocked`);
+- `failing-party` and `other-causes` (required for `bug`: §"Is it the product?");
+- `reproduction` (`attempts`, `observed`, `identified-by` for a `bug`: how each failure was confirmed to be this defect, `varied` when it varied, the `account` by its `.env` key name, and `earlier`);
 - `cross-platform` (required for `bug`): the product's client platforms and, for each one other than the defect's, its check, as [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"Other platforms: where else it happens" defines it;
 - `baseline` (required for `bug` and `real-in-source`): `result`, `origin`, `method`, `platform`, `change-build` and `main-build` (records, not free text: §"The main build"), `target-mismatch`, `outside-git`, `main-commit`, `main-commit-date`, `main-commit-source`, `main-verified`, `drift`, `tip-overlap`, `merge-base-build`, `criterion`, `criterion-reading`, `not-the-goal`, `signature-match`, `signature-diff`, `claim-reproduced`, `attempts`, `observed`, `identified-by`, `goal`, `restored` and `install-grant` on a device, `reason`, `evidence`, as [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"The record" defines them;
 - `root-cause`: one entry per layer, `file:line` or why that source was unavailable;
@@ -148,7 +174,7 @@ The block carries:
 - `expected` and `actual` (required for `bug`), `question` (required for `spec-ambiguity`);
 - `surface`: `ui`, `api`, `backend` or `data` (required for `bug`);
 - `evidence`: the paths of what you captured (required for `bug`; every path must exist);
-- `video`: the captioned reproduction MP4 (required for every `bug`; `.webm` is refused), or `skipped` under the opt-out, with `video-skipped: "opted out: <reason>"`;
+- `video`: the captioned reproduction MP4 (required for every `bug`; `.webm` is refused), `skipped` under the opt-out, with `video-skipped: "opted out: <reason>"`, or `not-captured` with `video-not-captured`;
 - `cleanup`: `created` and `deleted`;
 - `budget-spent`.
 

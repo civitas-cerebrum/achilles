@@ -73,8 +73,9 @@ Each brief carries:
 7. **The suspect script** the walk left for this suspicion (`tests/e2e/inspect/<ticket>/suspect-<n>.spec.ts`, phase 6 §6f) and the command that runs it. It shows how to trigger the claim; it does not decide it. A suspicion without a script is reproduced by hand.
 8. **The main build** for the baseline ([`../baseline-reproduction.md`](../baseline-reproduction.md)): on the web the URL of the environment without the change and the commit it serves; on a device the main-branch debug build (its path or CI artifact, app id and build number), the change build to reinstall afterwards, and the grant for a main baseline on that device (any main-branch build, tip or merge-base, as many swaps as the baseline needs, and the reinstall), on a line of its own that names who granted it (the reproducer returns it as `install-grant`); the reproducer still proves the build is main and records its drift before using it, and for a defect seen on main names the criterion it maps to; for source, the main ref. When none can be had, the brief says so and why, and the reproducer returns `baseline not checked` with that reason.
 9. **The product's client platforms** (web, android, ios, from the app context, the capabilities files or the user) and, for each other than the defect's, where its main build is: the staging URL built from main, or the platform's main debug build and device, with the budget that applies there ([`../baseline-reproduction.md`](../baseline-reproduction.md) §"Other platforms: where else it happens").
-10. **The defect id** `<TICKET>-D<n>`, which the sentinel, the audit and any filed ticket cite.
-11. **The return schema** `schemas/subagent-returns/defect-repro.schema.json`.
+10. **What was tried before**: the walk's attempts on each build (how many, how many showed it, in which report), and the second account or data set the reproducer may use, by `.env` key name, or that there is none.
+11. **The defect id** `<TICKET>-D<n>`, which the sentinel, the audit and any filed ticket cite.
+12. **The return schema** `schemas/subagent-returns/defect-repro.schema.json`.
 
 ## The verdicts
 
@@ -86,6 +87,8 @@ The reproducer decides for itself and returns exactly one verdict:
 | `real-in-source` | The code path is wrong, but the reproducer could not trigger it live. | No sentinel. Reported as a code finding with its source lines; filed only if the user decides to. |
 | `spec-ambiguity` | The written text supports two readings, both quoted in the verdict, or two written sources disagree. | No sentinel. A question for the product owner in the report. |
 | `not-a-bug` | Intended, and no criterion or spec row says otherwise. | No sentinel. The run's notes are corrected. At most a copy or UX remark. |
+
+A reproducer that could not test another cause (no second account, no second data set) returns `status: blocked` and no verdict. The defect is **unconfirmed**: listed with what it needs, not filed, no sentinel, no question to anyone, and the run goes on ([`../../../defect-confirmation/SKILL.md`](../../../defect-confirmation/SKILL.md) §"Is it the product?").
 
 Every verdict carries:
 
@@ -145,6 +148,8 @@ and the report's defect list is drawn from it.
 
 ## What the orchestrator does with the verdicts
 
+- List an unconfirmed defect in the report as `<id>: unconfirmed, needs <what>`. Do not dispatch again for it unless what it needs is there.
+- A withdrawn defect (`not-a-bug` after a `bug`) leaves a stale sentinel: remove it or keep the test as an ordinary one, and correct the known-defect notes, in the same pass.
 - Correct the run's own notes, knowledge base and scenario files wherever they called a
   non-`bug` verdict a defect, in the same pass.
 - Carry `spec-ambiguity` verdicts upward as `NEEDS_CONTEXT` questions for the product owner; do
