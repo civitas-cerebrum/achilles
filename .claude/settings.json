@@ -3,7 +3,7 @@
     "PreToolUse": [
       {
         "matcher": "Bash|Edit|Write|MultiEdit",
-        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/release-guard.mjs\"" }]
+        "hooks": [{ "type": "command", "command": "f=.claude/hooks/release-guard.mjs; d=\"$CLAUDE_PROJECT_DIR\"; [ -f \"$d/$f\" ] || d=$(git rev-parse --show-toplevel 2>/dev/null); [ ! -f \"$d/$f\" ] || node \"$d/$f\"" }]
       }
     ]
   }
