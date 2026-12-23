@@ -84,7 +84,15 @@ const DISPATCH_REPRODUCER = 'Dispatch an achilles-reproducer for it (verify-chan
 
 /** The way back for a record that was refused or lacks something: the orchestrator has no tool to message a reproducer that handed back. */
 const COMPLETE_REF = `${CONFIRM_REF} §"When a record is refused or incomplete"`
-const freshBrief = (report?: string) => `Dispatch a fresh achilles-reproducer to complete it. Its brief names the defect id and what is missing, and takes over from the first report${report ? ` (${report})` : ''} what still holds: the steps word for word, the captures, the video with its watch record and the build proof by path, and the attempts so far (${COMPLETE_REF})`
+/** Once per defect: a second refusal, or a lack no dispatch can fill, ends the search. */
+const STOP = `do not dispatch for it again. List it in the report as unconfirmed with what is missing and hand back DONE_WITH_CONCERNS. A later run tries once more only when what was missing is there, or when the user asks (${COMPLETE_REF})`
+type Refusal = { by: string; at: string; lacks: string[] }
+/** What a fresh reproducer cannot supply: a device that is not back on its change build. (A second account nobody has is no refusal: that record is unconfirmed as it is.) */
+const NOT_BY_DISPATCH = /\(baseline\.restored: true\)/
+/** One record was refused, for something a dispatch can supply, and nobody has reported on the defect since. */
+const mayDispatch = (refusals: Refusal[], dispatches: { by: string }[]) => refusals.length === 1 && !refusals[0]!.lacks.every(l => NOT_BY_DISPATCH.test(l)) && (dispatches.length === 0 || dispatches.at(-1)!.by === refusals[0]!.by)
+
+const freshBrief = (report?: string) => `Dispatch a fresh achilles-reproducer to complete it, once. Its brief gives it a report path of its own, never the first one's, names the defect id and what is missing, and takes over from the first report${report ? ` (${report})` : ''} what still holds: the steps word for word, the captures, the video with its watch record and the build proof by path, and the attempts so far (${COMPLETE_REF})`
 
 const VIDEO_REF = 'skills/evidence-capture/references/evidence-video.md'
 // The opt-out line as a brief may render it: plain, a list item (`-`, `*`, `1.`), a quote, the label in bold.
@@ -365,22 +373,36 @@ export async function confirmationOf($: EngineInterface, top: string, defectId: 
   return { verdict: str(c.verdict), path, record: c as Record<string, unknown> }
 }
 
-type Attempts = { ticket: string; 'defect-id': string; dispatches: { by: string; report?: string; at: string; outcome: string; needs?: string[]; record?: string; rows: AttemptRow[] }[] }
+type Attempts = { ticket: string; 'defect-id': string; refusals?: Refusal[]; dispatches: { by: string; report?: string; at: string; outcome: string; needs?: string[]; record?: string; rows: AttemptRow[] }[] }
 const attemptsPath = (top: string, id: string) => `${top}/${ATTEMPTS}/${id.replace(/-D[0-9]+$/, '')}/${id}.json`
 
 /** The dispatches on record for a defect, and whether this session's adapter wrote them; a file changed since then is not read (`broken`), nor one that is not readable. */
-async function attemptsOf($: EngineInterface, top: string, id: string): Promise<{ dispatches: Attempts['dispatches']; own: boolean; broken?: true }> {
+async function attemptsOf($: EngineInterface, top: string, id: string): Promise<{ dispatches: Attempts['dispatches']; refusals: Refusal[]; own: boolean; broken?: true }> {
   const path = attemptsPath(top, id)
   const text = await readText($, path)
   const recorded = (await readReceiptHashes($))[path]
-  if (text === undefined) return { dispatches: [], own: false }
-  if (recorded !== undefined && recorded !== hashText(text)) return { dispatches: [], own: false, broken: true }
+  if (text === undefined) return { dispatches: [], refusals: [], own: false }
+  if (recorded !== undefined && recorded !== hashText(text)) return { dispatches: [], refusals: [], own: false, broken: true }
   try {
-    const d = (JSON.parse(text) as Attempts).dispatches
-    return Array.isArray(d) ? { dispatches: d, own: recorded !== undefined } : { dispatches: [], own: false, broken: true }
+    const { dispatches: d, refusals } = JSON.parse(text) as Attempts
+    return Array.isArray(d) ? { dispatches: d, refusals: Array.isArray(refusals) ? refusals : [], own: recorded !== undefined } : { dispatches: [], refusals: [], own: false, broken: true }
   } catch {
-    return { dispatches: [], own: false, broken: true }
+    return { dispatches: [], refusals: [], own: false, broken: true }
   }
+}
+
+/** Whether a fresh reproducer may still be sent for this defect's record: nobody was yet, or one record was refused for something a dispatch can supply. */
+async function dispatchAgain($: EngineInterface, top: string, id: string): Promise<boolean> {
+  const { dispatches, refusals } = await attemptsOf($, top, id)
+  return refusals.length === 0 ? dispatches.at(-1)?.outcome !== 'unconfirmed' : mayDispatch(refusals, dispatches)
+}
+
+/** Who to send for the defects a refusal names: a reproducer, or nobody any more. */
+async function dispatchLine($: EngineInterface, top: string, text: string, where: string): Promise<string> {
+  const ids = [...new Set([...text.matchAll(DEFECT_ID)].map(m => m[1]!))]
+  const spent: string[] = []
+  for (const id of ids) if (!(await dispatchAgain($, top, id))) spent.push(id)
+  return [ids.length === 0 || spent.length < ids.length ? `${DISPATCH_REPRODUCER} ${where}/<defect-id>.json.` : '', spent.length > 0 ? `${spent.join(', ')}: ${STOP}.` : ''].filter(Boolean).join(' ')
 }
 
 /** What an unconfirmed defect needs, when the last dispatch left it without a verdict; undefined otherwise. */
@@ -402,8 +424,8 @@ async function sentinelIds($: EngineInterface, top: string, key: string): Promis
 }
 
 /** The confirmed bugs a sign-off would report whose other client platforms are not accounted for. */
-async function crossPlatformForSignoff($: EngineInterface, top: string, key: string, surface: Surface): Promise<string[]> {
-  const out: string[] = []
+async function crossPlatformForSignoff($: EngineInterface, top: string, key: string, surface: Surface): Promise<{ text: string; id: string; again: boolean }[]> {
+  const out: { text: string; id: string; again: boolean }[] = []
   const ids = new Set(await sentinelIds($, top, key))
   if (surface.kind === 'comment' && surface.body && REPORTS_DEFECTS.test(surface.body)) for (const m of surface.body.matchAll(DEFECT_ID)) ids.add(m[1]!)
   const exists = async (p: string) => Boolean(await $.fs.stat(p.startsWith('/') ? p : `${top}/${p}`).catch(() => undefined))
@@ -411,7 +433,7 @@ async function crossPlatformForSignoff($: EngineInterface, top: string, key: str
     const c = await confirmationOf($, top, id)
     if ('missing' in c || c.verdict !== 'bug') continue
     const gaps = [...(await crossPlatformGaps(c.record, exists)), ...mergeRefGaps(c.record)]
-    if (gaps.length > 0) out.push(`the sentinel [SENTINEL ${id}]: ${gaps.join('; ')}`)
+    if (gaps.length > 0) out.push({ text: `the sentinel [SENTINEL ${id}]: ${gaps.join('; ')}`, id, again: await dispatchAgain($, top, id) })
   }
   return out
 }
@@ -420,26 +442,26 @@ async function crossPlatformForSignoff($: EngineInterface, top: string, key: str
  * The ticket's defects whose last dispatch ended without a verdict and that have none on record, from this session or
  * an earlier one. A verdict other than `bug` or a proven `not-a-bug` does not cover a sighting that came after it.
  */
-async function unconfirmedOfTicket($: EngineInterface, top: string, key: string): Promise<{ id: string; needs: string }[]> {
-  const out: { id: string; needs: string }[] = []
+async function unconfirmedOfTicket($: EngineInterface, top: string, key: string): Promise<{ id: string; needs: string; again: boolean }[]> {
+  const out: { id: string; needs: string; again: boolean }[] = []
   for (const d of await listDir($, `${top}/${ATTEMPTS}`)) {
     // the ticket itself, or the one a PR's branch is named after (feat-abc-1-toggle)
     if (d.kind !== 'dir' || !names(key.toLowerCase(), d.name.toLowerCase())) continue
     for (const e of await listDir($, `${top}/${ATTEMPTS}/${d.name}`)) {
       if (!e.name.endsWith('.json')) continue
       const id = e.name.slice(0, -'.json'.length)
-      const { dispatches, broken } = await attemptsOf($, top, id)
+      const { dispatches, refusals, broken } = await attemptsOf($, top, id)
       const last = dispatches.at(-1)
       if (!broken && last?.outcome !== 'unconfirmed') continue
       const held = await readJson<Record<string, unknown>>($, `${top}/${CONFIRMATIONS}/${d.name}/${e.name}`)
-      if (held === undefined || (held.verdict !== 'bug' && !explains(held, 1) && (broken || last?.rows.some(isSighting)))) out.push({ id, needs: broken ? `its reproducer again: ${ATTEMPTS}/${d.name}/${e.name} is not as the adapter wrote it` : (last?.needs ?? []).join('; ') || 'a verdict' })
+      if (held === undefined || (held.verdict !== 'bug' && !explains(held, 1) && (broken || last?.rows.some(isSighting)))) out.push({ id, needs: broken ? `its reproducer again: ${ATTEMPTS}/${d.name}/${e.name} is not as the adapter wrote it` : (last?.needs ?? []).join('; ') || 'a verdict', again: broken === true || mayDispatch(refusals, dispatches) })
     }
   }
   return out
 }
 
-const unconfirmedDeny = (key: string, left: { id: string; needs: string }[], bareId = false) =>
-  `achilles: ${key} has a suspected defect that is not confirmed and not ruled out:\n${left.map(d => `  - ${d.id}: unconfirmed, needs ${d.needs}`).join('\n')}\n${bareId ? 'This call moves the ticket by an id, which does not say where to. When that is not a done state, name it (targetStatus: { name: "<status>" }) and the call goes through. When it is: leave' : 'Leave'} the ticket where it is and hand back DONE_WITH_CONCERNS with these listed first when they lose data, money or access. Get what each one needs. Dispatch a fresh reproducer to complete it, or let the user close the ticket with it open, from the main session (${CONFIRM_REF} §"What the orchestrator does with the verdicts").`
+const unconfirmedDeny = (key: string, left: { id: string; needs: string; again: boolean }[], bareId = false) =>
+  `achilles: ${key} has a suspected defect that is not confirmed and not ruled out:\n${left.map(d => `  - ${d.id}: unconfirmed, needs ${d.needs}`).join('\n')}\n${bareId ? 'This call moves the ticket by an id, which does not say where to. When that is not a done state, name it (targetStatus: { name: "<status>" }) and the call goes through. When it is: leave' : 'Leave'} the ticket where it is and hand back DONE_WITH_CONCERNS with these listed first when they lose data, money or access. ${left.some(d => d.again) ? `Before that, dispatch a fresh reproducer once for ${left.filter(d => d.again).map(d => d.id).join(', ')} (${COMPLETE_REF}). ` : ''}${left.some(d => !d.again) ? `For ${left.filter(d => !d.again).map(d => d.id).join(', ')}: ${STOP}. ` : ''}The user may close the ticket with it open, from the main session (${CONFIRM_REF} §"What the orchestrator does with the verdicts").`
 
 /** What makes a sign-off report defects nobody confirmed: sentinels without a `bug` verdict, a defect-reporting comment with no confirmation at all. */
 async function unconfirmedForSignoff($: EngineInterface, top: string, key: string, surface: Surface): Promise<string[]> {
@@ -495,7 +517,7 @@ export async function judgeFiling($: EngineInterface, text: string, w?: Who): Pr
   if (bug) return {}
   if (problems.length === 0) return { deny: `achilles: nothing is filed for a defect no reproducer could confirm:\n${open.map(s => `  - ${s}`).join('\n')}\nList it in the report as unconfirmed with what it needs, and go on with the run. An unconfirmed defect is filed only on the user's decision, from the main session (${CONFIRM_REF}).` }
   problems.push(...open)
-  return { deny: `achilles: this defect filing has no independently confirmed bug behind it:\n${problems.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/<ticket>/<defect-id>.json. A defect with another verdict is filed only on the user's decision, from the main session (${CONFIRM_REF}).` }
+  return { deny: `achilles: this defect filing has no independently confirmed bug behind it:\n${problems.map(s => `  - ${s}`).join('\n')}\n${await dispatchLine($, top, cited.join(' '), `${CONFIRMATIONS}/<ticket>`)} A defect with another verdict is filed only on the user's decision, from the main session (${CONFIRM_REF}).` }
 }
 
 async function judge($: EngineInterface, surface: Surface, agentId: string | undefined): Promise<{ deny?: string }> {
@@ -527,9 +549,9 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
   const unconfirmed = await unconfirmedForSignoff($, top, key, surface)
   const unplaced = unconfirmed.length > 0 ? [] : await crossPlatformForSignoff($, top, key, surface)
   if (unplaced.length > 0)
-    return { deny: `achilles: this sign-off reports defects of a product with other client platforms, and does not say where else they happen:\n${unplaced.map(s => `  - ${s}`).join('\n')}\nDispatch a fresh achilles-reproducer for each (${COMPLETE_REF}): it completes the record with a check of the other platforms' main builds (same claim and oracle, staging only, within the brief's budget), each other platform checked, not applicable with how that was checked, or not checked for a listed reason (${BASELINE_REF} §"Other platforms: where else it happens").` }
+    return { deny: `achilles: this sign-off reports defects of a product with other client platforms, and does not say where else they happen:\n${unplaced.map(s => `  - ${s.text}`).join('\n')}\n${[...unplaced.filter(u => u.again).map(u => `${u.id}: dispatch a fresh achilles-reproducer to complete it, once (${COMPLETE_REF}).`), ...unplaced.filter(u => !u.again).map(u => `${u.id}: ${STOP}.`)].join('\n')}\nA complete record holds a check of the other platforms' main builds (same claim and oracle, staging only, within the brief's budget), each other platform checked, not applicable with how that was checked, or not checked for a listed reason (${BASELINE_REF} §"Other platforms: where else it happens").` }
   if (unconfirmed.length > 0)
-    return { deny: `achilles: this sign-off reports defects that no independent reproducer confirmed:\n${unconfirmed.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/${key}/<defect-id>.json. Sign off once every defect has a recorded verdict; remove the sentinel of any defect whose verdict is not \`bug\` (${CONFIRM_REF}).` }
+    return { deny: `achilles: this sign-off reports defects that no independent reproducer confirmed:\n${unconfirmed.map(s => `  - ${s}`).join('\n')}\n${await dispatchLine($, top, unconfirmed.join(' '), `${CONFIRMATIONS}/${key}`)} Sign off once every defect has a recorded verdict; remove the sentinel of any defect whose verdict is not \`bug\` (${CONFIRM_REF}).` }
   // A suspected defect nobody could confirm is not a passed ticket: the user decides whether it is done with it open.
   const left = await unconfirmedOfTicket($, top, key)
   if (left.length > 0 && surface.kind === 'transition') return { deny: unconfirmedDeny(key, left) }
@@ -1080,7 +1102,9 @@ async function inTurn<T>(id: string, work: () => Promise<T>): Promise<T> {
 export async function recordConfirmation($: EngineInterface, w: Who, e: TurnCompleteInput) {
   if (w.role !== 'reproducer' || !w.expert) return
   const cwd = await $.session.cwd()
-  const report = w.expert.report ? await readText($, under(cwd, w.expert.report)) : undefined
+  const onDisk = w.expert.report ? await readText($, under(cwd, w.expert.report)) : undefined
+  // a report that was there when the dispatch started, and still reads the same, is another reproducer's
+  const report = onDisk !== undefined && hashText(onDisk) === w.expert.oldReport ? undefined : onDisk
   const blocks = confirmationBlocks(`${e.answer}\n${report ?? ''}`)
   const top = await checkoutRoot($, cwd)
   const refused: string[] = []
@@ -1088,6 +1112,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const unverified: string[] = []
   const told: string[] = []
   const kept: string[] = []
+  const lacksMore: [string, string[]][] = []
   const at = new Date(await $.clock.now()).toISOString()
   const label = slugOf(w.expert.report ?? w.expert.brief) ?? w.expert.agentId
   const here = (p: string) => $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).then(Boolean, () => false)
@@ -1158,14 +1183,30 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     const history = held && !dispatches.some(d => d.by === by) ? [{ by, report: str(held.report), at: str(held.recordedAt), outcome: str(held.verdict), rows: rowsOf(held, slugOf(str(held.report)) ?? by) }, ...dispatches] : dispatches
     return { history, held, vouched, heldBug: held?.verdict === 'bug' }
   }
+  const writeAttempts = async (a: Attempts) => {
+    const text = `${JSON.stringify({ ...a, refusals: a.refusals?.length ? a.refusals : undefined }, null, 2)}\n`
+    await $.fs.write(attemptsPath(top, a['defect-id']), text)
+    await writeReceiptHash($, attemptsPath(top, a['defect-id']), hashText(text))
+  }
   const addAttempts = async (id: string, ticket: string, block: Record<string, unknown>, outcome: string, history: Attempts['dispatches'], needs?: string[]): Promise<string> => {
     const rows = rowsOf(block, label)
     // the same reproducer completing its report replaces it; what it saw before stays when it now says it saw nothing
     const dispatches = [...history.filter(d => d.by !== w.expert!.agentId || (!rows.some(isSighting) && d.rows.some(isSighting))), { by: w.expert!.agentId, ...(w.expert!.report ? { report: w.expert!.report } : {}), at, outcome, ...(needs ? { needs } : {}), record: hashText(JSON.stringify(block)), rows }]
-    const text = `${JSON.stringify({ ticket, 'defect-id': id, dispatches }, null, 2)}\n`
-    await $.fs.write(attemptsPath(top, id), text)
-    await writeReceiptHash($, attemptsPath(top, id), hashText(text))
+    await writeAttempts({ ticket, 'defect-id': id, refusals: (await attemptsOf($, top, id)).refusals, dispatches })
     return countLine(addUp(dispatches))
+  }
+  // One fresh dispatch per defect: who returned a record that lacked something, kept beside the attempts so a restart does not start the count again.
+  const ways: string[] = []
+  const lacking = async (id: string, lacks: string[]) => inTurn(`${top}/${id}`, async () => {
+    const { dispatches, refusals, broken } = await attemptsOf($, top, id)
+    const now = [...refusals.filter(r => r.by !== w.expert!.agentId), { by: w.expert!.agentId, at, lacks: lacks.map(l => l.slice(0, 400)) }]
+    // a file that is not as the adapter wrote it holds the ticket; a record with nothing seen does not write it clean
+    if (!broken) await writeAttempts({ ticket: id.replace(/-D[0-9]+$/, ''), 'defect-id': id, refusals: now, dispatches })
+    ways.push(mayDispatch(now, dispatches) ? `${id}: ${freshBrief(w.expert!.report)}.` : `${id}: ${now.length > 1 ? `${now.length} records lacked something` : 'what is missing cannot come from another dispatch'}: ${STOP}.`)
+  })
+  const complete = async (id: string) => {
+    const { dispatches, refusals } = await attemptsOf($, top, id)
+    if (refusals.length > 0) await writeAttempts({ ticket: id.replace(/-D[0-9]+$/, ''), 'defect-id': id, dispatches })
   }
   // A dispatch that changes no verdict: its attempts are added, a recorded bug stays, and without one the defect is unconfirmed.
   const settleOpen = async (id: string, ticket: string, block: Record<string, unknown>): Promise<string> => {
@@ -1227,7 +1268,10 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
       if (cross.length > 0) incomplete.push(...cross.map(g => `${id}: ${g}`))
       const refGaps = mergeRefGaps(record)
       if (refGaps.length > 0) unverified.push(...refGaps.map(g => `${id}: ${g}`))
+      if (cross.length + refGaps.length === 0) await complete(id)
+      else lacksMore.push([id, [...cross, ...refGaps]])
     })
+    for (const [d, l] of lacksMore.splice(0)) await lacking(d, l)
     // a record that cannot be taken yet is still a sighting: kept as unconfirmed, with what the record lacks, until a complete one replaces it
     if (refused.length > before && seen && validId) {
       const lacks = refused.slice(before).map(g => g.slice(id.length + 2))
@@ -1238,12 +1282,16 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
         kept.push(`${id} was seen ${line}`)
       })
     }
+    if (refused.length > before && validId) await lacking(id, refused.slice(before).map(g => g.slice(id.length + 2)))
   }
-  if (incomplete.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect without saying where else it happens:\n- ${incomplete.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until a complete record is returned (${BASELINE_REF} §"Other platforms: where else it happens"). ${freshBrief(w.expert.report)}.`)
-  if (unverified.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect on a merge-ref build whose parents could not be checked:\n- ${unverified.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the merge ref is checked or its parents are cited from CI metadata. ${freshBrief(w.expert.report)}.`)
+  // no usable block at all: the defects its brief names are the ones it was sent for
+  if (!blocks.some(b => new RegExp(`^${DEFECT_ID.source}$`).test(String(b['defect-id'])))) for (const id of new Set([...(brief ?? '').matchAll(DEFECT_ID)].map(m => m[1]!))) await lacking(id, ['a defect-repro JSON block with this defect id'])
+  const way = ways.length > 0 ? ways.join('\n') : `${freshBrief(w.expert.report)}.`
+  if (incomplete.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect without saying where else it happens:\n- ${incomplete.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until a complete record is returned (${BASELINE_REF} §"Other platforms: where else it happens").\n${way}`)
+  if (unverified.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect on a merge-ref build whose parents could not be checked:\n- ${unverified.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the merge ref is checked or its parents are cited from CI metadata.\n${way}`)
   if (told.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId}'s return is recorded:\n- ${told.join('\n- ')}\n(${CONFIRM_REF} §"What the orchestrator does with the verdicts")`)
   if (blocks.length === 0) refused.push('its return carries no defect-repro JSON block (defect-id, verdict)')
-  if (refused.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} handed back a confirmation the adapter could not record:\n- ${refused.join('\n- ')}\n${kept.length > 0 ? `What was seen is kept, and the ticket is not moved to done until the record is complete: ${kept.join('; ')}.\n` : ''}The defect stays unconfirmed until then. ${freshBrief(w.expert.report)}.`)
+  if (refused.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} handed back a confirmation the adapter could not record:\n- ${refused.join('\n- ')}\n${kept.length > 0 ? `What was seen is kept, and the ticket is not moved to done until the record is complete: ${kept.join('; ')}.\n` : ''}The defect stays unconfirmed until then.\n${way}`)
 }
 
 /** The issue type, labels and text a create call carries, for the defect-filing check. */

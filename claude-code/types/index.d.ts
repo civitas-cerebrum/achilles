@@ -6,6 +6,8 @@ export type AchillesExpert = {
   brief?: string
   /** The report path the dispatch prompt named, when it named one. */
   report?: string
+  /** For a reproducer: the hash of a report that was already at that path when the dispatch started. It is not this one's. */
+  oldReport?: string
   /** The skills of its role its brief names: what it loads before any other work. */
   named?: string[]
   /** True once it was told, at a write, that it had loaded none of them. */

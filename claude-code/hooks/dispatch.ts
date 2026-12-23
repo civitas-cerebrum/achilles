@@ -2,7 +2,7 @@ import type { AgentSpawnInput, EngineInterface } from 'claude-code'
 
 import { SCHEMA_ROLES } from '../data/schema-role-map.mjs'
 import type { AchillesExpert } from '../types'
-import { dispatchPaths, listDir, readJson, readText, under, type Who } from './context'
+import { dispatchPaths, hashText, listDir, readJson, readText, under, type Who } from './context'
 import type { Ledger } from './ledger'
 
 // Hook 4, dispatch discipline: an orchestrator's expert dispatch is checked against the
@@ -70,6 +70,13 @@ export async function dispatchAdvice($: EngineInterface, e: AgentSpawnInput, rol
   if (role === 'reproducer' && briefText !== undefined) {
     const missing = [/\b[A-Z][A-Z0-9]+-\d+-D\d+\b/.test(text) ? '' : 'a defect id (<TICKET>-D<n>)', named === 'defect-repro' ? '' : 'the return schema defect-repro.schema.json'].filter(Boolean)
     if (missing.length > 0) notes.push(`the reproducer brief ${fields.brief} lacks ${missing.join(' and ')}; without them its verdict is not recorded as the defect's confirmation and the reproduction is paid for twice. Add it to the brief file now, in case the reproducer has not read it yet, and name both in every reproducer brief (skills/achilles-orchestrator/references/verify-change/phase-7a-defect-confirmation.md).`)
+  }
+
+  // A fresh reproducer sent to complete a record writes its own report: the first one's, read as its own, would count the same attempts twice.
+  const old = role === 'reproducer' && fields.report ? await readText($, under(root, fields.report)) : undefined
+  if (old !== undefined) {
+    fields.oldReport = hashText(old)
+    notes.push(`the reproducer's report path ${fields.report} already holds a report; that one is not taken over as its return. Give each dispatch a report path of its own (skills/achilles-orchestrator/references/verify-change/phase-7a-defect-confirmation.md §"When a record is refused or incomplete").`)
   }
 
   // Concurrency: one author on shared fixtures at a time.

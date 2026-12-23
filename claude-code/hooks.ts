@@ -1,6 +1,6 @@
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { AchillesRun } from './types'
+import type { AchillesExpert, AchillesRun } from './types'
 import { registerBashJudge } from './hooks/bash-hook'
 import { dispatchAdvice } from './hooks/dispatch'
 import { registerOutbound } from './hooks/outbound'
@@ -14,7 +14,7 @@ import { closeSessions, registerReporting } from './hooks/reporting'
 import { registerReturnTracking, reviewReturn } from './hooks/returns'
 import { closeSelectorScope, registerSelector } from './hooks/selector'
 import { recordConfirmation, recordReceipt, registerSignoff, videoOptOut } from './hooks/signoff'
-import { ORCHESTRATOR, checkoutRoot, editRun, exists, expertLabel, isDisabled, isExpert, note, readJson, readRuns, roleOf, setDisabled, under, whoIs, writeRuns } from './hooks/context'
+import { ORCHESTRATOR, checkoutRoot, editRun, exists, expertLabel, hashText, isDisabled, isExpert, note, readJson, readRuns, readText, roleOf, setDisabled, under, whoIs, writeRuns } from './hooks/context'
 
 const CONTRACT_REF = 'skills/achilles-orchestrator/references/controller-contract.md'
 
@@ -199,6 +199,12 @@ async function recordedDefects($: EngineInterface, run: AchillesRun, body: strin
   return out
 }
 
+/** Whether the expert's report is on disk, and is not the one that was there before it started. */
+async function ownReport($: EngineInterface, x: AchillesExpert): Promise<boolean> {
+  const text = x.report ? await readText($, under(await $.session.cwd(), x.report)) : undefined
+  return text !== undefined && (x.oldReport === undefined || hashText(text) !== x.oldReport)
+}
+
 async function handBack($: EngineInterface, run: AchillesRun, body: string) {
   const blocked = run.blocked?.length ? `Blocked, not passed: ${run.blocked.map(b => `${b.criterion}: ${b.reason}`).join('; ')}.` : ''
   const warn = [unconfirmedDefectsLine(run, body, await recordedDefects($, run, body)), blocked].filter(Boolean).join('\n')
@@ -324,7 +330,7 @@ export const register: Register = on => {
       // background work (a spec run, a sub-step): it is still at work, so it stays counted and
       // nothing is read yet. A written report means it has finished, status word or not.
       const interim = e.reason === 'answer' && !TERMINAL.test(e.answer.split('\n').find(l => l.trim() !== '')?.trim() ?? '')
-      if (interim && !(w.expert?.report && (await exists($, under(await $.session.cwd(), w.expert.report))))) return next(e)
+      if (interim && !(w.expert && (await ownReport($, w.expert)))) return next(e)
       // An expert's end: it leaves the run first, so a slow guard below can never keep it
       // counted; then the guards read its hand-back side by side, inside one budget.
       const runs = await editRun($, w.run.id, r => ({ ...r, experts: r.experts.filter(x => x.agentId !== e.agentId), ...(w.expert?.role === 'reproducer' ? { returned: [...(r.returned ?? []).filter(x => x.agentId !== e.agentId), w.expert] } : {}) }))

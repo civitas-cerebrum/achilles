@@ -1559,9 +1559,10 @@ test('a refused record of a defect that was seen keeps its sightings: the ticket
   expect(h.files.has(at('ABC-1-D2'))).toBe(false)
   expect((await done()).deny).toContain('ABC-1-D2: unconfirmed')
 
-  // refused with nothing seen: no trace, as before
+  // refused with nothing seen: no sighting on record and the ticket not held by it; only that one record lacked something
   await reproduce($, h, orchestrator, { ...WRONG_PATH, 'defect-id': 'ABC-1-D3', reproduction: { ...BUG.reproduction, observed: 0 } }, 'repro-d3')
-  expect(h.files.has(`${ATTEMPTS_DIR}/ABC-1/ABC-1-D3.json`)).toBe(false)
+  expect(JSON.parse(h.files.get(`${ATTEMPTS_DIR}/ABC-1/ABC-1-D3.json`)!)).toMatchObject({ dispatches: [], refusals: [{ by: expect.any(String) }] })
+  expect((await done()).deny).not.toContain('ABC-1-D3')
 })
 
 test('the same reproducer completing its refused record replaces what was kept', async ($, on) => {
@@ -1715,6 +1716,9 @@ test('an attempts file changed or broken after the adapter wrote it holds the ti
     h.write(path, text)
     expect(await done()).toContain('ABC-1-D4: unconfirmed, needs its reproducer again')
   }
+  // a refused record that saw nothing does not write it clean
+  await reproduce($, h, orchestrator, { ...WRONG_PATH, 'defect-id': 'ABC-1-D4', reproduction: { ...BUG.reproduction, observed: 0 } }, 'repro-d4a')
+  expect(await done()).toContain('ABC-1-D4: unconfirmed, needs its reproducer again')
   // a fresh dispatch writes it anew
   await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D4' }, 'repro-d4b')
   expect(await done()).toBeUndefined()
@@ -1767,7 +1771,7 @@ test('a refused record is completed by a fresh reproducer: its attempts are adde
   expect(said).toContain('Dispatch a fresh achilles-reproducer')
   expect(said).toContain('.achilles/runs/x/reports/first.md')
   expect(said).not.toMatch(/message (this|the same|the) reproducer/i)
-  expect(await done()).toContain('Dispatch a fresh reproducer')
+  expect(await done()).toContain('dispatch a fresh reproducer once for ABC-1-D1')
 
   h.write(`${ROOT}/.achilles/runs/x/briefs/second.md`, COMPLETION('first'))
   // it copied the first one's attempts from its brief as well: they count once
@@ -1808,7 +1812,7 @@ test('a bug recorded without where else it happens, or with a merge ref nobody c
   const total = () => JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)!)['attempts-total']
   const signoff = async () => (await $.tool.call(tracker(orchestrator, 'Done') as never)).deny
   const way = (text: string) => {
-    expect(text).toContain('Dispatch a fresh')
+    expect(text).toMatch(/dispatch a fresh/i)
     expect(text).not.toMatch(/message (this|the same|the) reproducer|the same reproducer returns/i)
   }
   await reproduce($, h, orchestrator, { ...BUG, 'cross-platform': undefined }, 'a')
@@ -1857,4 +1861,151 @@ test('a run that ends with a refused record leaves the way open: a later run\'s 
   expect((await $.tool.call(jira(next, { targetStatus: { name: 'Done' } }) as never)).deny).toContain('ABC-1-D1: unconfirmed')
   await reproduce($, h, next, BUG, 'second')
   expect((await $.tool.call(jira(next, { targetStatus: { name: 'Done' } }) as never)).deny).toBeUndefined()
+})
+
+const STOPS = 'do not dispatch for it again'
+const SENDS = /dispatch a fresh/i
+test('one fresh dispatch per defect: from the second record that lacks something the notes say stop, also after a restart', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await searched($, orchestrator)
+  const last = () => notes(session, orchestrator).at(-1)!
+  const done = async (agent = orchestrator) => (await $.tool.call(jira(agent, { targetStatus: { name: 'Done' } }) as never)).deny!
+  const filing = async () => (await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 blank' }) as never)).deny!
+  const stopped = (text: string) => {
+    expect(text).toContain(STOPS)
+    expect(text).toContain('DONE_WITH_CONCERNS')
+    expect(text).not.toMatch(SENDS)
+  }
+  await reproduce($, h, orchestrator, WRONG_PATH, 'r1')
+  expect(last()).toMatch(SENDS)
+  expect(await done()).toMatch(SENDS)
+  for (const slug of ['r2', 'r3', 'r4']) {
+    await reproduce($, h, orchestrator, WRONG_PATH, slug)
+    stopped(last())
+    stopped(await done())
+    expect(await filing()).not.toMatch(SENDS)
+  }
+  // the count is on disk: another run, and another session that kept no hashes, go on from it
+  await $.turn.complete(ended(orchestrator, 'DONE_WITH_CONCERNS\nDefect ABC-1-D1: unconfirmed, needs its video.'))
+  const next = await startRun($, h)
+  stopped(await done(next))
+  await reproduce($, h, next, WRONG_PATH, 'r5')
+  stopped(notes(session, next).at(-1)!)
+  // what was missing is there: that one try is recorded, the ticket is free and the count is gone
+  await reproduce($, h, next, BUG, 'r6')
+  expect((await $.tool.call(jira(next, { targetStatus: { name: 'Done' } }) as never)).deny).toBeUndefined()
+  expect(JSON.parse(h.files.get(`${ATTEMPTS_DIR}/ABC-1/ABC-1-D1.json`)!).refusals).toBeUndefined()
+})
+
+test('the count of an earlier session is read from its file', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  h.write(`${ATTEMPTS_DIR}/ABC-1/ABC-1-D1.json`, JSON.stringify({ ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', refusals: [{ by: 'earlier', at: '2026-12-22T10:00:00.000Z', lacks: ['no video'] }], dispatches: [{ by: 'earlier', at: '2026-12-22T10:00:00.000Z', outcome: 'unconfirmed', needs: ['a complete record (no video)'], rows: [{ source: 'x', build: 'change', attempts: 3, observed: 3 }] }] }))
+  await reproduce($, h, orchestrator, WRONG_PATH, 'r2')
+  expect(notes(session, orchestrator).at(-1)).toContain(STOPS)
+})
+
+test('nobody is sent for what a dispatch cannot supply, nor after a return that was no refusal', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const last = () => notes(session, orchestrator).at(-1)!
+  const done = async () => (await $.tool.call(jira(orchestrator, { targetStatus: { name: 'Done' } }) as never)).deny!
+  // a device that is not back on its build
+  h.write(`${ROOT}/${GRANT.brief}`, 'brief')
+  const stuck = { ...BUG, 'cross-platform': MULTI, baseline: { ...ANDROID_BASELINE, restored: false } }
+  await reproduce($, h, orchestrator, stuck, 'a')
+  expect(last()).toContain('cannot come from another dispatch')
+  expect(last()).not.toMatch(SENDS)
+  expect(await done()).not.toMatch(SENDS)
+  // the same with a video missing as well: that part can be filmed
+  await reproduce($, h, orchestrator, { ...stuck, 'defect-id': 'ABC-1-D2', video: WRONG_PATH.video }, 'b')
+  expect(last()).toMatch(SENDS)
+  // a second account nobody has
+  await reproduce($, h, orchestrator, { ...BLOCKED, 'defect-id': 'ABC-1-D4' }, 'c')
+  expect(await done()).toContain(`ABC-1-D1, ABC-1-D4: ${STOPS}`)
+  // refused once, then a fresh one that clears nothing: nobody is sent a third time
+  await reproduce($, h, orchestrator, { ...BARE, 'defect-id': 'ABC-1-D2' }, 'd')
+  expect(await done()).toContain(`ABC-1-D1, ABC-1-D2, ABC-1-D4: ${STOPS}`)
+  expect(await done()).not.toMatch(SENDS)
+})
+
+test('records with no block, and bugs recorded without where else they happen, are counted too', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const last = () => notes(session, orchestrator).at(-1)!
+  for (const slug of ['a', 'b']) h.write(`${ROOT}/.achilles/runs/x/briefs/${slug}.md`, COMPLETION('x'))
+  await reproduce($, h, orchestrator, { nothing: true }, 'a')
+  expect(last()).toMatch(SENDS)
+  await reproduce($, h, orchestrator, { nothing: true }, 'b')
+  expect(last()).toContain(STOPS)
+
+  h.write(`${ROOT}/tests/w.spec.ts`, "test('TC-2 · [SENTINEL ABC-1-D2] blank @known-defect', () => {})")
+  const signoff = async () => (await $.tool.call(tracker(orchestrator, 'Done') as never)).deny!
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D2', 'cross-platform': undefined }, 'c')
+  expect(last()).toMatch(SENDS)
+  expect(await signoff()).toMatch(SENDS)
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D2', 'cross-platform': undefined }, 'd')
+  expect(last()).toContain(STOPS)
+  expect(await signoff()).not.toMatch(SENDS)
+  expect(await signoff()).toContain(`ABC-1-D2: ${STOPS}`)
+})
+
+test('a report that was there before the dispatch is not the fresh reproducer\'s own', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await reproduce($, h, orchestrator, WRONG_PATH, 'first')
+  h.write(`${ROOT}/.achilles/runs/x/briefs/second.md`, COMPLETION('first'))
+  const second = await spawnExpert($, h, 'reproducer', orchestrator, 'Read `.achilles/runs/x/briefs/second.md` first; write your report to `.achilles/runs/x/reports/first.md`.')
+  expect(notes(session, orchestrator).at(-1)).toContain('already holds a report')
+  const attempts = () => JSON.parse(h.files.get(`${ATTEMPTS_DIR}/ABC-1/ABC-1-D1.json`)!).dispatches
+  // a turn with no status word: it is still at work, whatever that file holds
+  await $.turn.complete(ended(second, 'Waiting for my spec run.'))
+  await $.turn.complete(ended(second, 'DONE\nNothing written.'))
+  expect(attempts().length).toBe(1)
+  expect(notes(session, orchestrator).at(-1)).toContain('carries no defect-repro JSON block')
+  // one that writes its own over it is read
+  const third = await spawnExpert($, h, 'reproducer', orchestrator, 'Read `.achilles/runs/x/briefs/second.md` first; write your report to `.achilles/runs/x/reports/first.md`.')
+  h.write(`${ROOT}/.achilles/runs/x/reports/first.md`, `\`\`\`json\n${JSON.stringify(BUG)}\n\`\`\`\n`)
+  await $.turn.complete(ended(third, 'DONE\nSee the report.'))
+  expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)!).recordedBy.agentId).toBe(third)
+})
+
+test('a held hand-back does not wait for a record that takes too long, nor fall with one that fails', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  let { orchestrator } = await setup($, h)
+  const held = async (slug: string) => {
+    const agent = await spawnExpert($, h, 'reproducer', orchestrator, `Read \`.achilles/runs/x/briefs/${slug}.md\` first; write your report to \`.achilles/runs/x/reports/${slug}.md\`.`)
+    await $.turn.complete(ended(orchestrator, 'DONE_WITH_CONCERNS\nStill completing ABC-1-D1.'))
+    h.write(`${ROOT}/.achilles/runs/x/reports/${slug}.md`, `\`\`\`json\n${JSON.stringify({ ...WEB_RECORD, 'defect-id': 'ABC-1-D1' })}\n\`\`\`\n`)
+    return agent
+  }
+  // git hangs: the hand-back goes out after 20 seconds, not before
+  let release = () => {}
+  const hang = new Promise<void>(done => (release = done))
+  h.world.hang = argv => (argv[0] === 'git' && argv.includes('rev-list') ? hang : undefined)
+  const slow = await held('slow')
+  const before = h.prompts.length
+  const turn = $.turn.complete(ended(slow, 'DONE\nSee the report.'))
+  await h.clock.advance(19_000)
+  expect(h.prompts.length).toBe(before)
+  await h.clock.advance(2_000)
+  expect(h.prompts.length).toBe(before + 1)
+  release()
+  h.world.hang = undefined
+  await turn
+
+  // the record cannot be written: the hand-back goes out all the same
+  orchestrator = await startRun($, h)
+  h.world.full = /\/\.achilles\/defect-/
+  const failing = await held('failing')
+  const sent = h.prompts.length
+  await $.turn.complete(ended(failing, 'DONE\nSee the report.')).catch(() => undefined)
+  expect(h.prompts.length).toBe(sent + 1)
 })
