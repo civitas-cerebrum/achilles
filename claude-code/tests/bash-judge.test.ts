@@ -86,6 +86,58 @@ test('git commit and gh pr: AI attribution on the whole command surface is denie
   expect((await $.tool.call({ tool: 'Bash', command: "git commit -m x -m 'Co-Authored-By: Claude <noreply@anthropic.com>'" })).deny).toBeUndefined()
 })
 
+test('a search beside a commit or a PR is not its attribution; a signature in the message on the same line still is', async ($, on) => {
+  const h = engine(on)
+  const { bash, orchestrator } = await setup($, h)
+  for (const c of [
+    'grep -rln "Generated with Claude Code" docs && git commit -m "docs: drop the footer"',
+    'git log -1 --format=%B | grep -i "co-authored-by: claude"; git commit -m "fix: x"',
+    'git log --grep "Co-Authored-By: Claude" --oneline && git commit -m "chore: tidy"',
+    'gh pr create --draft --title fix --body ok; rg -n "claude.ai/code" .',
+    'gh pr list --search "Generated with Claude" && gh pr create --draft --title x --body y',
+  ])
+    expect((await bash(c, orchestrator)).deny).toBeUndefined()
+  for (const c of [
+    "grep -rn x . && git commit -m 'fix: x' -m 'Co-Authored-By: Claude <noreply@anthropic.com>'",
+    'MSG="Generated with [Claude Code](https://claude.ai/code)"; grep -q x f && git commit -m "$MSG"',
+  ])
+    expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a commit/)
+  expect((await bash("git log --oneline | head -1; gh pr create --draft --title x --body 'See https://claude.ai/code'", orchestrator)).deny).toMatch(/AI-attribution in a pull request/)
+})
+
+test('a signature that a search prints into a commit, a PR or a file is attribution', async ($, on) => {
+  const h = engine(on)
+  const { bash, orchestrator } = await setup($, h)
+  const sig = 'Generated with [Claude Code](https://claude.ai/code)'
+  for (const c of [
+    `git log -1 --format='fix: x%n%n${sig}' | git commit -F -`,
+    `git log -1 --format='fix: x%n%n${sig}' > m.txt; git commit -F m.txt`,
+    `git show -s --format='%B%n${sig}' | git commit --amend -F -`,
+    `git log -1 --pretty='%B%n${sig}' | cat | git commit -F -`,
+    `rg --passthru ZZZ -r '${sig}' m.txt | git commit -F -`,
+    `rg --passthru ZZZ --replace '${sig}' m.txt > n.txt && git commit -F n.txt`,
+    `grep -h '${sig}' notes.txt | git commit -F -`,
+    `{ grep -h '${sig}' notes.txt; } | git commit -F -`,
+    `{ grep -h '${sig}' notes.txt; } > m.txt; git commit -F m.txt`,
+    `(grep -h '${sig}' notes.txt) > m.txt; git commit -F m.txt`,
+    `for f in a b; do grep -h '${sig}' $f; done > m.txt; git commit -F m.txt`,
+    `(grep -h '${sig}' notes.txt; true) | git commit -F -`,
+    `exec > m.txt; grep -h '${sig}' notes.txt; git commit -F m.txt`,
+    `grep '${sig}' notes.txt; git commit -m "$_"`,
+  ])
+    expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a commit/)
+  for (const c of [
+    `gh pr view 1 --json body --jq '.body + "${sig}"' | gh pr create --draft --title x --body-file -`,
+    `gh pr view 1 --json body -q '.body + "${sig}"' > b.md; gh pr create --draft --title x --body-file b.md`,
+  ])
+    expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a pull request/)
+  for (const c of [`gh pr close 3 --comment '${sig}'`, `gh pr reopen 3 --comment '${sig}'`, `gh issue close 3 --comment '${sig}'`])
+    expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a comment/)
+  expect((await bash(`gh pr merge 3 --squash --body '${sig}'`, orchestrator)).deny).toMatch(/AI-attribution in a pull request/)
+  expect((await bash("gh pr close 3 --comment 'superseded'", orchestrator)).deny).toBeUndefined()
+  expect((await bash(`grep -rn '${sig}' . 2>/dev/null | head -5; git commit -m 'fix: x'`, orchestrator)).deny).toBeUndefined()
+})
+
 test('commit grammar is advice: multi-journey, feat(e2e) and review(...) subjects get a note and still run', async ($, on) => {
   const h = engine(on)
   const session = mock.session(on)

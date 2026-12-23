@@ -43,10 +43,17 @@ Report the three checks in one line each in the issue or PR body.
 
 ## Release rules
 
-Two rules for every release of Achilles. People keep them by hand; Claude Code enforces them through the project hook `.claude/hooks/release-guard.mjs` (registered in `.claude/settings.json`, tests: `node --test .claude/hooks/release-guard.test.mjs`).
+Two rules for every release of Achilles. People keep them by hand; Claude Code enforces them through the project hook `.claude/hooks/release-guard.mjs` (registered in `.claude/settings.json`, tests: `node --test .claude/hooks/release-guard.test.mjs`). It only loads when Claude Code is started in the repository's root folder, not in a subfolder; a session started elsewhere is left to the maintainer's user-wide gate.
 
 1. **No patch number past 9.** After `x.y.9` the next release is `x.(y+1).0`, never `x.y.10`. The hook refuses a tag, `npm version`, `gh release` or a `package.json` / `plugin.json` version that breaks it, and `npm version patch` from an `x.y.9`.
-2. **No release without the maintainer's explicit approval.** Creating or pushing a tag, `npm version`, `npm publish`, `gh release create|edit|upload|delete` and dispatching a publish workflow happen only when the maintainer asked for that release. The hook asks the maintainer every time, whatever the session's permission mode; a session that cannot ask (headless) is refused.
+2. **No release without the maintainer's explicit approval.** Tags, version bumps, package publishes, dist-tags, GitHub releases (also through `gh api`) and publish workflows happen only when the maintainer asked for that release. The hook asks the maintainer every time, whatever the session's permission mode; a session that cannot ask (headless) is refused.
+
+The guard protects against an agent that releases without thinking, not against one that hides it on purpose. Known limits, accepted for that reason (the list in the hook's header is the full one):
+
+- **Passes:** release text saved to a file that a later command or a hook manager runs; a script or make target that releases under a name that does not say so; a tag pushed by a name that looks like a branch.
+- **Asks without need:** a branch pushed from a variable set in an earlier command (push `HEAD` or `"refs/heads/$BRANCH"` instead); `npm run "$S"` with a name the line does not show; a release call spelled out in a script or data text for another program; a mention of release words inside `case`, `find -exec`, `node -e` or `python -c`, or beside `exec`, `eval`, an alias or a function.
+
+A change to the guard needs a payload in `.claude/hooks/release-guard.payloads.json` that shows it.
 
 ## Releasing
 

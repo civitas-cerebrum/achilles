@@ -45,7 +45,8 @@ const PERF_CONFIG = 'tests/perf/perf-onboarding.config.json'
 
 type Verdict = { deny?: string; notes: string[]; command: string; writes?: string[] }
 
-type Ctx = { root: string; home: string; who: Who; rules: FactoryRules | undefined; text: string }
+// `surface` is the line with what its searches look for blanked (see surfaceOf).
+type Ctx = { root: string; home: string; who: Who; rules: FactoryRules | undefined; text: string; surface: string }
 
 // ── the model: top-level commands, one level of sh -c / eval, the cwd a cd moves ──
 
@@ -107,7 +108,7 @@ async function judgeGit($: EngineInterface, ctx: Ctx, j: Judged, v: Verdict) {
   if (git.configs.includes('commit.gpgsign=false') || hasFlag(rest, ['--no-verify', '--no-gpg-sign'], 'n', 'mFCctSu'))
     v.deny ??= `git commit must not bypass hooks or signing (--no-verify, -n, --no-gpg-sign, -c commit.gpgsign=false). Investigate what the hook refuses and fix that.${REFS(COMMIT_REF)}`
   const messages: string[] = []
-  let scan = ctx.text + j.cmd.heredocs.join('\n')
+  let scan = ctx.surface + j.cmd.heredocs.join('\n')
   for (let i = 0; i < rest.length; i++) {
     const a = rest[i]!
     if (a === '--') break
@@ -233,22 +234,77 @@ async function judgeK6($: EngineInterface, ctx: Ctx, j: Judged, v: Verdict) {
   if (prod !== '' && prod === target && config.production?.allowed !== true) v.deny ??= `${target} is the configured production origin and production.allowed is not true; production load needs production.allowed: true in ${PERF_CONFIG} (a deliberate opt-in).${refs}`
 }
 
-// ── gh pr create|edit|comment|review and gh issue create|edit|comment: attribution (deny). The sign-off hook judges the publish itself. ──
+// ── the text a commit or a PR could carry ──
 
-const GH_WRITES: Record<string, string[]> = { pr: ['create', 'edit', 'comment', 'review'], issue: ['create', 'edit', 'comment'] }
+// The attribution checks read the whole line, so a message built in a variable, a substitution or a pipe
+// is still seen. What a search looks for is no such text: a `grep -rn` for a signature or a
+// `git log --grep …` on the same line as a commit is no attribution. Two limits keep that from hiding one:
+// an option whose value the search prints (--format, --jq, --replace …) stays, and so does every argument
+// of a search whose output goes into a file or into anything but another search or reader.
+const SEARCHES = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack'])
+const PRINTED = /^--(format|pretty|jq|template|replace|label|line-prefix|src-prefix|dst-prefix|date|output-indicator-[a-z]+|[a-z-]*separator)(=|$)/
+
+function isSearch(args: readonly string[]): boolean {
+  const [c, s, t] = args
+  if (SEARCHES.has(c ?? '')) return true
+  if (c === 'git') return ['log', 'show', 'grep', 'shortlog', 'reflog'].includes(gitCall(args)?.sub ?? '')
+  if (c === 'gh') return s === 'search' || ['view', 'list', 'search', 'diff', 'checks', 'status'].includes(t ?? '')
+  return false
+}
+
+/** Whether argument i of a search is a value it prints, or the option that takes one. */
+function isPrinted(args: readonly string[], i: number): boolean {
+  const short = args[0] === 'gh' ? /^-[a-zA-Z]*[qt]/ : args[0] === 'rg' ? /^-[a-zA-Z]*r/ : undefined
+  const takes = (t: string | undefined) => t !== undefined && (PRINTED.test(t) || (short !== undefined && short.test(t)))
+  return takes(args[i]) || takes(args[i - 1])
+}
+
+// The output of a group or a loop, `$_`, exec or a function can carry a search's text on: nothing is blanked then.
+const CARRIES_ON = /\$_\b|\$\{_\b|\bexec\b|\bfunction\b|[\w-]\s*\(\)|[)}][ \t]*([\d&<][^;\n]*)?[|>]|\b(done|fi|esac)\b[^;&\n]*[|>]/
+
+/** The line with what its top-level searches look for blanked out. */
+function surfaceOf(text: string, all: readonly Judged[]): string {
+  if (CARRIES_ON.test(text)) return text
+  const top = all.filter(j => !j.nested && j.cmd.spans.length > 0).map(j => j.cmd)
+  const feedsNext = (k: number) => {
+    const next = top[k + 1]
+    const from = top[k]!.spans[top[k]!.spans.length - 1]!.end
+    return /(^|[^|])\|([^|]|$)/.test(text.slice(from, next?.spans[0]!.start))
+  }
+  // Read from the end: a search's output is only shown when everything it is piped into only shows it.
+  const shown: boolean[] = []
+  for (let k = top.length - 1; k >= 0; k--) {
+    const { args, writes } = top[k]!
+    const reads = isSearch(args) || (args[0] !== 'git' && isReader(args))
+    shown[k] = reads && writes.every(w => w === '/dev/null') && (!feedsNext(k) || shown[k + 1] === true)
+  }
+  let out = text
+  top.forEach((cmd, k) => {
+    if (!shown[k] || !isSearch(cmd.args)) return
+    cmd.spans.forEach(({ start, end }, i) => {
+      if (i > 0 && !isPrinted(cmd.args, i)) out = `${out.slice(0, start)}${' '.repeat(end - start)}${out.slice(end)}`
+    })
+  })
+  return out
+}
+
+// ── gh pr and gh issue calls that write text: attribution (deny). The sign-off hook judges the publish itself. ──
+
+const GH_WRITES: Record<string, string[]> = { pr: ['create', 'edit', 'comment', 'review', 'merge', 'close', 'reopen'], issue: ['create', 'edit', 'comment', 'close', 'reopen'] }
+const GH_COMMENTS = new Set(['comment', 'review', 'close', 'reopen'])
 
 async function judgeGh($: EngineInterface, ctx: Ctx, j: Judged, v: Verdict) {
   const a = j.cmd.args
   if (a[0] !== 'gh' || !(GH_WRITES[a[1] ?? ''] ?? []).includes(a[2] ?? '')) return
-  const what = a[2] === 'comment' || a[2] === 'review' ? 'comment' : a[1] === 'pr' ? 'pull request' : 'issue'
-  let scan = ctx.text
+  const what = GH_COMMENTS.has(a[2] ?? '') ? 'comment' : a[1] === 'pr' ? 'pull request' : 'issue'
+  let scan = ctx.surface
   for (let i = 3; i < a.length; i++) {
     const t = a[i]!
     const file = t === '--body-file' || t === '-F' ? a[++i] : t.startsWith('--body-file=') ? t.slice('--body-file='.length) : undefined
     if (file !== undefined && file !== '-') scan += `\n${(await readText($, resolve(j.dir, file, ctx.home))) ?? ''}`
   }
   if (ATTRIBUTION.test(scan)) v.deny ??= `AI-attribution in ${what === 'issue' ? 'an' : 'a'} ${what} (Co-Authored-By: Claude …, Claude-Session:, "Generated with Claude Code", a claude.ai/code URL) is refused: ${what === 'pull request' ? 'PRs' : `${what}s`} made by Achilles agents carry no AI attribution. Remove it from the title and body.${REFS(COMMIT_REF, OUTBOUND_REF)}`
-  if (v.deny === undefined && (a[1] === 'issue' || a[2] === 'comment' || a[2] === 'review')) {
+  if (v.deny === undefined && (a[1] === 'issue' || GH_COMMENTS.has(a[2] ?? ''))) {
     const unreachable = await unreachableFiles($, scan)
     if (unreachable.length > 0) v.deny = unreachableDeny(`this ${what}`, unreachable).replace(/^achilles: /, '')
   }
@@ -956,8 +1012,8 @@ export async function judgeBash($: EngineInterface, command: string, w: Who): Pr
       v.notes.push(threeLine('process.state', `Bash command is too long to split (over 32 KB), so it may reach ${stateDir}/ — its files are trust anchors written only by the project's own tools.`, typeof state.action === 'string' ? state.action : undefined, typeof state.doc === 'string' ? state.doc : undefined))
     return v
   }
-  const ctx: Ctx = { root, home, who: w, rules, text: command }
   const all = expand(command, root, home)
+  const ctx: Ctx = { root, home, who: w, rules, text: command, surface: surfaceOf(command, all) }
   // Record-only input for the touched list: a parser surprise must never become a refusal.
   try {
     v.writes = shellWrites(all, home)
