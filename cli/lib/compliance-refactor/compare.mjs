@@ -60,11 +60,13 @@ function alignSplit(before, after, parts) {
 /** The string literals of a target, and the target with each one blanked (an identifier inside one is no operand). */
 const LITERAL = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
 const CHAIN = /[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*/g;
-const KEYWORDS = new Set(['await', 'new', 'typeof', 'void', 'delete', 'in', 'of', 'instanceof', 'true', 'false', 'null', 'undefined', 'this']);
+const KEYWORDS = new Set(['await', 'new', 'typeof', 'void', 'delete', 'in', 'of', 'instanceof', 'true', 'false', 'null', 'undefined', 'NaN', 'Infinity', 'globalThis', 'this']);
 /**
  * Are two check targets the same expression but for the names of the values they pass (`contractById(api,
- * on.former.id)` and `contractById(api, former.id)`)? Every call, keyword, literal, operator and property read is the
- * same; only a whole argument of a call that is a name or a property chain may differ, and at least one does.
+ * on.former.id)` and `contractById(api, former.id)`)? Every call, keyword, literal and operator is the same, and so is
+ * every property read outside an argument; only a whole argument of a call that is a name or a property chain may
+ * differ, and at least one does. Not a rename: another property of the same object (`emp.id`, `emp.managerId`), a name
+ * the old target passes elsewhere (two arguments swapped), or one old name read as two.
  */
 export function sameShape(a, b) {
   a = String(a); b = String(b);
@@ -87,12 +89,17 @@ export function sameShape(a, b) {
   };
   const pa = parts(a); const pb = parts(b);
   if (pa.length !== pb.length) return false;
+  const root = (c) => c.split(/\??\./)[0];
+  const passes = new Set(pa.filter((x) => typeof x !== 'string').map((x) => x.chain));
+  const names = new Map();
   let differs = false;
   for (let i = 0; i < pa.length; i++) {
     const x = pa[i]; const y = pb[i];
     if (typeof x === 'string' || typeof y === 'string') { if (x !== y) return false; continue; }
     if (x.chain === y.chain) continue;
-    if (x.fixed || y.fixed) return false;
+    if (x.fixed || y.fixed || root(x.chain) === root(y.chain) || passes.has(y.chain)) return false;
+    if (names.has(x.chain) && names.get(x.chain) !== y.chain) return false;
+    names.set(x.chain, y.chain);
     differs = true;
   }
   return differs;
@@ -236,11 +243,6 @@ function recursesThroughAction(e, entries) {
 }
 
 /**
- * A claimed counterpart that reads its value under another name (`former.id` for `on.former.id`): the same expression
- * but for those names (sameShape), checked the same way, as strictly, with the same expected value. That the two
- * names hold one value is what the claim states and the reviewer checks.
- */
-/**
  * A check a helper made on its own parameter (`probe.status` in `expectRefused(probe, …)`), inlined at the call into a
  * check on the caller's name for the same value (`answer.status`): the subject's leading name is the helper's, so it may
  * differ where the old check ran in a helper, the new one does not run in that helper, and the rest of the target is
@@ -254,6 +256,11 @@ export function inlinedSubject(x, y) {
   if (!a || !b || a[2] === b[2] || KEYWORDS.has(a[2]) || KEYWORDS.has(b[2])) return false;
   return String(x.target).slice(a[0].length) === String(y.target).slice(b[0].length);
 }
+/**
+ * A claimed counterpart that reads its value under another name (`former.id` for `on.former.id`): the same expression
+ * but for those names (sameShape), checked the same way, as strictly, with the same expected value. That the two
+ * names hold one value is what the claim states and the reviewer checks.
+ */
 const renamedOperand = (x, y) => (sameShape(x.target, y.target) || inlinedSubject(x, y)) && y.family === x.family && y.negated === x.negated && y.expected === x.expected && y.strength >= x.strength;
 
 /** Does the weaker check `a` follow from the stronger check `b` (same family and target)? */
@@ -557,13 +564,19 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       else review.push({ kind: 'action-added', test: key, text: txt, reason: 'the test performs an action it did not before: it must not stand between an action and the check of its outcome' });
     }
     // the actions the test always performed keep their order
-    const lastAt = new Map();
+    const lastAt = new Map(); // part → the actions kept in order so far
     for (const x of bActs) {
       const a = actPair.get(x.seq);
       if (x.type !== 'action' || x.guards.length || !a || a.guards.length) continue;
-      const prev = lastAt.get(a.part);
-      if (prev && a.seq < prev.seq && !(prev.read && !isWrite(x) && usePast(prev.txt))) problem('action-reordered', entryText(x), `it ran after "${prev.txt}" before the edit and runs before it now`);
-      else if (!prev || a.seq >= prev.seq) lastAt.set(a.part, { seq: a.seq, txt: entryText(x), read: !isWrite(x) });
+      const kept = lastAt.get(a.part) || lastAt.set(a.part, []).get(a.part);
+      const prev = kept.at(-1);
+      if (!prev || a.seq >= prev.seq) { kept.push({ seq: a.seq, txt: entryText(x), read: !isWrite(x) }); continue; }
+      // it moved before every one of these, not only the latest: an order claim excuses a read, and only where each of
+      // them is a claimed read (a claimed visit after a save says nothing of the save)
+      const passed = kept.filter((k) => k.seq > a.seq);
+      const held = isWrite(x) ? prev : passed.findLast((k) => !k.read || !pastClaims.has(k.txt));
+      if (held) problem('action-reordered', entryText(x), `it ran after "${held.txt}" before the edit and runs before it now`);
+      else for (const k of passed) usePast(k.txt);
     }
 
     // checks

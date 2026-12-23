@@ -126,6 +126,11 @@ test('a check that passes the same value under another name is claimed; another 
   assert.equal(sameShape('res.status', 'res.ok'), false);
   assert.equal(sameShape('probe.status', 'answer.status'), false);
   assert.equal(sameShape("f('/a', id)", "f('/b', id)"), false);
+  assert.equal(sameShape('f(api, employee.id)', 'f(api, employeeId)'), true);
+  assert.equal(sameShape('f(api, emp.id)', 'f(api, emp.managerId)'), false);
+  assert.equal(sameShape('transfer(api, from, to)', 'transfer(api, to, from)'), false);
+  assert.equal(sameShape('f(a, a)', 'f(b, c)'), false);
+  assert.equal(sameShape('f(api, NaN)', 'f(api, id)'), false);
   const before = [['A-0001 · t', "  const on = { former: await tdms.employee() };\n  expect(await contractOf(api, on.former.id)).toEqual(null);"]];
   const after = [['A-0001 · t', "  const former = await tdms.employee();\n  expect(await contractOf(api, former.id)).toEqual(null);"]];
   const plain = cmp(before, after);
@@ -192,4 +197,19 @@ test('a check a helper made on its parameter, inlined into the test, is claimed 
   const own = recH("  let probe = await api.get('/s');\n  expect(probe.status).toBe(403);\n  probe = await api.put('/s', {});\n  expect(probe.status).toBe(403);");
   const r2 = compareRecords(own, inline('answer.status'), { claims: claim('expect== expr:answer.status toBe(403)') });
   assert.ok(kinds(r2).includes('claim-refused'), JSON.stringify(r2.problems));
+});
+
+test('an order claim on a read never excuses a read that also moved before a write, or before an unclaimed read', () => {
+  const W = "  await steps.click('save', 'Form');"; const N = "  await steps.navigateTo('/dashboard');"; const M = "  await steps.navigateTo('/items');";
+  const G = "  const r = await steps.requestGet('/items');"; const E = '  expect(r.body.count).toBe(1);';
+  const other = ['A-0002 · b', [N, "  await steps.verifyText('title', 'Dash', 'Overview');"].join('\n')];
+  const run = (b, a) => cmp([['A-0001 · t', b.join('\n')]], [['A-0001 · a', a.join('\n')], other], { ...SPLIT, order: [{ test: 'A-0001', past: 'navigateTo "/dashboard"', reason: 'a visit writes nothing' }] });
+  const moved = (r) => r.problems.filter((p) => p.kind === 'action-reordered').map((p) => p.detail);
+  // the count read before the save, checked after it
+  const stale = moved(run([W, N, G, E], [G, W, N, E]));
+  assert.equal(stale.length, 1); assert.match(stale[0], /click/);
+  const unclaimed = moved(run([M, N, G, E], [G, M, N, E]));
+  assert.equal(unclaimed.length, 1); assert.match(unclaimed[0], /"\/items"/);
+  // past the claimed visit alone, still after the save
+  assert.deepEqual(moved(run([W, N, G, E], [W, G, N, E])), []);
 });
