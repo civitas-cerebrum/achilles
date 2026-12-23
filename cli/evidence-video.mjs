@@ -27,7 +27,8 @@
 // step and fails the recording when it throws.
 //
 // WHAT IT NEVER DOES. Log in on camera (auth runs in a separate, unrecorded context or comes from a
-// storage state), show or keep a ${env:NAME} value (masked in captions, captures and the manifest),
+// storage state), show or keep a ${env:NAME} value (masked in captions, captures and the manifest,
+// and drawn as dots in the field it is typed into),
 // or keep request and response headers.
 //
 // OUTPUTS (in `out`, default the storyboard's directory): <name>.mp4 (H.264, the file that is
@@ -295,7 +296,12 @@ async function act(page, a, ctx) {
   const L = target => locate(page, target, ctx.repo, ctx.sub);
   if (a.goto !== undefined) return page.goto(new URL(ctx.sub(a.goto), ctx.baseURL).toString(), { timeout: t });
   if (a.click) return L(a.click).click({ timeout: t });
-  if (a.fill) return L(a.fill.target).fill(ctx.sub(a.fill.value), { timeout: t });
+  if (a.fill) {
+    const field = L(a.fill.target);
+    // a value from the environment (an account's email, a card number) is drawn as dots, so the picture does not show it
+    if (/\$\{env:/.test(a.fill.value)) await field.evaluate((el) => el.style?.setProperty('-webkit-text-security', 'disc', 'important'), undefined, { timeout: t });
+    return field.fill(ctx.sub(a.fill.value), { timeout: t });
+  }
   if (a.press) return a.press.target ? L(a.press.target).press(a.press.key, { timeout: t }) : page.keyboard.press(a.press.key);
   if (a.select) return L(a.select.target).selectOption(ctx.sub(a.select.value), { timeout: t });
   if (a.check) return L(a.check).check({ timeout: t });

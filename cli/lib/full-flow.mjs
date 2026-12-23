@@ -9,7 +9,7 @@
 // What is checked, from the steps the tools record (no vision), against the steps the video demonstrates as written
 // (the reproduction's `steps`: the sign-off hook, and --steps on the CLIs): each step is matched in order, one to one,
 // by a video step about the same thing that acts where the step acts (a storyboard's click, fill, press, select,
-// check, uncheck, upload or download, never a `goto`; a caption saying an explicit action); the outcome only by a step
+// check, uncheck, upload or download; a `goto` only for reloading, going back or leaving; a caption saying an explicit action); the outcome only by a step
 // naming what the defect is about; the actions before the first showing of the outcome (a second attempt may follow).
 // A sign-in opening the steps is optional on camera. A reproduction that only navigates and looks (a static-page
 // defect) is shown by that navigation; one that acts is never shown by opening its result by its address. Without the
@@ -63,13 +63,24 @@ export function listedSteps(reproduction) {
 // Bare "check" is left out: "Check Checkout for no claim" looks; a checkbox is ticked.
 const ACT_VERBS = /^(check out|click|clicks|tap|taps|double-tap|long-press|press|presses|fill|fills|type|types|enter|enters|select|selects|choose|chooses|pick|picks|add|adds|remove|removes|submit|submits|drag|drags|drop|swipe|swipes|toggle|toggles|tick|ticks|untick|uncheck|upload|uploads|download|downloads|pay|pays|cancel|cancels|confirm|confirms|place|places|buy|apply|applies|save|saves|delete|deletes|edit|edits|change|changes|set|sets|accept|accepts|decline|declines|approve|approves|reject|rejects|send|sends|search|searches|sort|scan|close|closes|dismiss|dismisses|expand|collapse|answer|answers|leave|leaves|reload|refresh|log out|sign out|go back)\b/i;
 const clauses = (text) => stripStep(text).split(/\s*(?:\band\b|\bthen\b|[;,:(])\s*/i).map((c) => c.trim()).filter(Boolean);
+// The label of a control, or a result, that starts with an acting word: "Save button stays enabled", "Search results are
+// empty", "Cancel button overlaps the total". It says what the screen shows. "Click the button that is disabled" acts: a
+// name in front of its verb has no article after the first word, and no relative clause.
+const STATE = '(?:is|are|was|were|has|have|does|do|did|stays?|remains?|keeps?|shows?|says?|reads?|appears?|disappears?|overlaps?|covers?|opens?|still|never)';
+const NAMES_A_THING = new RegExp(`^(?:search results?\\b|(?!(?:click|tap|press|select|choose|pick|add|remove|delete|toggle|drag|drop)s?\\b)[a-z]+ button\\b(?! (?:to|on|in|at|with|for)\\b)|(?!(?:click|tap|press|type|fill|enter|swipe)s?\\b)[a-z]+ (?!(?:the|a|an|on|in|to|at|for|from|with|your|my|its?|this|that|again)\\b)(?:(?!(?:that|which|where|when|until|if|while)\\b)[\\w'-]+ ){0,3}?${STATE}\\b)`, 'i');
+/** An action a storyboard can only take by an address: reloading, going back, leaving a page (never "leave a review"). Its step is a `goto`. */
+const BY_ADDRESS = /^(?:reload|refresh|go back|leaves? (?:the |this )?(?:[\w-]+ )?(?:page|site|website|screen|tab|form|view|app|checkout)|press back|(?:press|click|tap|use) (?:on )?(?:the )?browser(?:'s|’s)? (?:back|reload|refresh))\b/i;
+const actingClauses = (text) => clauses(text).filter((c) => ACT_VERBS.test(c) && !OBSERVES.test(c) && !NAMES_A_THING.test(c));
+/** Whether everything a step does is reloading, going back or leaving: a storyboard's `goto` does it. */
+const actsByAddress = (text) => { const acts = actingClauses(text); return acts.length > 0 && acts.every((c) => BY_ADDRESS.test(c)); };
 /**
  * Whether a step, as a reproduction or a caption words it, acts: some clause of it starts with an explicit action
  * ("click", "tap", "choose", "pick", "cancel", "close", ...) and is not worded as looking ("confirm that ..."). "Pick a
- * restaurant, add an item and go to checkout" acts; "Open the order page; it says Paid" does not.
+ * restaurant, add an item and go to checkout" acts; "Open the order page; it says Paid" does not, nor does "Save button
+ * stays enabled", whose first word is a name.
  */
 export function stepActs(text) {
-  return clauses(text).some((c) => ACT_VERBS.test(c) && !OBSERVES.test(c));
+  return actingClauses(text).length > 0;
 }
 /** A caption's part in the flow, when no verb was recorded: act (an explicit action), otherwise observe. */
 export const captionKind = (caption) => (stepActs(caption) ? 'act' : 'observe');
@@ -160,7 +171,8 @@ const showsOutcome = (s, words) => s.kind !== 'act' && namesOutcome(s, words);
 /**
  * The reproduction's steps (`listed`) that no video step shows. Matching is in order and one to one: each step is
  * matched by the next video step after the previous match that shares a word of what the step is about, and acts when
- * the step acts, so one caption naming every action shows only the first of them. The outcome alone may be shown by
+ * the step acts (reloading, going back and leaving are a storyboard's `goto`), so one caption naming every action shows
+ * only the first of them. The outcome alone may be shown by
  * the caption of the action just before it ("Tap Agree and Pay: PayPal says Something went wrong"). The outcome, the
  * reproduction's last step, is matched only by a step naming what the defect is about (outcomeWords), never by a
  * generic word ("the order total is shown").
@@ -177,7 +189,8 @@ function matchSteps(steps, listed, actual) {
     const words = stepWords(r);
     if (!words.size) return;
     const acts = stepActs(r);
-    const fits = (s, k) => (isOutcome ? (k === acted ? namesOutcome(s, outcome) : showsOutcome(s, outcome)) : [...stepWords(s.caption)].some((w) => words.has(w)) && (!acts || s.kind === 'act'));
+    const byAddress = acts && actsByAddress(r);
+    const fits = (s, k) => (isOutcome ? (k === acted ? namesOutcome(s, outcome) : showsOutcome(s, outcome)) : [...stepWords(s.caption)].some((w) => words.has(w)) && (!acts || s.kind === 'act' || (byAddress && s.kind === 'open')));
     const isOutcome = i === listed.length - 1 && outcome;
     let k = isOutcome && acted >= 0 ? acted : j;
     while (k < steps.length && !fits(steps[k], k)) k += 1;
@@ -202,8 +215,9 @@ export function actionsAfterOutcome(steps, listed, actual) {
   return { at, actions: at < 0 ? [] : matchSteps(steps, listed, actual).filter((m) => m.acts && m.at > at && m.i < first).map((m) => m.step) };
 }
 
-// a caption or closing card that says the outcome is not in the video ("the return to Checkout is not on camera")
-const OFF_CAMERA = /\bnot (?:shown |visible )?on camera\b|\bnot (?:shown |visible )?in the (?:recording|video)\b|\bnot recorded\b|\b(?:recording|video) (?:then )?cuts to\b/i;
+// a caption or closing card that says the outcome is not in the video ("the return to Checkout is not on camera"). "Not
+// recorded" alone is the product's own wording ("the clock-out time is not recorded") and says nothing about the video.
+const OFF_CAMERA = /\bnot (?:shown |visible |recorded |captured )?on camera\b|\bnot (?:shown |visible |recorded |captured )?in the (?:recording|video)\b|\b(?:recording|video) (?:then )?cuts to\b/i;
 /** Why a video does not end on its outcome: its last step or closing card says the outcome is not on camera. */
 export function outcomeProblem(steps, closing) {
   const last = steps?.at(-1)?.caption;
@@ -230,7 +244,7 @@ export function flowProblem(steps, reproduction, closing) {
   const missing = unmatchedSteps(steps, listed, actual);
   const outcome = outcomeWords(listed, actual);
   let why; let late;
-  if (missing.length) why = `the video shows no step for these steps of the reproduction, in order: ${missing.map((r) => `${short(r)}${stepActs(r) ? ' (an action)' : r === listed.at(-1) && outcome ? ` (the outcome, named by ${[...outcome].join(', ')})` : ''}`).join(', ')}: each step appears, in order, one video step each, an action as an action, before the outcome, and the outcome as the defect names it`;
+  if (missing.length) why = `the video shows no step for these steps of the reproduction, in order: ${missing.map((r) => `${short(r)}${stepActs(r) ? ` (an action${r === listed.at(-1) ? '; when it is what the screen shows, start it with "See"' : ''})` : r === listed.at(-1) && outcome ? ` (the outcome, named by ${[...outcome].join(', ')})` : ''}`).join(', ')}: each step appears, in order, one video step each, an action as an action, before the outcome, and the outcome as the defect names it`;
   else if ((late = actionsAfterOutcome(steps, listed, actual)).actions.length) why = `it shows the outcome (${short(steps[late.at])}) before the actions that lead to it: ${late.actions.map(short).join(', ')}`
   else if (steps.length < listed.length) why = `it shows ${steps.length} step${steps.length > 1 ? 's' : ''}, but the reproduction lists ${listed.length} (its opening sign-in aside): every step of the reproduction appears in its video, one caption each`;
   else if (first > 0 && first === steps.length - 1 && !steps[first].failed && !steps[first].worded && !steps[first].outcome) why = `it ends on the step that triggers the outcome (${short(steps[first])}) and shows no step after it with the outcome`;

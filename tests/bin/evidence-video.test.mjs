@@ -136,7 +136,7 @@ test('--verify passes a Full HD H.264 MP4 and refuses one below HD, a .webm and 
 const APP = `<!doctype html><html><body><h1>Templates</h1>
 <label>Template name <input id="name"></label> <button id="save">Create template</button>
 <p id="msg"></p><a id="dl" href="/file.txt" download="file.txt">Download</a>
-<script>document.getElementById('save').onclick=async()=>{const r=await fetch('/api/save',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,token:sessionStorage.getItem('t')})});const j=await r.json();document.getElementById('msg').textContent=j.meta.status_message}</script></body></html>`
+<script>document.getElementById('save').onclick=async()=>{const r=await fetch('/api/save',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:document.getElementById('name').value,drawn:getComputedStyle(document.getElementById('name')).webkitTextSecurity,token:sessionStorage.getItem('t')})});const j=await r.json();document.getElementById('msg').textContent=j.meta.status_message}</script></body></html>`
 
 function serve() {
   return new Promise(res => {
@@ -209,6 +209,8 @@ test('a storyboard plays into a captioned webm and mp4, with captures, downloads
   assert.deepEqual(manifest.expectations.map(e => e.held), [true, false, true, true, false])
   assert.equal(manifest.captures[0].status, 400)
   assert.match(manifest.captures[0].request.name, /\[REDACTED\]/)
+  // a field filled from the environment is drawn as dots on camera, and still sends its value
+  assert.equal(manifest.captures[0].request.drawn, 'disc')
   assert.ok(!readFileSync(join(d, 'NAME-CLASH-demo.json'), 'utf8').includes('hunter2-secret'))
   assert.ok(existsSync(join(d, 'downloads', 'file.txt')))
   assert.ok(existsSync(manifest.video.webm.file) && manifest.video.webm.bytes > 0)

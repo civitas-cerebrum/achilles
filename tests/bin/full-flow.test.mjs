@@ -210,3 +210,39 @@ test('live 2: a claim sharing one word with the outcome step does not narrow it 
   const v = withCaptions(['Pick a restaurant, add an item to the basket and go to checkout', 'At checkout, choose PayPal as the payment method', 'Click "Order and pay": the PayPal page opens', 'The PayPal login page is shown', 'On PayPal, click "Cancel and return to the shop"', 'Open the order page', 'The order page says Paid by PayPal']);
   assert.equal(flowProblem(v, REAL, { actual: 'The PayPal payment shows as complete' }), undefined);
 });
+
+// Review of #166 (2026-12-23): correct videos that were refused, and what must still be.
+const story = (rows) => storyboardFlowSteps({ steps: rows.map(([caption, verb]) => ({ caption, [verb]: verb === 'goto' ? '/' : { text: 'x' } })) });
+
+test('a product fault worded "not recorded" is not a video that leaves its outcome off camera', () => {
+  const steps = ['Open the timesheet', 'Click Clock out', 'The timesheet has no end time'];
+  const v = story([['Open the timesheet', 'goto'], ['Click Clock out', 'click'], ['The timesheet has no end time', 'expect']]);
+  for (const actual of ['The clock-out time is not recorded', 'The payment was not recorded in the log']) assert.equal(flowProblem(v, steps, { actual }), undefined, actual);
+  assert.equal(flowProblem([...v.slice(0, 2), { caption: 'Step 3: the timesheet has no end time: it is not recorded', kind: 'observe' }], steps), undefined);
+  // the video itself said to miss the outcome is still refused
+  for (const actual of ['The return to Checkout is not recorded on camera', 'The error is not in the recording', 'The final screen is not shown in the video', 'The list was not captured in the video', 'Paid by PayPal, not on camera']) assert.match(flowProblem(v, steps, { actual }), /closing card says the outcome is not on camera/, actual);
+});
+
+test('reloading, going back and leaving a page are a storyboard\'s goto; every other action is not', () => {
+  const draft = ['Open the note', 'Type a note', 'Reload the page', 'The Draft field is empty'];
+  assert.equal(flowProblem(story([['Open the note', 'goto'], ['Type a note', 'fill'], ['Reload the page', 'goto'], ['The Draft field is empty', 'expect']]), draft), undefined);
+  const back = ['Open the product list', 'Choose the red filter', 'Open the first product', 'Go back to the product list', 'See that the red filter is gone'];
+  assert.equal(flowProblem(story([['Open the product list', 'goto'], ['Choose the red filter', 'click'], ['Open the first product', 'click'], ['Go back to the product list', 'goto'], ['The red filter is gone', 'expect']]), back), undefined);
+  const leave = ['Open Profile', 'Fill in the nickname', 'Leave the page and open Profile again', 'See the old nickname'];
+  assert.equal(flowProblem(story([['Open Profile', 'goto'], ['Fill in the nickname', 'fill'], ['Leave the page and open Profile again', 'goto'], ['The old nickname is back', 'expect']]), leave), undefined);
+  // the step that reloads is still a step: a video without it is refused
+  assert.match(flowProblem(story([['Open the note', 'goto'], ['Type a note', 'fill'], ['The Draft field is empty', 'expect'], ['The Draft field is still empty', 'expect']]), draft), /"Reload the page" \(an action\)/);
+  // an address never stands in for another action, nor for one named beside a reload
+  for (const act of ['Cancel on the PayPal page', 'Leave a review for the product', 'Reload the page and click Save', 'Click Back on the product page'])
+    assert.match(flowProblem(story([['Open the shop', 'goto'], [act, 'goto'], ['The total is wrong', 'expect']]), ['Open the shop', act, 'See the total is wrong']), /\(an action\)/, act);
+});
+
+test('a result that starts with the name of a control is what the screen shows, not an action', () => {
+  for (const shown of ['Save button stays enabled', 'Search results are empty', 'Cancel button overlaps the total', 'Close button has no label', 'Search results empty', 'Save button disabled', 'Confirm dialog stays open']) {
+    assert.equal(stepActs(shown), false, shown);
+    assert.equal(flowProblem(story([['Open the form', 'goto'], ['Click Clear', 'click'], [shown, 'expect']]), ['Open the form', 'Click Clear', shown]), undefined, shown);
+  }
+  for (const acts of ['Save the form', 'Save changes', 'Click Save button that is disabled', 'Click the button that is disabled', 'Tap Pay shows an error', 'Select item 3 that has a label', 'Remove item that is sold out', 'Add button to the page', 'Search for shoes', 'Cancel order 12', 'Submit form', 'Close tab', 'Delete button']) assert.equal(stepActs(acts), true, acts);
+  // an action that ends the steps still has to be shown acting, and the refusal says how a result is worded
+  assert.match(flowProblem(story([['Open checkout', 'goto'], ['The Pay button', 'expect']]), ['Open checkout', 'Tap Pay']), /"Tap Pay" \(an action; when it is what the screen shows, start it with "See"\)/);
+});
