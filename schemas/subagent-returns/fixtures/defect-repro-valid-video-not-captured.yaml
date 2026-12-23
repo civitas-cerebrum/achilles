@@ -1,0 +1,101 @@
+handover:
+  role: reproducer
+  status: verdict-reached
+  next-action: add the D2 entry to defect-audit.md
+ticket: ABC-450
+defect-id: ABC-450-D2
+verdict: bug
+surface: ui
+reproduction:
+  attempts: 4
+  observed: 1
+  identified-by: the saved paragraph 3 shows the address in the birth-month blank, the claimed signature
+baseline:
+  result: not-reproduced
+  origin: introduced
+  method: live
+  platform: web
+  change-build:
+    id: https://pr-1234.preview.example.test
+    commit: 4f2a9c1
+    source:
+      kind: embedded
+      ref: the version endpoint of the preview environment, field commit
+    under-test: PR 1234
+    head: 4f2a9c1
+    head-check: gh pr view 1234 --json headRefOid
+    target: preview deploy
+  main-build:
+    id: https://main.preview.example.test
+    commit: 9b07e3d
+    target: preview deploy
+  main-commit: 9b07e3d
+  main-commit-date: 2026-12-10
+  main-commit-source:
+    kind: embedded
+    ref: the version endpoint of the main environment, field commit
+  main-verified:
+    command: git merge-base --is-ancestor 9b07e3d origin/main
+    exit: 0
+    against: 2c4e8a1
+  tip-overlap:
+    against: 2c4e8a1
+    files:
+      - src/app/save/save-step.component.html
+    resolved-by: git grep -l SaveStepComponent
+    hunks: []
+  drift:
+    merge-base: 9b07e3d
+    direction: same
+    ahead: 0
+    behind: 0
+    days: 0
+    overlap:
+      hunks: []
+    checked: git rev-list --count both ways; git diff against the merge-base on the root-cause files
+  attempts: 4
+  observed: 0
+  reason: the same four attempts on main fill every blank correctly
+  evidence:
+    - .achilles/runs/qa-x/repro-d2/main-04-paragraph-3.png
+cross-platform:
+  platforms: [web]
+  own: web
+  source: tests/e2e/docs/app-context.md describes a web application with no native clients
+failing-party: product
+other-causes:
+  account:
+    result: not-plausible
+    how: the behaviour is the same for every account the brief names
+  test-data:
+    result: ruled-out
+    how: a second set of data shows it too
+    tried: { with: a second document, attempts: 1, observed: 1 }
+  environment:
+    result: not-plausible
+    how: the wrong result is computed in the page, not read from a service
+root-cause:
+  - layer: frontend
+    location: src/app/save/save-step.component.html:10
+    explanation: the partial warning names only the missing name fields
+  - layer: backend
+    location: not available; no backend source in the brief
+severity:
+  level: high
+  reason: the saved document carries a value in the wrong blank and the user is not told
+steps:
+  - Log in as the account owner (E2E_OWNER_EMAIL / E2E_OWNER_PASSWORD in .env).
+  - Open Templates and click the + button.
+  - Upload tests/e2e/fixtures/files/contract.docx and wait for the scan to finish.
+  - Click Create template, then Save anyway.
+expected: every field in its own blank, and any skipped field named in the warning
+actual: the address is written into the birth-month blank and the date of birth is dropped
+evidence:
+  - .achilles/runs/qa-x/repro-d2/04-paragraph-3.png
+  - .achilles/runs/qa-x/repro-d2/apply-response.json
+video: not-captured
+video-not-captured: seen once in 4 attempts with no recording running; 3 recorded attempts did not show it
+cleanup:
+  created: [template "repro-d2"]
+  deleted: [template "repro-d2"]
+budget-spent: 1 metered scan

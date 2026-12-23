@@ -70,6 +70,18 @@ cross-platform:
   platforms: [android]
   own: android
   source: "tests/platform/docs/app-context.md: the product ships an android app only"
+failing-party: product
+other-causes:
+  account:
+    result: not-plausible
+    how: the behaviour is the same for every account the brief names
+  test-data:
+    result: ruled-out
+    how: a second set of data shows it too
+    tried: { with: a second document, attempts: 1, observed: 1 }
+  environment:
+    result: not-plausible
+    how: the wrong result is computed in the page, not read from a service
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

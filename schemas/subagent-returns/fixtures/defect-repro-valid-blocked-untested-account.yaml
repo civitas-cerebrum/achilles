@@ -1,0 +1,26 @@
+handover:
+  role: reproducer
+  status: blocked
+  next-action: list ABC-450-D4 as unconfirmed, needs a second gift-card account
+ticket: ABC-450
+defect-id: ABC-450-D4
+reproduction:
+  attempts: 3
+  observed: 3
+  account: E2E_SHOPPER
+  earlier:
+    - source: walk
+      report: .achilles/runs/qa-x/reports/walk.md
+      build: change
+      attempts: 1
+      observed: 1
+failing-party: outside-service
+other-causes:
+  account:
+    result: not-tested
+    how: the gift-card partner refuses the one account the brief gives
+    needs: a second gift-card account
+blocked-reason: the refusal could come from the account, and there is no second one to try
+cleanup:
+  created: []
+  deleted: []

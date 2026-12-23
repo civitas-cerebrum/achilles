@@ -9,11 +9,7 @@
     "handover",
     "ticket",
     "defect-id",
-    "verdict",
     "reproduction",
-    "root-cause",
-    "severity",
-    "steps",
     "cleanup"
   ],
   "properties": {
@@ -73,7 +69,8 @@
       "properties": {
         "attempts": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Attempts under the claim's own conditions on the change build. Attempts on main are baseline.attempts; attempts with another account or data set are other-causes.<cause>.tried."
         },
         "observed": {
           "type": "integer",
@@ -87,6 +84,70 @@
           "type": "string",
           "minLength": 1,
           "description": "How each failure was confirmed to be this defect (the assertion and message, the screen text, the response), not just some failure; required for bug."
+        },
+        "method": {
+          "enum": [
+            "live",
+            "source"
+          ],
+          "description": "source: read in the code or the build, nothing driven. Default live."
+        },
+        "account": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The account used, by its .env key name."
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$",
+          "description": "The build's commit, where the record has no baseline.change-build."
+        },
+        "earlier": {
+          "type": "array",
+          "description": "Attempts the brief reports from before this dispatch (the walk's), copied from it with the report they are in; counted once however many dispatches copy them.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source",
+              "report",
+              "build",
+              "attempts",
+              "observed"
+            ],
+            "properties": {
+              "source": {
+                "type": "string",
+                "minLength": 1
+              },
+              "report": {
+                "type": "string",
+                "minLength": 1
+              },
+              "build": {
+                "enum": [
+                  "change",
+                  "main"
+                ]
+              },
+              "commit": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{7,40}$"
+              },
+              "account": {
+                "type": "string",
+                "minLength": 1
+              },
+              "attempts": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "observed": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
         }
       }
     },
@@ -2255,6 +2316,508 @@
       },
       "description": "Where else the defect happens: the same claim checked on each other client platform's main build. A separate axis from the baseline origin. Rule: skills/achilles-orchestrator/references/baseline-reproduction.md §\"Other platforms: where else it happens\". Not required by this schema: a bug without it is recorded with a note, and its sign-off and filing are refused until the record is complete."
     },
+    "failing-party": {
+      "enum": [
+        "product",
+        "outside-service"
+      ],
+      "description": "Who returned the wrong result: the product, or a service outside it that refused or failed. Required for bug."
+    },
+    "other-causes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Whether something other than the product explains the result. Required for bug: account, test-data, environment, and build where baseline.change-build does not prove it; none of them not-tested. Rule: skills/defect-confirmation/SKILL.md, Is it the product?",
+      "properties": {
+        "account": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "result",
+            "how"
+          ],
+          "properties": {
+            "result": {
+              "enum": [
+                "ruled-out",
+                "not-plausible",
+                "is-the-cause",
+                "not-tested"
+              ]
+            },
+            "how": {
+              "type": "string",
+              "minLength": 12
+            },
+            "tried": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "with",
+                "attempts",
+                "observed"
+              ],
+              "description": "The same steps with another account, data set, environment or build.",
+              "properties": {
+                "with": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "observed": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "shown-by": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path of the capture that shows it (the product's own error, a response)."
+            },
+            "needs": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What a not-tested cause needs, in a few words: a second account."
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "ruled-out"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "tried"
+                    ],
+                    "properties": {
+                      "tried": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "shown-by"
+                    ],
+                    "properties": {
+                      "shown-by": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "not-tested"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "required": [
+                  "needs"
+                ],
+                "properties": {
+                  "needs": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "test-data": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "result",
+            "how"
+          ],
+          "properties": {
+            "result": {
+              "enum": [
+                "ruled-out",
+                "not-plausible",
+                "is-the-cause",
+                "not-tested"
+              ]
+            },
+            "how": {
+              "type": "string",
+              "minLength": 12
+            },
+            "tried": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "with",
+                "attempts",
+                "observed"
+              ],
+              "description": "The same steps with another account, data set, environment or build.",
+              "properties": {
+                "with": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "observed": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "shown-by": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path of the capture that shows it (the product's own error, a response)."
+            },
+            "needs": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What a not-tested cause needs, in a few words: a second account."
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "ruled-out"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "tried"
+                    ],
+                    "properties": {
+                      "tried": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "shown-by"
+                    ],
+                    "properties": {
+                      "shown-by": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "not-tested"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "required": [
+                  "needs"
+                ],
+                "properties": {
+                  "needs": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "result",
+            "how"
+          ],
+          "properties": {
+            "result": {
+              "enum": [
+                "ruled-out",
+                "not-plausible",
+                "is-the-cause",
+                "not-tested"
+              ]
+            },
+            "how": {
+              "type": "string",
+              "minLength": 12
+            },
+            "tried": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "with",
+                "attempts",
+                "observed"
+              ],
+              "description": "The same steps with another account, data set, environment or build.",
+              "properties": {
+                "with": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "observed": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "shown-by": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path of the capture that shows it (the product's own error, a response)."
+            },
+            "needs": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What a not-tested cause needs, in a few words: a second account."
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "ruled-out"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "tried"
+                    ],
+                    "properties": {
+                      "tried": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "shown-by"
+                    ],
+                    "properties": {
+                      "shown-by": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "not-tested"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "required": [
+                  "needs"
+                ],
+                "properties": {
+                  "needs": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "result",
+            "how"
+          ],
+          "properties": {
+            "result": {
+              "enum": [
+                "ruled-out",
+                "not-plausible",
+                "is-the-cause",
+                "not-tested"
+              ]
+            },
+            "how": {
+              "type": "string",
+              "minLength": 12
+            },
+            "tried": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "with",
+                "attempts",
+                "observed"
+              ],
+              "description": "The same steps with another account, data set, environment or build.",
+              "properties": {
+                "with": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "observed": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            },
+            "shown-by": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path of the capture that shows it (the product's own error, a response)."
+            },
+            "needs": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What a not-tested cause needs, in a few words: a second account."
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "ruled-out"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "required": [
+                      "tried"
+                    ],
+                    "properties": {
+                      "tried": {
+                        "type": "object"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "shown-by"
+                    ],
+                    "properties": {
+                      "shown-by": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "if": {
+                "type": "object",
+                "required": [
+                  "result"
+                ],
+                "properties": {
+                  "result": {
+                    "const": "not-tested"
+                  }
+                }
+              },
+              "then": {
+                "type": "object",
+                "required": [
+                  "needs"
+                ],
+                "properties": {
+                  "needs": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
     "root-cause": {
       "type": "array",
       "minItems": 1,
@@ -2327,13 +2890,23 @@
     },
     "video": {
       "type": "string",
-      "pattern": "(\\.mp4$|^skipped$)",
-      "description": "The captioned reproduction MP4 (H.264, decodes, one caption per reproduction step); required for every bug, whatever its surface (a defect off the screen shows its request and response on the evidence page). Its size depends on the recording: a browser recording from `npx achilles-video` is Full HD by default and never below 1280x720, except a phone-size viewport (portrait, 360 to 600 px wide, such as the 375x812 mobile variant), which stays portrait; a device screen recording captioned by `npx achilles-caption` keeps the device's own size (check it with `achilles-video --verify --phone` when phone-size). Its manifest is beside it (`<name>.json` or `<base>.captions.json`), recording the closing card's verdict, `reproduced` for a bug. The literal `skipped` only under the evidence-video opt-out, with `video-skipped` saying so."
+      "pattern": "(\\.mp4$|^skipped$|^not-captured$)",
+      "description": "The captioned reproduction MP4 (H.264, decodes, one caption per reproduction step); required for every bug, whatever its surface (a defect off the screen shows its request and response on the evidence page). Its size depends on the recording: a browser recording from `npx achilles-video` is Full HD by default and never below 1280x720, except a phone-size viewport (portrait, 360 to 600 px wide, such as the 375x812 mobile variant), which stays portrait; a device screen recording captioned by `npx achilles-caption` keeps the device's own size (check it with `achilles-video --verify --phone` when phone-size). Its manifest is beside it (`<name>.json` or `<base>.captions.json`), recording the closing card's verdict, `reproduced` for a bug. The literal `skipped` only under the evidence-video opt-out, with `video-skipped` saying so. `not-captured`, with video-not-captured, when the defect was seen live and no recording shows it: it stays a bug on its other evidence."
     },
     "video-skipped": {
       "type": "string",
       "pattern": "^opted out",
       "description": "Present only with `video: skipped`: `opted out: <where the opt-out came from and why>` (ACHILLES_EVIDENCE_VIDEO=off, or the brief's `Evidence video: off (<reason>)` line). Skill: skills/evidence-capture/references/evidence-video.md §\"Always on, and the opt-out\"."
+    },
+    "video-not-captured": {
+      "type": "string",
+      "minLength": 12,
+      "description": "Why video is not-captured: when the defect was seen without a recording, and how many recorded attempts did not show it."
+    },
+    "intended-by": {
+      "type": "string",
+      "minLength": 1,
+      "description": "For not-a-bug over an earlier bug: the criterion, document or test that makes the behaviour intended."
     },
     "question": {
       "type": "string",
@@ -2548,6 +3121,202 @@
         "properties": {
           "baseline": {
             "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "handover"
+        ],
+        "properties": {
+          "handover": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "const": "blocked"
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "verdict": false
+        }
+      },
+      "else": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "root-cause",
+          "severity",
+          "steps"
+        ],
+        "properties": {
+          "verdict": {
+            "type": "string"
+          },
+          "root-cause": {
+            "type": "array"
+          },
+          "severity": {
+            "type": "object"
+          },
+          "steps": {
+            "type": "array"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "verdict"
+        ],
+        "properties": {
+          "verdict": {
+            "const": "bug"
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "required": [
+          "failing-party",
+          "other-causes"
+        ],
+        "properties": {
+          "failing-party": {
+            "type": "string"
+          },
+          "other-causes": {
+            "type": "object",
+            "required": [
+              "account",
+              "test-data",
+              "environment"
+            ],
+            "properties": {
+              "account": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "enum": [
+                      "ruled-out",
+                      "not-plausible"
+                    ]
+                  }
+                }
+              },
+              "test-data": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "enum": [
+                      "ruled-out",
+                      "not-plausible"
+                    ]
+                  }
+                }
+              },
+              "environment": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "enum": [
+                      "ruled-out",
+                      "not-plausible"
+                    ]
+                  }
+                }
+              },
+              "build": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "enum": [
+                      "ruled-out",
+                      "not-plausible"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "verdict",
+          "failing-party"
+        ],
+        "properties": {
+          "verdict": {
+            "const": "bug"
+          },
+          "failing-party": {
+            "const": "outside-service"
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "other-causes": {
+            "type": "object",
+            "properties": {
+              "account": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "const": "ruled-out"
+                  }
+                }
+              },
+              "test-data": {
+                "type": "object",
+                "properties": {
+                  "result": {
+                    "const": "ruled-out"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "type": "object",
+        "required": [
+          "video"
+        ],
+        "properties": {
+          "video": {
+            "const": "not-captured"
+          }
+        }
+      },
+      "then": {
+        "type": "object",
+        "required": [
+          "video-not-captured"
+        ],
+        "properties": {
+          "video-not-captured": {
+            "type": "string"
           }
         }
       }
