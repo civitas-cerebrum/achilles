@@ -247,8 +247,9 @@ test('settle: an observation stops a later "real only in the source", and nothin
   const on = (commit, attempts) => ({ ...LATER, reproduction: { attempts, observed: 0 }, baseline: { result: 'not-checked', 'change-build': { commit } } });
   assert.equal(settle(on('ccccccc', 5), 'r3', held, true).outcome, 'keep-bug');
   assert.equal(settle(on('ccccccc', 12), 'r3', held, true).outcome, 'real-in-source');
-  // the same reproducer completing its own report is not a second opinion
-  assert.equal(settle({ ...LATER, reproduction: { attempts: 12, observed: 0 } }, 'r1', held, true).outcome, 'real-in-source');
+  // the same reproducer does not unsee its own sighting either; completing it as a bug is free
+  assert.equal(settle({ ...LATER, reproduction: { attempts: 12, observed: 0 } }, 'r1', held, true).outcome, 'keep-bug');
+  assert.equal(settle(FIRST, 'r1', held, true).outcome, 'bug');
 });
 
 test('settle: not-a-bug stands over a recorded bug when a varied attempt shows the cause, or a written rule does', () => {

@@ -48,7 +48,9 @@ const REF = 'skills/achilles-orchestrator/workflows/verify-change.md'
 const RECEIPTS = '.achilles/adversarial-verification'
 const TRANSITION = /save_issue|transitionJiraIssue|update_issue|editJiraIssue/
 const COMMENT = /save_comment|addCommentToJiraIssue|create_comment/
-const DONE = /done|complete|closed|resolved|shipped|released|merged|accepted|(?<!\b(?:not|be|being|un)[ -]?)\btested\b/i
+const DONE = /done|complete|closed|resolved|shipped|released|merged|accepted/i
+/** The done state of a QA team, as the whole name: "Dev tested", "To be tested" and "Tested: failed" are other states. */
+const TESTED = /^(?:.*->)?\s*tested\s*$/i
 const NOT_QA = /won'?t ?do|wontfix|duplicate|superseded|abandoned|cancell?ed|obsolete|invalid|not ?a ?bug/i
 const VERDICTISH = /qa (test )?report|acceptance criteri|verdict|sign.?off|AC-[0-9]/i
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -109,12 +111,12 @@ type Receipt = { ticket?: unknown; negativeControl?: unknown; review?: { reviewe
 
 const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : typeof v === 'object' && v !== null ? String((v as { name?: unknown; id?: unknown }).name ?? (v as { id?: unknown }).id ?? '') : '')
 
-function stateOf(args: Record<string, unknown>): string {
+function statesOf(args: Record<string, unknown>): string[] {
   const f = (args.fields ?? {}) as Record<string, unknown>
-  return [args.state, args.status, args.stateId, args.transition, args.targetStatus, f.status, f.state].map(str).filter(Boolean).join(' ')
+  return [args.state, args.status, args.stateId, args.transition, args.targetStatus, f.status, f.state].map(str).filter(Boolean)
 }
 /** A state given by an id only (Jira's transition: { id: "31" }, Linear's stateId): what it leads to is not in the call. */
-const isBareId = (state: string) => state !== '' && state.split(' ').every(w => /^\d+$/.test(w) || UUID.test(w))
+const isBareId = (states: string[]) => states.length > 0 && states.every(s => /^\d+$/.test(s) || UUID.test(s))
 
 const keyOf = (args: Record<string, unknown>) => str(args.identifier ?? args.key ?? args.issueIdOrKey ?? args.issue ?? args.issueId ?? args.id)
 
@@ -359,20 +361,21 @@ export async function confirmationOf($: EngineInterface, top: string, defectId: 
   return { verdict: str(c.verdict), path, record: c as Record<string, unknown> }
 }
 
-type Attempts = { ticket: string; 'defect-id': string; dispatches: { by: string; report?: string; at: string; outcome: string; needs?: string[]; rows: AttemptRow[] }[] }
+type Attempts = { ticket: string; 'defect-id': string; dispatches: { by: string; report?: string; at: string; outcome: string; needs?: string[]; record?: string; rows: AttemptRow[] }[] }
 const attemptsPath = (top: string, id: string) => `${top}/${ATTEMPTS}/${id.replace(/-D[0-9]+$/, '')}/${id}.json`
 
-/** The dispatches on record for a defect, and whether this session's adapter wrote them; a file changed since then is not read. */
-async function attemptsOf($: EngineInterface, top: string, id: string): Promise<{ dispatches: Attempts['dispatches']; own: boolean }> {
+/** The dispatches on record for a defect, and whether this session's adapter wrote them; a file changed since then is not read (`broken`), nor one that is not readable. */
+async function attemptsOf($: EngineInterface, top: string, id: string): Promise<{ dispatches: Attempts['dispatches']; own: boolean; broken?: true }> {
   const path = attemptsPath(top, id)
   const text = await readText($, path)
   const recorded = (await readReceiptHashes($))[path]
-  if (text === undefined || (recorded !== undefined && recorded !== hashText(text))) return { dispatches: [], own: false }
+  if (text === undefined) return { dispatches: [], own: false }
+  if (recorded !== undefined && recorded !== hashText(text)) return { dispatches: [], own: false, broken: true }
   try {
     const d = (JSON.parse(text) as Attempts).dispatches
-    return { dispatches: Array.isArray(d) ? d : [], own: recorded !== undefined }
+    return Array.isArray(d) ? { dispatches: d, own: recorded !== undefined } : { dispatches: [], own: false, broken: true }
   } catch {
-    return { dispatches: [], own: false }
+    return { dispatches: [], own: false, broken: true }
   }
 }
 
@@ -421,10 +424,11 @@ async function unconfirmedOfTicket($: EngineInterface, top: string, key: string)
     for (const e of await listDir($, `${top}/${ATTEMPTS}/${d.name}`)) {
       if (!e.name.endsWith('.json')) continue
       const id = e.name.slice(0, -'.json'.length)
-      const last = (await attemptsOf($, top, id)).dispatches.at(-1)
-      if (last?.outcome !== 'unconfirmed') continue
+      const { dispatches, broken } = await attemptsOf($, top, id)
+      const last = dispatches.at(-1)
+      if (!broken && last?.outcome !== 'unconfirmed') continue
       const held = await readJson<Record<string, unknown>>($, `${top}/${CONFIRMATIONS}/${d.name}/${e.name}`)
-      if (held === undefined || (held.verdict !== 'bug' && !explains(held, 1) && last.rows.some(isSighting))) out.push({ id, needs: (last.needs ?? []).join('; ') || 'a verdict' })
+      if (held === undefined || (held.verdict !== 'bug' && !explains(held, 1) && (broken || last?.rows.some(isSighting)))) out.push({ id, needs: broken ? `its reproducer again: ${ATTEMPTS}/${d.name}/${e.name} is not as the adapter wrote it` : (last?.needs ?? []).join('; ') || 'a verdict' })
     }
   }
   return out
@@ -1148,11 +1152,12 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     const { dispatches } = await attemptsOf($, top, id)
     const by = str((held?.recordedBy as { agentId?: unknown } | undefined)?.agentId) || 'an earlier record'
     const history = held && !dispatches.some(d => d.by === by) ? [{ by, at: str(held.recordedAt), outcome: str(held.verdict), rows: rowsOf(held, slugOf(str(held.report)) ?? by) }, ...dispatches] : dispatches
-    // the same reproducer completing its own report replaces it
-    return { history, held, vouched, heldBug: held?.verdict === 'bug' && by !== w.expert!.agentId }
+    return { history, held, vouched, heldBug: held?.verdict === 'bug' }
   }
   const addAttempts = async (id: string, ticket: string, block: Record<string, unknown>, outcome: string, history: Attempts['dispatches'], needs?: string[]): Promise<string> => {
-    const dispatches = [...history.filter(d => d.by !== w.expert!.agentId), { by: w.expert!.agentId, ...(w.expert!.report ? { report: w.expert!.report } : {}), at, outcome, ...(needs ? { needs } : {}), rows: rowsOf(block, label) }]
+    const rows = rowsOf(block, label)
+    // the same reproducer completing its report replaces it; what it saw before stays when it now says it saw nothing
+    const dispatches = [...history.filter(d => d.by !== w.expert!.agentId || (!rows.some(isSighting) && d.rows.some(isSighting))), { by: w.expert!.agentId, ...(w.expert!.report ? { report: w.expert!.report } : {}), at, outcome, ...(needs ? { needs } : {}), record: hashText(JSON.stringify(block)), rows }]
     const text = `${JSON.stringify({ ticket, 'defect-id': id, dispatches }, null, 2)}\n`
     await $.fs.write(attemptsPath(top, id), text)
     await writeReceiptHash($, attemptsPath(top, id), hashText(text))
@@ -1183,6 +1188,9 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     const ticket = String(block.ticket ?? '')
     const verdict = String(block.verdict)
     const before = refused.length
+    // its report is read again with every answer: a record it gave before is no news once another dispatch has reported since
+    const { dispatches: reported } = await attemptsOf($, top, id)
+    if (reported.at(-1)?.by !== w.expert.agentId && reported.findLast(d => d.by === w.expert!.agentId)?.record === hashText(JSON.stringify(block))) continue
     const judged = judgeRecord(block)
     const seen = Number((block.reproduction as { observed?: unknown })?.observed) >= 1
     // no verdict: blocked, or a bug with a cause nobody could test
@@ -1303,14 +1311,15 @@ export function registerSignoff(on: On) {
     if (!w) return next(e)
     const args = e as unknown as Record<string, unknown>
     if (isTransition) {
-      const state = stateOf(args)
+      const states = statesOf(args)
+      const state = states.join(' ')
       // an id alone says nothing about the state, so it is stopped only when moving to done would be: an open unconfirmed defect
-      if (isBareId(state)) {
+      if (isBareId(states)) {
         const top = await checkoutRoot($, await $.session.cwd())
         const left = DEGENERATE.has(keyOf(args).toLowerCase()) ? [] : await unconfirmedOfTicket($, top, keyOf(args))
         return left.length > 0 ? { deny: unconfirmedDeny(keyOf(args), left, true) } : next(e)
       }
-      if (NOT_QA.test(state) || !DONE.test(state)) return next(e)
+      if (NOT_QA.test(state) || !(DONE.test(state) || states.some(s => TESTED.test(s)))) return next(e)
     } else {
       const body = [args.body, args.commentBody, args.comment, args.text].filter((x): x is string => typeof x === 'string').join('\n')
       if (!VERDICTISH.test(body)) return next(e)

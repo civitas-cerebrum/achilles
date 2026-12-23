@@ -229,16 +229,19 @@ export const explains = (block, need) => str(block.verdict) === 'not-a-bug' && (
 /**
  * What a new record comes to, given the dispatches before it and whether a confirmed bug is on record. An observation
  * forbids only a later "real only in the source"; `not-a-bug` stands when a varied attempt shows the cause. A
- * `spec-ambiguity` over a confirmed bug keeps the bug and adds its question. A defect another dispatch saw and could not
- * confirm is cleared by the same proof, or by a `spec-ambiguity` with its question. Blocked and untested are never a verdict,
+ * `spec-ambiguity` over a confirmed bug keeps the bug and adds its question. A defect that was seen and could not be
+ * confirmed, by this reproducer or another, is cleared by the same proof, or by a `spec-ambiguity` with its question. Blocked and untested are never a verdict,
  * and never replace one.
  */
 export function settle(block, by, history, heldBug) {
-  const others = history.filter((h) => h.by !== by);
   const verdict = str(block.verdict);
+  const now = rowsOf(block, by);
+  const saw = (h) => (h.rows ?? []).some(isSighting);
+  // a reproducer completing its own record as a bug replaces it; one that now says it saw nothing is held to what it saw
+  const others = history.filter((h) => h.by !== by || (verdict !== 'bug' && saw(h) && !now.some(isSighting)));
   const open = isBlocked(block) ? judgeRecord({ ...block, verdict: 'bug' }).open : judgeRecord(block).open;
   if (isBlocked(block) || open.length > 0) return heldBug ? { outcome: 'keep-bug', why: 'this dispatch reached no verdict' } : { outcome: 'unconfirmed', needs: open.length ? open : [str(block['blocked-reason']) || 'the reproducer named nothing'] };
-  const all = addUp([...others, { rows: rowsOf(block, by) }]);
+  const all = addUp([...others, { rows: now }]);
   const claim = (t) => t.varied === '';
   if (verdict === 'spec-ambiguity' && heldBug) return { outcome: 'keep-bug', why: 'a question about the written text does not withdraw a confirmed bug: it goes to the product owner beside the bug, and an answer that makes the behaviour intended is recorded as not-a-bug with intended-by' };
   if (verdict === 'real-in-source') {
@@ -253,8 +256,8 @@ export function settle(block, by, history, heldBug) {
     const why = here ? `it was seen live on this build (${countLine(seen)})` : `it was seen live ${observed} of ${attempts} times on another build, and ${clean} clean attempts are too few to say it is gone (${cleanNeeded(attempts, observed)} needed)`;
     return heldBug ? { outcome: 'keep-bug', why } : { outcome: 'unconfirmed', needs: [`a live observation by a reproducer: ${why}`] };
   }
-  const doubted = others.some((h) => h.outcome === 'unconfirmed' && (h.rows ?? []).some(isSighting));
-  if (verdict === 'spec-ambiguity' && doubted && !str(block.question)) return { outcome: 'unconfirmed', needs: ['the question the product owner has to answer (question): another reproducer saw this defect'] };
+  const doubted = history.some((h) => h.outcome === 'unconfirmed' && saw(h));
+  if (verdict === 'spec-ambiguity' && doubted && !str(block.question)) return { outcome: 'unconfirmed', needs: ['the question the product owner has to answer (question): this defect was seen'] };
   if (verdict === 'not-a-bug' && (heldBug || doubted)) {
     const seen = all.filter((t) => claim(t) && t.build === 'change');
     const attempts = seen.reduce((n, t) => n + t.attempts, 0);

@@ -161,7 +161,7 @@ The harness adds the attempts of every dispatch on a defect, per build and per a
 
 - Seen live once, by anyone, a defect is not `real-in-source` on that build. A clean pass after a bug adds to the count; the bug stays.
 - `spec-ambiguity` after an earlier bug keeps the bug and adds your `question` beside it. When the product owner's answer makes the behaviour intended, that is `not-a-bug` with `intended-by`.
-- `not-a-bug` over an earlier bug, or over a defect another reproducer saw and could not confirm, needs the varied attempt that shows the cause, or the rule that makes it intended (`intended-by`). A `spec-ambiguity` over the second needs its `question`.
+- `not-a-bug` over an earlier bug, or over a defect seen before and not confirmed, by you or another reproducer, needs the varied attempt that shows the cause, or the rule that makes it intended (`intended-by`). A `spec-ambiguity` over the second needs its `question`.
 - A return the harness cannot record because something is missing still counts as seen: the defect stays unconfirmed until you complete the record.
 - A defect only read in the source records `reproduction.method: source`.
 

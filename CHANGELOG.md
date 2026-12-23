@@ -63,6 +63,7 @@
 - **Open defects are confirmed again.** Records of an earlier version have no `other-causes`, `baseline` or `cross-platform`. Dispatch a reproducer for each defect of a ticket that is still open before you sign it off or file it.
 - **A reproduction video needs its reproducer watch record** (`achilles-watch <video> --by reproducer --steps <record.json>`, then `--check`). Without one the bug is not recorded.
 - **Some files that passed can now fail.** `achilles-video --check` and `achilles-caption` exit 1 when the steps end on an action with no outcome, or the video says its outcome is not on camera. `achilles-watch --check` refuses watch records with repeated notes or notes under three words: watch the video again.
+- **Tested is now a done state for every sign-off check.** An agent's move of a ticket to a state named exactly "Tested" is checked like a move to Done: it is refused while the ticket has a sentinel whose defect was not confirmed in this session, or evidence that holds a live credential, and it gets a note when the receipt or the evidence is missing.
 - **Fields filled from `${env:NAME}` are drawn as dots** in storyboard videos.
 - **Confirming a defect takes longer.** In small live runs a run with defects took about 16 minutes instead of 8 and cost about twice as much, before the changes of the last review.
 
