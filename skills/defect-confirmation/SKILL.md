@@ -122,10 +122,16 @@ A wrong result can come from the account, the test data, the environment or the 
 
 - `failing-party`: `product`, or `outside-service` when a service the product calls refused or failed.
 - `other-causes`: `account`, `test-data`, `environment`, and `build` when no `baseline.change-build` proves which build ran. Each has a `result` and `how`:
-  - `ruled-out`: the defect also shows with another one (`tried`: `with`, `attempts`, `observed`), or a capture shows the product's own fault (`shown-by`);
-  - `not-plausible`: it cannot reach this result, and `how` says why. Not allowed for `account` and `test-data` when the failing party is an outside service;
+  - `ruled-out`: the defect also shows with another one (`tried`: `with`, `attempts`, `observed`: how many attempts showed the defect, in whole numbers), or a capture shows the product's own fault (`shown-by`: the path of a file and nothing else; save a response or a version answer to a file first, and keep the sentence in `how`);
+  - `not-plausible`: it cannot reach this result, and `how` says why. Not allowed for `test-data` when the failing party is an outside service, nor for `account` (below);
   - `is-the-cause`: the defect goes away with another one. The verdict is `not-a-bug`;
   - `not-tested`: you have no second one to try; `needs` says what is missing. The return is `blocked`, not `bug`.
+
+A `tried` that never showed the defect (`observed: 0`) rules nothing out, whoever failed: it points at that cause. A product fault that only one kind of account or data shows is tried with another one of that kind. Attempts on the main build are `baseline`, not `tried`.
+
+**The account needs a second account or a capture, whoever failed.** That the product returned the wrong result does not say it does so for everyone. With no second account and no capture that shows the account is not the cause, return `blocked` with `result: not-tested` and `needs: a second account`; the defect is unconfirmed, and you ask nobody.
+
+The one exception is a flow nobody signs in to, on the product or on a service it calls: set `reproduction.account: none` and `account` to `not-plausible`. It is a fact about the flow, not an opinion: `steps` that sign in, register or name an account key, an earlier attempt with an account, or a text that speaks of the one account that was used refuse it. When the application has accounts, trying the steps signed in as well is the stronger answer.
 
 The report's prose and these fields say the same thing: a cause called "likely" or "unconfirmed" in the text is not ruled out.
 
@@ -163,7 +169,7 @@ The block carries:
 - `ticket` (the ticket key under test) and `defect-id` (`<TICKET>-D<n>`, from the brief);
 - `verdict` (none when `blocked`);
 - `failing-party` and `other-causes` (required for `bug`: §"Is it the product?");
-- `reproduction` (`attempts`, `observed`, `identified-by` for a `bug`: how each failure was confirmed to be this defect, `varied` when it varied, the `account` by its `.env` key name, and `earlier`);
+- `reproduction` (`attempts`, `observed`, `identified-by` for a `bug`: how each failure was confirmed to be this defect, `varied` when it varied, the `account` by its `.env` key name or `none`, and `earlier`);
 - `cross-platform` (required for `bug`): the product's client platforms and, for each one other than the defect's, its check, as [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"Other platforms: where else it happens" defines it;
 - `baseline` (required for `bug` and `real-in-source`): `result`, `origin`, `method`, `platform`, `change-build` and `main-build` (records, not free text: §"The main build"), `target-mismatch`, `outside-git`, `main-commit`, `main-commit-date`, `main-commit-source`, `main-verified`, `drift`, `tip-overlap`, `merge-base-build`, `criterion`, `criterion-reading`, `not-the-goal`, `signature-match`, `signature-diff`, `claim-reproduced`, `attempts`, `observed`, `identified-by`, `goal`, `restored` and `install-grant` on a device, `reason`, `evidence`, as [`baseline-reproduction.md`](../achilles-orchestrator/references/baseline-reproduction.md) §"The record" defines them;
 - `root-cause`: one entry per layer, `file:line` or why that source was unavailable;
