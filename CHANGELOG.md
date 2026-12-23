@@ -31,6 +31,10 @@
 
 ### Fixed
 
+- **CI runs the tests that need ffmpeg and Chromium** (`.github/workflows/ci.yml`, `scripts/check-no-skipped.mjs`).
+  - **Why:** CI installs with `--ignore-scripts`, so neither was downloaded and 29 tests (captions, videos, seeded live runs) were skipped while the run was green.
+  - **Now:** one more job installs both, runs the CLI tests and fails when any test is skipped.
+
 - **Device videos carry their captions in the picture, laid out as storyboard videos: a title card, each step in a strip below the footage, a closing card** (`cli/caption-track.mjs`).
   - **Why:** the captions went into the mp4 as a caption track (`mov_text`). Browser players, trackers' inline players and Test Lab ignore that track, so a run's device videos reached their readers with no caption on screen, while every check passed: the checks read the track back, never what a player shows (PAYEX-3357, 2026-12-18).
   - **What it writes now:** `<name>.captioned.mp4` in achilles-video's layout and palette: a title card of its own (navy, bold white title, grey label), the footage untouched with each step's caption in bold white, centred, in a slim navy strip under it (a "Setting up the test" line before step 1), then a closing card of its own (EXPECTED in green, ACTUAL in red), each card held for its reading time. A first version put the title and closing into one band under the footage: half-empty most of the time, the title over 47 s of setup, the closing in small text; the cards replace that. The audio starts with the footage; no caption track (it would show twice); the `.vtt` sidecar as before. `--font <file.ttf>` (or `ACHILLES_CAPTION_FONT`) names a font where libass finds none.
