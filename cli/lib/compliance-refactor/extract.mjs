@@ -211,7 +211,7 @@ const READS = /^(requestGet|requestHead|navigateTo|refresh|backOrForward|hover|f
 const WRITE_CALL = /^call:(?:[\w$.]*\.)?(post|put|patch|delete|del|create|update|remove|send|submit|save|upload|approve|reject|activate|deactivate|reset|clear|set)(?![a-z])/;
 
 /** Does this entry change the application's state (an action that is not a read, or a call not followed by a name that writes)? */
-function isWrite(e) {
+export function isWrite(e) {
   if (e.type === 'action') return !READS.test(e.kind || '');
   return e.type === 'opaque' && WRITE_CALL.test(e.text);
 }
