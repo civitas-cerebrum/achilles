@@ -143,7 +143,8 @@ const hasChromium = (() => {
   try { return spawnSync(process.execPath, ['-e', "require('@playwright/test').chromium.executablePath()&&process.exit(require('fs').existsSync(require('@playwright/test').chromium.executablePath())?0:1)"], { encoding: 'utf8' }).status === 0 } catch { return false }
 })()
 
-test('a storyboard plays into a captioned webm and mp4, with captures, downloads, expectations and no secret in the manifest', { skip: !hasChromium && 'no Playwright Chromium installed', timeout: 120000 }, async () => {
+// 5 minutes: twelve steps recorded and encoded in Full HD; the shorter storyboard below takes over a minute on a CI runner
+test('a storyboard plays into a captioned webm and mp4, with captures, downloads, expectations and no secret in the manifest', { skip: !hasChromium && 'no Playwright Chromium installed', timeout: 300000 }, async () => {
   const server = await serve()
   const d = mkdtempSync(join(tmpdir(), 'ev-live-'))
   const board = {
