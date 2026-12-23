@@ -290,7 +290,7 @@ export const register: Register = on => {
     const live = await readRuns($)
     const w = whoIs(live, e.agentId)
     if (!w) {
-      // a reproducer that handed back and was messaged for what its record lacked: its answer is recorded like its first
+      // a reproducer that handed back and answers again (a person can message it from the main session): its answer is recorded like its first
       for (const run of live) {
         const expert = run.returned?.find(x => x.agentId === e.agentId)
         if (expert && e.reason === 'answer') await recordConfirmation($, { run, role: expert.role, expert }, e)
@@ -332,10 +332,14 @@ export const register: Register = on => {
       // The last expert of a held run has reported. The harness does not reliably wake an
       // orchestrator whose turn already ended, so the held hand-back is delivered now, naming the
       // reports that arrived after it; a resume picks the run up from there.
+      // A reproducer's verdict is recorded first, so the hand-back does not call its defect unconfirmed; a check that takes long is not waited for.
+      const recording = e.reason === 'answer' ? recordConfirmation($, w, e) : undefined
+      if (after?.held !== undefined && after.experts.length === 0 && recording)
+        await Promise.race([recording.catch(() => undefined), new Promise<void>(done => void $.clock.after(20_000, () => done()))])
       if (after?.held !== undefined && after.experts.length === 0)
         await handBack($, after, `${after.held}\n\nNote: the experts still at work when this hand-back was written have since reported; read ${after.dir}/reports/ before resuming.`)
       await Promise.all([
-        ...(e.reason === 'answer' ? [reviewReturn($, w, e), recordReceipt($, w, e), recordConfirmation($, w, e), complianceReturn($, w, e).catch(() => undefined)] : []),
+        ...(e.reason === 'answer' ? [reviewReturn($, w, e), recordReceipt($, w, e), recording, complianceReturn($, w, e).catch(() => undefined)] : []),
         closeSelectorScope($, w, e),
         closeSessions($, w),
         recordFinished($, w, e),

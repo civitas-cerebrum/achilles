@@ -47,8 +47,8 @@ Off means the recorder is not run. Every return that would have cited the MP4 re
 `ACHILLES_EVIDENCE_VIDEO=off`), and the bundle's `summary.md` says the same under `## Evidence`. That is
 complete evidence. A defect whose record says `video: not-captured` with its reason is complete evidence too, within the limits
 of §"When there is no full flow to film". Otherwise, without the opt-out, a return with no MP4, a `.webm` only, or an MP4 that fails
-`--verify` is incomplete evidence: the orchestrator does not hand back `DONE` on it (it sends the expert
-back to record it, and returns `BLOCKED` naming the missing tool when the machine cannot record, for
+`--verify` is incomplete evidence: the orchestrator does not hand back `DONE` on it (it dispatches
+a fresh expert to record it, and returns `BLOCKED` naming the missing tool when the machine cannot record, for
 example without ffmpeg). `video: skipped` without an opt-out is the same gap.
 
 ## What a video is made of

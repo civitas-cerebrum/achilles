@@ -82,6 +82,10 @@ const ORIGIN_RESULTS: Record<string, string[]> = {
 export const MAX_DRIFT_DAYS = 30
 const DISPATCH_REPRODUCER = 'Dispatch an achilles-reproducer for it (verify-change step 7a, the defect-confirmation skill): its report ends with the defect-repro JSON block, which the adapter records under'
 
+/** The way back for a record that was refused or lacks something: the orchestrator has no tool to message a reproducer that handed back. */
+const COMPLETE_REF = `${CONFIRM_REF} §"When a record is refused or incomplete"`
+const freshBrief = (report?: string) => `Dispatch a fresh achilles-reproducer to complete it. Its brief names the defect id and what is missing, and takes over from the first report${report ? ` (${report})` : ''} what still holds: the steps word for word, the captures, the video with its watch record and the build proof by path, and the attempts so far (${COMPLETE_REF})`
+
 const VIDEO_REF = 'skills/evidence-capture/references/evidence-video.md'
 // The opt-out line as a brief may render it: plain, a list item (`-`, `*`, `1.`), a quote, the label in bold.
 const OPT_OUT_LINE = /^[ \t]*(?:>[ \t]*)?(?:[-*+][ \t]+|\d+[.)][ \t]+)?(?:\*\*|__)?evidence video:(?:\*\*|__)?[ \t]*(?:\*\*|__)?off(?![\w-])(?:\*\*|__)?[ \t]*(?:\((.*)\))?[ \t]*$/im
@@ -435,7 +439,7 @@ async function unconfirmedOfTicket($: EngineInterface, top: string, key: string)
 }
 
 const unconfirmedDeny = (key: string, left: { id: string; needs: string }[], bareId = false) =>
-  `achilles: ${key} has a suspected defect that is not confirmed and not ruled out:\n${left.map(d => `  - ${d.id}: unconfirmed, needs ${d.needs}`).join('\n')}\n${bareId ? 'This call moves the ticket by an id, which does not say where to. When that is not a done state, name it (targetStatus: { name: "<status>" }) and the call goes through. When it is: leave' : 'Leave'} the ticket where it is and hand back DONE_WITH_CONCERNS with these listed first when they lose data, money or access. Get what each one needs, or let the user close the ticket with it open, from the main session (${CONFIRM_REF} §"What the orchestrator does with the verdicts").`
+  `achilles: ${key} has a suspected defect that is not confirmed and not ruled out:\n${left.map(d => `  - ${d.id}: unconfirmed, needs ${d.needs}`).join('\n')}\n${bareId ? 'This call moves the ticket by an id, which does not say where to. When that is not a done state, name it (targetStatus: { name: "<status>" }) and the call goes through. When it is: leave' : 'Leave'} the ticket where it is and hand back DONE_WITH_CONCERNS with these listed first when they lose data, money or access. Get what each one needs. Dispatch a fresh reproducer to complete it, or let the user close the ticket with it open, from the main session (${CONFIRM_REF} §"What the orchestrator does with the verdicts").`
 
 /** What makes a sign-off report defects nobody confirmed: sentinels without a `bug` verdict, a defect-reporting comment with no confirmation at all. */
 async function unconfirmedForSignoff($: EngineInterface, top: string, key: string, surface: Surface): Promise<string[]> {
@@ -523,7 +527,7 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
   const unconfirmed = await unconfirmedForSignoff($, top, key, surface)
   const unplaced = unconfirmed.length > 0 ? [] : await crossPlatformForSignoff($, top, key, surface)
   if (unplaced.length > 0)
-    return { deny: `achilles: this sign-off reports defects of a product with other client platforms, and does not say where else they happen:\n${unplaced.map(s => `  - ${s}`).join('\n')}\nMessage the reproducer of each to check the other platforms' main builds (same claim and oracle, staging only, within the brief's budget) and return its cross-platform record: each other platform checked, not applicable with how that was checked, or not checked for a listed reason (${BASELINE_REF} §"Other platforms: where else it happens").` }
+    return { deny: `achilles: this sign-off reports defects of a product with other client platforms, and does not say where else they happen:\n${unplaced.map(s => `  - ${s}`).join('\n')}\nDispatch a fresh achilles-reproducer for each (${COMPLETE_REF}): it completes the record with a check of the other platforms' main builds (same claim and oracle, staging only, within the brief's budget), each other platform checked, not applicable with how that was checked, or not checked for a listed reason (${BASELINE_REF} §"Other platforms: where else it happens").` }
   if (unconfirmed.length > 0)
     return { deny: `achilles: this sign-off reports defects that no independent reproducer confirmed:\n${unconfirmed.map(s => `  - ${s}`).join('\n')}\n${DISPATCH_REPRODUCER} ${CONFIRMATIONS}/${key}/<defect-id>.json. Sign off once every defect has a recorded verdict; remove the sentinel of any defect whose verdict is not \`bug\` (${CONFIRM_REF}).` }
   // A suspected defect nobody could confirm is not a passed ticket: the user decides whether it is done with it open.
@@ -1151,7 +1155,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
     const held = vouched ? c.record : known ? undefined : await readJson<Record<string, unknown>>($, path)
     const { dispatches } = await attemptsOf($, top, id)
     const by = str((held?.recordedBy as { agentId?: unknown } | undefined)?.agentId) || 'an earlier record'
-    const history = held && !dispatches.some(d => d.by === by) ? [{ by, at: str(held.recordedAt), outcome: str(held.verdict), rows: rowsOf(held, slugOf(str(held.report)) ?? by) }, ...dispatches] : dispatches
+    const history = held && !dispatches.some(d => d.by === by) ? [{ by, report: str(held.report), at: str(held.recordedAt), outcome: str(held.verdict), rows: rowsOf(held, slugOf(str(held.report)) ?? by) }, ...dispatches] : dispatches
     return { history, held, vouched, heldBug: held?.verdict === 'bug' }
   }
   const addAttempts = async (id: string, ticket: string, block: Record<string, unknown>, outcome: string, history: Attempts['dispatches'], needs?: string[]): Promise<string> => {
@@ -1235,11 +1239,11 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
       })
     }
   }
-  if (incomplete.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect without saying where else it happens:\n- ${incomplete.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the same reproducer returns its cross-platform record (${BASELINE_REF} §"Other platforms: where else it happens").`)
-  if (unverified.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect on a merge-ref build whose parents could not be checked:\n- ${unverified.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the merge ref is checked or its parents are cited from CI metadata.`)
+  if (incomplete.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect without saying where else it happens:\n- ${incomplete.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until a complete record is returned (${BASELINE_REF} §"Other platforms: where else it happens"). ${freshBrief(w.expert.report)}.`)
+  if (unverified.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} confirmed a defect on a merge-ref build whose parents could not be checked:\n- ${unverified.join('\n- ')}\nThe confirmation is recorded; sign-off and filing are refused until the merge ref is checked or its parents are cited from CI metadata. ${freshBrief(w.expert.report)}.`)
   if (told.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId}'s return is recorded:\n- ${told.join('\n- ')}\n(${CONFIRM_REF} §"What the orchestrator does with the verdicts")`)
   if (blocks.length === 0) refused.push('its return carries no defect-repro JSON block (defect-id, verdict)')
-  if (refused.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} handed back a confirmation the adapter could not record:\n- ${refused.join('\n- ')}\n${kept.length > 0 ? `What was seen is kept, and the ticket is not moved to done until the record is complete: ${kept.join('; ')}.\n` : ''}The defect stays unconfirmed; message this reproducer with the gap quoted so it completes its report, and dispatch a fresh one only if that answer is still incomplete (${CONFIRM_REF}).`)
+  if (refused.length > 0) await note($, w.run.agentId, `the reproducer ${w.expert.agentId} handed back a confirmation the adapter could not record:\n- ${refused.join('\n- ')}\n${kept.length > 0 ? `What was seen is kept, and the ticket is not moved to done until the record is complete: ${kept.join('; ')}.\n` : ''}The defect stays unconfirmed until then. ${freshBrief(w.expert.report)}.`)
 }
 
 /** The issue type, labels and text a create call carries, for the defect-filing check. */

@@ -91,7 +91,7 @@ export type AchillesRun = {
   step?: string
   /** The experts that handed back, oldest first, the last few kept. */
   finished?: AchillesFinished[]
-  /** The reproducers that handed back: one messaged to complete its record is known by its agent id, and its answer is recorded. */
+  /** The reproducers that handed back: one that answers again is known by its agent id, and its answer is recorded. Nothing counts on it: a record is completed by a fresh dispatch. */
   returned?: AchillesExpert[]
   /** Criteria an expert's return showed the environment cannot reach (`Unreachable: <criterion>: <reason>`), until one is reached after all. */
   blocked?: { criterion: string; reason: string; by: string; at: number }[]

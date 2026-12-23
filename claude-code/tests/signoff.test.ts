@@ -1750,3 +1750,111 @@ test('what holds a ticket and what frees it: a proven not-a-bug, a state given b
   await reproduce($, h, orchestrator, { ...BLOCKED, 'defect-id': 'ABC-1-D4' }, 'c')
   expect(await byId()).toContain('ABC-1-D4: unconfirmed')
 })
+
+// The way back for a record that was refused or incomplete: a fresh reproducer. The orchestrator has no tool to message one that handed back.
+const COMPLETION = (slug: string, change = 'PR 1, its preview build') => `# Brief\n\nLoad the \`defect-confirmation\` skill. Complete the record of ABC-1-D1 (schemas/subagent-returns/defect-repro.schema.json).\n\nChange under test: ${change}.\n\nMissing: the captioned video. Earlier: 4 of 4 on the change build (.achilles/runs/x/reports/${slug}.md); captures .achilles/runs/x/repro/04.png.\n`
+
+test('a refused record is completed by a fresh reproducer: its attempts are added to the first ones, and the ticket is free', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await searched($, orchestrator)
+  bundle(h, 'abc-1-widget-toggle-20260812-150715')
+  const done = async () => (await $.tool.call(jira(orchestrator, { targetStatus: { name: 'Done' } }) as never)).deny
+  await reproduce($, h, orchestrator, WRONG_PATH, 'first')
+  // the note names a way the orchestrator has
+  const said = notes(session, orchestrator).at(-1)!
+  expect(said).toContain('Dispatch a fresh achilles-reproducer')
+  expect(said).toContain('.achilles/runs/x/reports/first.md')
+  expect(said).not.toMatch(/message (this|the same|the) reproducer/i)
+  expect(await done()).toContain('Dispatch a fresh reproducer')
+
+  h.write(`${ROOT}/.achilles/runs/x/briefs/second.md`, COMPLETION('first'))
+  // it copied the first one's attempts from its brief as well: they count once
+  const earlier = [{ source: 'first', report: './.achilles/runs/x/reports/first.md', build: 'change', attempts: 4, observed: 4 }]
+  const second = await reproduce($, h, orchestrator, { ...BUG, reproduction: { ...BUG.reproduction, attempts: 1, observed: 1, earlier }, baseline: { ...WEB_BASELINE, attempts: 1 } }, 'second')
+  const record = JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)!)
+  expect(record.recordedBy.agentId).toBe(second)
+  expect(record['attempts-total']).toContain('5 of 5 on the change build (4f2a9c1): first 4/4, second 1/1')
+  expect(await done()).toBeUndefined()
+  expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 blank' }) as never)).deny).toBeUndefined()
+})
+
+test('a fresh reproducer may cite the first one\'s video, watch record and captures by path', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const at = (n: string) => `${ROOT}/.achilles/runs/x/repro/${n}`
+  const steps = ['Open the document', 'Click Save', 'See the address in the birth-month blank']
+  h.write(at('D1.mp4'), 'mp4')
+  h.write(at('D1.json'), JSON.stringify({ steps: [['Open the document', 'goto'], ['Click Save', 'click'], ['The address is in the birth-month blank', 'expect']].map(([caption, action], i) => ({ n: i + 1, caption, action, atMs: i * 3000 })), video: {}, closing: { expected: 'e', actual: 'the address in the birth-month blank', verdict: 'reproduced' } }))
+  const frames = steps.map((_, i) => ({ n: i + 1, atMs: 1000 * i, frameAtMs: 1000 * i, frame: at(`D1.watch/reproducer/0${i + 1}.png`), kind: 'step' }))
+  for (const f of frames) h.write(f.frame, 'png')
+  h.write(at('D1.watch-reproducer.json'), JSON.stringify({ video: at('D1.mp4'), videoSha256: 'a'.repeat(64), by: 'reproducer', size: { durationMs: 60000 }, frames, reproduction: steps.map((step, i) => ({ step, frame: i + 1, seen: true, note: `frame ${i + 1} shows this step` })) }))
+  const filmed = { ...BUG, steps, video: '.achilles/runs/x/repro/D1.mp4' }
+  await reproduce($, h, orchestrator, { ...filmed, 'failing-party': undefined }, 'first')
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(false)
+  await reproduce($, h, orchestrator, { ...filmed, reproduction: { ...BUG.reproduction, attempts: 1, observed: 1 }, baseline: { ...WEB_BASELINE, attempts: 1 } }, 'second')
+  expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)!).video).toBe('.achilles/runs/x/repro/D1.mp4')
+})
+
+test('a bug recorded without where else it happens, or with a merge ref nobody could check, is completed by a fresh reproducer too', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await searched($, orchestrator)
+  h.write(`${ROOT}/.achilles/runs/x/repro/main-01.png`, 'png')
+  h.write(`${ROOT}/tests/w.spec.ts`, "test('TC-2 · [SENTINEL ABC-1-D1] blank @known-defect', () => {})")
+  const total = () => JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)!)['attempts-total']
+  const signoff = async () => (await $.tool.call(tracker(orchestrator, 'Done') as never)).deny
+  const way = (text: string) => {
+    expect(text).toContain('Dispatch a fresh')
+    expect(text).not.toMatch(/message (this|the same|the) reproducer|the same reproducer returns/i)
+  }
+  await reproduce($, h, orchestrator, { ...BUG, 'cross-platform': undefined }, 'a')
+  way(notes(session, orchestrator).find(n => n.includes('without saying where else it happens'))!)
+  way((await signoff())!)
+  await reproduce($, h, orchestrator, { ...BUG, reproduction: { ...BUG.reproduction, attempts: 1, observed: 1 }, baseline: { ...WEB_BASELINE, attempts: 1 } }, 'b')
+  expect(total()).toContain('5 of 5 on the change build')
+  expect(await signoff()).toBeUndefined()
+
+  // the merge ref: out of reach for the first, cited from CI by the fresh one
+  const mr = (elsewhere?: string) => ({ ...WEB_RECORD, 'defect-id': 'ABC-1-D2', baseline: { ...WEB_RECORD.baseline, 'change-build': { ...FEATURE_BUILD, 'merge-ref-verified': { command: `git rev-list --parents -n1 ${MERGE_REF}`, exit: 128, reason: 'no network', ...(elsewhere ? { elsewhere } : {}) } } } })
+  for (const slug of ['c', 'd']) h.write(`${ROOT}/.achilles/runs/x/briefs/${slug}.md`, '# Brief\n\nLoad the `defect-confirmation` skill.\n\nChange under test: PR 77.\n')
+  await reproduce($, h, orchestrator, mr(), 'c')
+  way(notes(session, orchestrator).find(n => n.includes('whose parents could not be checked'))!)
+  const filing = async () => (await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D2 misnamed' }) as never)).deny
+  expect(await filing()).toContain('could not be checked here')
+  await reproduce($, h, orchestrator, mr(`HEAD is now at ${MERGE_REF} Merge ${PR_HEAD} into ${MERGE_BASE}`), 'd')
+  expect(await filing()).toBeUndefined()
+})
+
+test('a hand-back waits for the fresh reproducer, and is delivered with its record in place', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await reproduce($, h, orchestrator, WRONG_PATH, 'first')
+  h.write(`${ROOT}/.achilles/runs/x/briefs/second.md`, COMPLETION('first'))
+  const second = await spawnExpert($, h, 'reproducer', orchestrator, 'Read `.achilles/runs/x/briefs/second.md` first; write your report to `.achilles/runs/x/reports/second.md`.')
+  const before = h.prompts.length
+  await $.turn.complete(ended(orchestrator, 'DONE_WITH_CONCERNS\nDefect ABC-1-D1: its record is being completed.'))
+  expect(h.prompts.length).toBe(before)
+  h.write(`${ROOT}/.achilles/runs/x/reports/second.md`, `\`\`\`json\n${JSON.stringify(BUG)}\n\`\`\`\n`)
+  await $.turn.complete(ended(second, 'DONE\nSee the report.'))
+  expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)!).verdict).toBe('bug')
+  expect(h.prompts.length).toBe(before + 1)
+  expect(h.prompts.at(-1)).not.toContain('Unconfirmed defects: ABC-1-D1')
+})
+
+test('a run that ends with a refused record leaves the way open: a later run\'s reproducer completes it', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await reproduce($, h, orchestrator, WRONG_PATH, 'first')
+  await $.turn.complete(ended(orchestrator, 'DONE_WITH_CONCERNS\nDefect ABC-1-D1: unconfirmed, needs its video.'))
+  expect(h.prompts.at(-1)).toContain('Unconfirmed defects: ABC-1-D1')
+  const next = await startRun($, h)
+  expect((await $.tool.call(jira(next, { targetStatus: { name: 'Done' } }) as never)).deny).toContain('ABC-1-D1: unconfirmed')
+  await reproduce($, h, next, BUG, 'second')
+  expect((await $.tool.call(jira(next, { targetStatus: { name: 'Done' } }) as never)).deny).toBeUndefined()
+})

@@ -69,7 +69,7 @@ export async function dispatchAdvice($: EngineInterface, e: AgentSpawnInput, rol
   // A reproducer's verdict is recorded by its defect id and its defect-repro block; a brief that names neither buys a verdict nobody can use.
   if (role === 'reproducer' && briefText !== undefined) {
     const missing = [/\b[A-Z][A-Z0-9]+-\d+-D\d+\b/.test(text) ? '' : 'a defect id (<TICKET>-D<n>)', named === 'defect-repro' ? '' : 'the return schema defect-repro.schema.json'].filter(Boolean)
-    if (missing.length > 0) notes.push(`the reproducer brief ${fields.brief} lacks ${missing.join(' and ')}; without them its verdict is not recorded as the defect's confirmation and the reproduction is paid for twice. Message the reproducer with what is missing before it reports (skills/achilles-orchestrator/references/verify-change/phase-7a-defect-confirmation.md).`)
+    if (missing.length > 0) notes.push(`the reproducer brief ${fields.brief} lacks ${missing.join(' and ')}; without them its verdict is not recorded as the defect's confirmation and the reproduction is paid for twice. Add it to the brief file now, in case the reproducer has not read it yet, and name both in every reproducer brief (skills/achilles-orchestrator/references/verify-change/phase-7a-defect-confirmation.md).`)
   }
 
   // Concurrency: one author on shared fixtures at a time.
