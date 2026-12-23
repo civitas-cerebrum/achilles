@@ -57,6 +57,7 @@ export async function writeRuns($: EngineInterface, change: (runs: AchillesRun[]
   const judge = runs.find(r => (r.judge?.consecutive ?? 0) > 0)
   const extra = [
     ...runs.map(stageLine).filter(Boolean),
+    ...runs.map(r => (r.blocked?.length ? `blocked: ${r.blocked.map(b => b.criterion).join(', ')}` : '')),
     judge ? `judge loop open ${judge.judge!.consecutive}/3` : '',
     runs.some(r => r.selector) ? `selector ${runs.map(r => r.selector).filter(Boolean).map(s => `${s!.scope} ${s!.steps.length}/8`).join(', ')}` : '',
   ].filter(Boolean)

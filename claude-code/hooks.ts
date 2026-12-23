@@ -14,7 +14,7 @@ import { closeSessions, registerReporting } from './hooks/reporting'
 import { registerReturnTracking, reviewReturn } from './hooks/returns'
 import { closeSelectorScope, registerSelector } from './hooks/selector'
 import { recordConfirmation, recordReceipt, registerSignoff, videoOptOut } from './hooks/signoff'
-import { ORCHESTRATOR, checkoutRoot, editRun, exists, expertLabel, isDisabled, isExpert, note, readRuns, roleOf, setDisabled, under, whoIs, writeRuns } from './hooks/context'
+import { ORCHESTRATOR, checkoutRoot, editRun, exists, expertLabel, isDisabled, isExpert, note, readJson, readRuns, roleOf, setDisabled, under, whoIs, writeRuns } from './hooks/context'
 
 const CONTRACT_REF = 'skills/achilles-orchestrator/references/controller-contract.md'
 
@@ -110,6 +110,12 @@ async function registerAgents($: EngineInterface) {
 // A resumed run keeps its id and directory: the orchestrator reads its resume.json first.
 const RUN_ID = /^[A-Za-z0-9][\w-]{0,63}$/
 
+/** The criteria a resumed run already showed unreachable, from the progress file its last segment left. */
+async function blockedBefore($: EngineInterface, id: string): Promise<NonNullable<AchillesRun['blocked']>> {
+  const held = await readJson<{ blocked?: { criterion: string; reason: string; by: string; at: string }[] }>($, `${await $.session.cwd()}/.achilles/runs/${id}/progress.json`)
+  return (Array.isArray(held?.blocked) ? held!.blocked! : []).map(b => ({ ...b, at: Date.parse(b.at) || 0 }))
+}
+
 async function delegate($: EngineInterface, task: string, context?: string, fromAgent?: string, resume?: string): Promise<string> {
   if (task.trim() === '' && !resume) return 'NEEDS_CONTEXT\nNo task was given.'
   const runs = await readRuns($)
@@ -128,7 +134,7 @@ async function delegate($: EngineInterface, task: string, context?: string, from
   }
   const id = resume ?? `qa-${(await $.clock.now()).toString(36)}`
   const optOut = videoOptOut(`${task}\n${context ?? ''}`)
-  const run: AchillesRun = { id, task: task.trim() === '' ? `resume run ${id}` : task, dir: `.achilles/runs/${id}`, experts: [], startedAt: await $.clock.now(), ...(optOut ? { videoOptOut: optOut } : {}) }
+  const run: AchillesRun = { id, task: task.trim() === '' ? `resume run ${id}` : task, dir: `.achilles/runs/${id}`, experts: [], startedAt: await $.clock.now(), ...(optOut ? { videoOptOut: optOut } : {}), ...(resume ? { blocked: await blockedBefore($, id) } : {}) }
   await writeRuns($, runs => [...runs, run])
   const lead = resume ? `Resume run ${id}: read ${run.dir}/resume.json before anything else and continue from where it stopped, in the same state directory.\n` : ''
   const prompt = `[achilles run=${id}]\n${lead}Run ${id}. State directory: ${run.dir}/ (briefs/<slug>.md, reports/<slug>.md, resume.json).\n\nTask: ${run.task}${context ? `\n\nContext:\n${context}` : ''}`
@@ -194,7 +200,8 @@ async function recordedDefects($: EngineInterface, run: AchillesRun, body: strin
 }
 
 async function handBack($: EngineInterface, run: AchillesRun, body: string) {
-  const warn = unconfirmedDefectsLine(run, body, await recordedDefects($, run, body))
+  const blocked = run.blocked?.length ? `Blocked, not passed: ${run.blocked.map(b => `${b.criterion}: ${b.reason}`).join('; ')}.` : ''
+  const warn = [unconfirmedDefectsLine(run, body, await recordedDefects($, run, body)), blocked].filter(Boolean).join('\n')
   await closeProgress($, run, body.split('\n').find(l => l.trim() !== '')?.trim().split(/\s/)[0] ?? 'ended')
   await writeRuns($, runs => runs.filter(r => r.id !== run.id))
   await rememberHandback($, run.id, run.task, body)
@@ -280,8 +287,16 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     if (isDisabled()) return next(e)
-    const w = whoIs(await readRuns($), e.agentId)
-    if (!w) return next(e)
+    const live = await readRuns($)
+    const w = whoIs(live, e.agentId)
+    if (!w) {
+      // a reproducer that handed back and was messaged for what its record lacked: its answer is recorded like its first
+      for (const run of live) {
+        const expert = run.returned?.find(x => x.agentId === e.agentId)
+        if (expert && e.reason === 'answer') await recordConfirmation($, { run, role: expert.role, expert }, e)
+      }
+      return next(e)
+    }
     if (w.role === 'orchestrator') {
       if (e.reason === 'answer') {
         const first = e.answer.split('\n').find(l => l.trim() !== '')?.trim() ?? ''
@@ -312,7 +327,7 @@ export const register: Register = on => {
       if (interim && !(w.expert?.report && (await exists($, under(await $.session.cwd(), w.expert.report))))) return next(e)
       // An expert's end: it leaves the run first, so a slow guard below can never keep it
       // counted; then the guards read its hand-back side by side, inside one budget.
-      const runs = await editRun($, w.run.id, r => ({ ...r, experts: r.experts.filter(x => x.agentId !== e.agentId) }))
+      const runs = await editRun($, w.run.id, r => ({ ...r, experts: r.experts.filter(x => x.agentId !== e.agentId), ...(w.expert?.role === 'reproducer' ? { returned: [...(r.returned ?? []).filter(x => x.agentId !== e.agentId), w.expert] } : {}) }))
       const after = runs.find(r => r.id === w.run.id)
       // The last expert of a held run has reported. The harness does not reliably wake an
       // orchestrator whose turn already ended, so the held hand-back is delivered now, naming the

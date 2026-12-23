@@ -8,6 +8,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { blockAbove } from './waivers.mjs';
+import { staleVerdict } from '../defect-record.mjs';
 
 const POINTER = /^\s*\/\/\s*defect:\s*(\S+)/;
 const TRACKER = /^[A-Z][A-Z0-9_]*-\d+$/;
@@ -61,6 +62,15 @@ export function resolveRef(root, ref) {
   if (!abs.startsWith(path.resolve(root)) || !existsSync(abs) || !statSync(abs).isFile()) return { ok: false, kind: 'path', key: ref, problem: `${p} does not exist in the repository` };
   if (anchor === undefined || anchor === '') return { ok: true, kind: 'path', key: p };
   return anchorsOf(abs).has(anchor) ? { ok: true, kind: 'path', key: anchor } : { ok: false, kind: 'path', key: anchor, problem: `${p} has no heading or <a id> for #${anchor}` };
+}
+
+/** Why a defect id no longer names a defect: its recorded verdict was withdrawn (not-a-bug, spec-ambiguity). Undefined otherwise. */
+export function withdrawn(root, id) {
+  if (!DEFECT_ID.test(id)) return undefined;
+  let record;
+  try { record = JSON.parse(readFileSync(path.join(root, CONFIRMATIONS, DEFECT_ID.exec(id)[1], `${id}.json`), 'utf8')); } catch { return undefined; }
+  const v = staleVerdict(record);
+  return v && `${id} is recorded as ${v}, so this test waits for a failure nobody calls a defect: remove it, or keep it as an ordinary test (no test.fail, no @known-defect)`;
 }
 
 /** True when a resolved ref names register key `key` (`L3` ↔ `#l3`, `#l3-…`; a tracker key or defect id equal to it). */

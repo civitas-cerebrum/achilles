@@ -1,0 +1,26 @@
+{
+  "title": "ABC-1 web: order page says Paid by PayPal for an unpaid order (staging)",
+  "steps": [
+    {
+      "caption": "Step 1: Open /orders/<id> (PayPal cancelled, never paid): \"Thanks for your order\"",
+      "atMs": 0
+    },
+    {
+      "caption": "Step 2: Payment summary on the same page: \"Paid by PayPal\"",
+      "atMs": 9415
+    },
+    {
+      "caption": "Step 3: My account > Orders: this order is not listed",
+      "atMs": 18709
+    },
+    {
+      "caption": "Step 4: Order API now: status AwaitingPayment, no payment status",
+      "atMs": 36501
+    }
+  ],
+  "closing": {
+    "expected": "An order whose PayPal payment was cancelled (AwaitingPayment) is not shown as paid",
+    "actual": "Verdict bug. \"Thanks for your order\" + \"Paid by PayPal\" in 6/6 fresh sessions; order API: AwaitingPayment",
+    "verdict": "reproduced"
+  }
+}

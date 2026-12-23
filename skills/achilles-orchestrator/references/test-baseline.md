@@ -703,7 +703,7 @@ test('CHK-03 · cancelling the payment modal returns to checkout without an orde
 Every `@known-defect` test and every `test.fail` sentinel names its defect record in its own pointer, and the pointer resolves.
 
 - **Source** W, R · **Kind** mechanical and judgment · **Severity** blocking · **Applies to** spec
-- **Detection**: the pointer grammar of [Defect pointers and sentinels](#defect-pointers-and-sentinels), per test. A pointer at the top of the file, "see the README" or a finding id in free text is not the grammar.
+- **Detection**: the pointer grammar of [Defect pointers and sentinels](#defect-pointers-and-sentinels), per test. A pointer at the top of the file, "see the README" or a finding id in free text is not the grammar. A defect id whose recorded verdict was withdrawn (`not-a-bug`, `spec-ambiguity`) is stale: remove the test, or keep it as an ordinary one.
 - **Judgment**: "Does the test assert the correct behaviour, not the bug? Is the failing assertion the defect's own assertion?"
 
 ```ts

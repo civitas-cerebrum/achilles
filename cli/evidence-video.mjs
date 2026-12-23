@@ -3,7 +3,8 @@
 // reproduction video a developer with no context can watch.
 //
 //   npx --no-install achilles-video tests/e2e/evidence/ABC-1-D1.video.json
-//   npx --no-install achilles-video <storyboard.json> --check      validate only, no browser
+//   npx --no-install achilles-video <storyboard.json> --check [--steps <record.json>]   validate only, no browser (exit 1: valid, but its
+//                                                                  steps show only the end state, not the full flow)
 //   npx --no-install achilles-video <storyboard.json> --headed     watch it while it records
 //   npx --no-install achilles-video <storyboard.json> --force      replace an earlier recording of the same name
 //   npx --no-install achilles-video --verify <file.mp4> [--phone]  check an evidence MP4: H.264, at least HD, decodes
@@ -26,7 +27,8 @@
 // step and fails the recording when it throws.
 //
 // WHAT IT NEVER DOES. Log in on camera (auth runs in a separate, unrecorded context or comes from a
-// storage state), show or keep a ${env:NAME} value (masked in captions, captures and the manifest),
+// storage state), show or keep a ${env:NAME} value (masked in captions, captures and the manifest,
+// and drawn as dots in the field it is typed into),
 // or keep request and response headers.
 //
 // OUTPUTS (in `out`, default the storyboard's directory): <name>.mp4 (H.264, the file that is
@@ -51,6 +53,7 @@ import { createRequire } from 'node:module';
 import Ajv from 'ajv/dist/2020.js';
 import { actualColour, EXPECTED_COLOUR, storyboardVerdict, verdictLine } from './lib/verdict.mjs';
 import { subtitleTrackProblem } from './lib/burned.mjs';
+import { flowProblem, readSteps, storyboardFlowSteps } from './lib/full-flow.mjs';
 
 const require = createRequire(import.meta.url);
 const SCHEMA = join(dirname(fileURLToPath(import.meta.url)), '..', 'schemas', 'evidence-video.schema.json');
@@ -58,7 +61,7 @@ const VERBS = ['goto', 'click', 'fill', 'press', 'select', 'check', 'uncheck', '
 const DEFAULTS = { actionMs: 400, captionMs: 2000, wordMs: 400, settleMs: 1200, evidenceMs: 5000, closingMs: 4000, timeoutMs: 30000, waitMs: 180000 };
 const CAP_CSS = 'position:fixed;left:50%;transform:translateX(-50%);bottom:24px;z-index:2147483647;max-width:1100px;background:rgba(17,24,39,.93);color:#fff;font:600 20px/1.35 -apple-system,Segoe UI,Arial,sans-serif;padding:14px 22px;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.35);pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;text-align:center';
 
-const HELP = `achilles-video <storyboard.json> [--check] [--headed] [--force]
+const HELP = `achilles-video <storyboard.json> [--check [--steps <record.json>]] [--headed] [--force]
 achilles-video --verify <file.mp4> [--phone]
 achilles-video --policy
 
@@ -293,7 +296,12 @@ async function act(page, a, ctx) {
   const L = target => locate(page, target, ctx.repo, ctx.sub);
   if (a.goto !== undefined) return page.goto(new URL(ctx.sub(a.goto), ctx.baseURL).toString(), { timeout: t });
   if (a.click) return L(a.click).click({ timeout: t });
-  if (a.fill) return L(a.fill.target).fill(ctx.sub(a.fill.value), { timeout: t });
+  if (a.fill) {
+    const field = L(a.fill.target);
+    // a value from the environment (an account's email, a card number) is drawn as dots, so the picture does not show it
+    if (/\$\{env:/.test(a.fill.value)) await field.evaluate((el) => el.style?.setProperty('-webkit-text-security', 'disc', 'important'), undefined, { timeout: t });
+    return field.fill(ctx.sub(a.fill.value), { timeout: t });
+  }
   if (a.press) return a.press.target ? L(a.press.target).press(a.press.key, { timeout: t }) : page.keyboard.press(a.press.key);
   if (a.select) return L(a.select.target).selectOption(ctx.sub(a.select.value), { timeout: t });
   if (a.check) return L(a.check).check({ timeout: t });
@@ -548,7 +556,7 @@ if (isMain) {
     process.stdout.write(`${JSON.stringify(v, null, 2)}\n`);
     process.exit(v.problems.length === 0 ? 0 : 1);
   }
-  const file = args.find(a => !a.startsWith('--'));
+  const file = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--steps');
   if (!file) fail(`no storyboard given\n\n${HELP}`);
   if (!existsSync(file)) fail(`${file} does not exist`);
   let board;
@@ -556,6 +564,11 @@ if (isMain) {
   if (args.includes('--check')) {
     const errors = checkStoryboard(board);
     if (errors.length > 0) fail(`${file} does not validate:\n${errors.map(e => `  - ${e}`).join('\n')}`);
+    // valid, but evidence only when its steps show the full flow, not only the end state (lib/full-flow.mjs)
+    let steps;
+    try { steps = args.includes('--steps') ? readSteps(args[args.indexOf('--steps') + 1], (f) => readFileSync(f, 'utf8')) : undefined; } catch (e) { fail(e.message); }
+    const flow = flowProblem(storyboardFlowSteps(board), steps, board.closing);
+    if (flow) fail(`${file}: valid storyboard, ${board.steps.length} steps, but not evidence:\n  - ${flow}`, 1);
     process.stdout.write(`${file}: valid storyboard, ${board.steps.length} steps\n`);
     process.exit(0);
   }
@@ -565,6 +578,8 @@ if (isMain) {
     const m = r.manifest;
     const failedStep = m.steps.find(s => s.error);
     process.stdout.write(`${m.status === 'ok' ? 'recorded' : `recorded, stopped at step ${failedStep?.n}: ${failedStep?.error}`}\n  ${m.video.mp4?.file ? `${m.video.mp4.file} (${m.video.mp4.codec ?? '?'} ${m.video.mp4.width ?? '?'}x${m.video.mp4.height ?? '?'}, ${m.video.mp4.durationS ?? '?'} s, decoded: ${m.video.mp4.decoded})` : 'no MP4'}${(m.video.mp4?.problems ?? []).length ? `\n  MP4 problems: ${m.video.mp4.problems.join('; ')}` : ''}\n  ${m.video.webm?.file} (decoded: ${m.video.webm?.decoded})\n  expectations: ${m.expectations.map(e => `${e.held ? 'held' : 'FAILED'} (step ${e.step})`).join(', ') || 'none'}\n  manifest: ${join(dirname(m.video.webm?.file ?? '.'), `${m.name}.json`)}\n`);
+    const flow = flowProblem(storyboardFlowSteps(board));
+    if (flow) process.stderr.write(`warning: not evidence: ${flow}\n`);
     process.exit(r.code);
   }, e => fail(String(e?.stack ?? e)));
 }

@@ -20,8 +20,9 @@ Every evidence verdict carries a captioned MP4. It is part of the evidence, not 
 
 - **every confirmed defect** (`bug`), whatever its surface: the reproducer records its reproduction
   ([`../../defect-confirmation/SKILL.md`](../../defect-confirmation/SKILL.md)). A defect that never
-  reaches the screen (an API, backend or data defect) is shown through the evidence page: the request
-  and the response, the stored record, the log line, with the decisive value highlighted;
+  reaches the screen (an API, backend or data defect) is shown through the evidence page, after the flow that
+  triggers it (§"The full flow, from a clean start"): the request and the response, the stored record, the log
+  line, with the decisive value highlighted;
 - **every evidence run**, passed, fixed or failed: the bundle's `video.mp4`
   ([`bundle-and-summary.md`](bundle-and-summary.md)), with `kind: verification` for a pass or a fix;
 - a "show me" run whose reader wants to watch the flow.
@@ -44,7 +45,8 @@ where screenshots are enough. There are two ways, and either one is enough:
 Off means the recorder is not run. Every return that would have cited the MP4 records instead
 `video: skipped` and `video-skipped: "opted out: <reason>"` (the reason from the brief line, or
 `ACHILLES_EVIDENCE_VIDEO=off`), and the bundle's `summary.md` says the same under `## Evidence`. That is
-complete evidence. Without the opt-out, a return with no MP4, a `.webm` only, or an MP4 that fails
+complete evidence. A defect whose record says `video: not-captured` with its reason is complete evidence too, within the limits
+of §"When there is no full flow to film". Otherwise, without the opt-out, a return with no MP4, a `.webm` only, or an MP4 that fails
 `--verify` is incomplete evidence: the orchestrator does not hand back `DONE` on it (it sends the expert
 back to record it, and returns `BLOCKED` naming the missing tool when the machine cannot record, for
 example without ffmpeg). `video: skipped` without an opt-out is the same gap.
@@ -59,7 +61,8 @@ example without ffmpeg). `video: skipped` without an opt-out is the same gap.
    names flashes by. The player numbers
    captions that do not start with "Step".
 3. **An off-camera login.** `auth.steps` run in a separate browser context that is never recorded, or
-   `auth.storageState` names a state file. No credential, email or token is ever on screen.
+   `auth.storageState` names a state file. No credential, email or token is ever on screen, the sign-in inside a flow
+   included (§"Private data on camera").
 4. **An evidence page.** Proof that is not on the screen, shown in the same recording: a downloaded
    `.docx` read as paragraphs (`match` keeps the relevant ones), an API response or request (`capture`
    plus a `pick` path), or plain text. `highlight` marks the decisive text, and the page scrolls to it.
@@ -103,6 +106,114 @@ spec (an `adb shell screenrecord` capture, a `playwright-cli` video).
   `achilles-caption` before it is cited: a captions file with its steps' start times and a `closing` with the
   verdict the run recorded (§"Device recordings"). An MP4 with no manifest beside it (`<name>.json` from
   achilles-video, `<base>.captions.json` from achilles-caption) has no checkable verdict and is refused as evidence.
+
+## The full flow, from a clean start
+
+An evidence video shows every step of the flow it demonstrates, as written (a defect's `steps`, a scenario's steps),
+from a clean start to the outcome. For a defect, that is the full reproduction, ending on the wrong result; for a pass,
+the full successful flow, ending on the expected result. A video that shows only the end state of a flow that acts, or
+only data or an API response proving it, is refused. A reproduction video that opened an existing unpaid order's page
+and showed "Paid by PayPal" was rejected: the video had to show checkout, then PayPal, then cancel, then the order page
+claiming "Paid by PayPal" (owner review, 2026-12-19). The rule applies to web and device videos alike.
+
+- **A clean start.** The first step is where a user starts the flow: the app launched or the site's entry point
+  opened, signed in as needed. The login stays off camera (`auth`, or the device fixture's setup), so the first
+  screen after it is the start. A sign-in that opens the steps (the account under test) is optional on camera
+  everywhere: the video, the watch record and sign-off. A sign-in inside the flow ("Sign in to the PayPal sandbox",
+  after checkout) is a step like any other, filmed under §"Private data on camera". Data set up before the recording,
+  through the API or a fixture, is part of a clean start as long as it is not one of the listed steps: for "a manager
+  approves a leave request" the request may already exist; when the steps list making it, the video shows it.
+- **Every step, then the outcome.** Every step of the reproduction or the scenario appears in order, one caption each
+  (§"The quality bar"), and the last steps show the result. A page a user reaches by acting (an order page after
+  checkout) is reached by those actions, never by a deep link. A flow a user really starts from a link (a password-reset
+  mail, an invitation) starts there: opening the link is its first step, and its token stays out of the caption. A page a user reaches by navigating is reached that way:
+  where the steps say to click through, the video clicks through. An evidence page or an API capture adds proof after
+  the flow; it never replaces it.
+- **A static-page defect** (a typo, a broken layout, a missing label) is fully reproduced by navigating to the page
+  from a clean start as a user does, then looking: its steps are navigation and looking, and so is its video.
+- **An API defect** sent by a UI flow is shown through that flow, then the request and response on the evidence page.
+  An API flow video (`achilles-flow`) is its own flow: its calls, from the first, are its steps. A defect of an API with
+  no screen takes that route: a script whose calls are `steps.api*` with a `verifyApi*` check on the wrong value, run
+  once, then `npx --no-install achilles-flow <its transcript> --video`. Cite its `flow.mp4`, whose card says ✗ FAILED,
+  and watch it like any other. A storyboard cannot show such a step: nothing on a screen acts.
+- **Length.** As long as the flow, no longer: about three minutes at most reads well. Shorten a longer one by its start
+  (set up what the steps do not list), never by leaving out a step. A file too large for the tracker is linked where the
+  reader can open it ([`../../achilles-orchestrator/references/outbound-text.md`](../../achilles-orchestrator/references/outbound-text.md)),
+  not encoded again: the watch record holds the hash of the file that was watched.
+
+### Private data on camera
+
+The picture is not masked by itself: what the app shows, the video shows, and the file goes to a ticket.
+
+- **Made-up people only.** Film with test accounts, and with invented names, addresses and card numbers (the payment
+  provider's own test cards), never a real person's.
+- **A sign-in in the middle of a flow** uses a sandbox account whose email and password come from the environment:
+  write them as `${env:NAME}`. The player draws such a field as dots while it still sends the value. Open the frame
+  after it as well: a page that greets the account by its email shows it, so use an account whose address is made up.
+- **A device recording draws no dots.** Use an account whose address and name are made up; the password field hides its
+  own text. Hide the keyboard's suggestions, which can show an earlier entry.
+- **Nothing made up can be used** (the defect needs a real person's record): do not film it. Return
+  `video: not-captured`, `not-captured-because: private-data`, and name the kind of data, not the data.
+
+### When there is no full flow to film
+
+`video: not-captured` keeps a confirmed defect that cannot be filmed. It is never a way past a refused video: a video the
+check refuses is recorded again. It is accepted in three cases, and `video-not-captured` says what happened:
+
+- **It shows now and then** (a crash seen once in twenty tries): try to film it, count every recorded attempt in
+  `attempts`, and return `not-captured` when none shows it. The counts say so: `observed` is lower than `attempts`.
+- **Its starting state is gone** (a trial that has expired, a month that is closed, an invitation that works once), and
+  no new account, month or invitation can bring it back: `not-captured-because: state-gone`, naming the state. First try
+  to make the state again. When only its start is gone and the wrong result is still on screen, add a screenshot of it to
+  `evidence`; a video that starts there is not the full flow and is not cited.
+- **Private data**, as above: `not-captured-because: private-data`.
+
+A defect that showed on every attempt and names neither of the last two is not recorded until it is filmed.
+
+What checks it, from the steps each tool records.
+
+- **What acts.** A step acts only when it says an explicit action: a storyboard's `click`, `fill`, `press`, `select`,
+  `check`, `uncheck`, `upload` or `download` (a `goto` only for a step that reloads, goes back or leaves the page), or a caption or reproduction step with a clause that starts with an
+  acting verb ("click", "tap", "choose", "pick", "add", "submit", "cancel", "close", "press back", ...). Everything else
+  observes: opening a page, looking, and describing what is on screen ('Payment summary on the same page: "Paid by
+  PayPal"'), a result that starts with a control's name included ("Save button stays enabled", "Search results are
+  empty"). A step whose actions repeat its caption is one step, and it acts when any of them does.
+- **Against the reproduction's steps** (the sign-off hook, from the defect's `steps`; any tool given
+  `--steps <record.json>`, a JSON array of the steps or an object with `steps`): each step (an opening sign-in
+  aside) is matched, in order and one to one, by the next video step about the same thing (they share a word of what
+  the step is about: "basket", "checkout", "PayPal", "cancel") that acts where the step acts. One caption naming every
+  action shows only the first. The outcome, the last step, is matched only by a step naming what the defect is about:
+  two of the outcome step's words that the defect's `actual` also says ("Paid", "PayPal"), never a generic word
+  ("order", "app", "screen", "total"). It may be the caption of the action just before it ("Tap Agree and Pay: PayPal
+  says Something went wrong"). The unmatched steps are named. The actions the reproduction lists before it first shows
+  the outcome come before the video first shows it; a reproduction tried twice (act, outcome, act again, outcome
+  again) is shown attempt by attempt. So a video padded with more captions of the result, one that shows the result
+  first, or one that clicks its way to the result page through other controls, is refused.
+- **The outcome on camera.** A video whose last caption or closing card says the outcome is not on camera ("the return
+  to Checkout is not on camera", "the recording cuts to the home screen") is refused, a pass video as much as a
+  defect's. "The clock-out time is not recorded" is about the product and is fine.
+- **Without the steps** only the video itself is judged: a storyboard whose action ends it, with no step after it
+  showing the outcome, is refused, unless the run stopped on that action.
+
+Where: `achilles-video --check [--steps <record.json>]` exits 1 (a recording warns); `achilles-caption` fails its
+`fullFlow` check (and `--check`); `achilles-watch --check` refuses the video. The sign-off hook does not record a defect
+confirmation whose video fails, or that has no reproducer watch record mapping every reproduction step to a frame
+(`achilles-watch <video> --by reproducer --steps <record.json>`: §"Watching a video"), and notes a bundle's evidence
+video that fails.
+
+The watch record is the real gate; the text matching is a safety net. Sign-off takes only a record achilles-watch
+wrote for this video: by the reproducer, naming this video by its path, with the cited video's own hash (a copy of another video under its name is refused), its frames inside the video's length and their
+pictures on disk, and passing `achilles-watch --check` (the video unchanged since, a note of its own on every frame, the
+flow judged again by the rule as it is now). A file written by hand, marking every step "seen", is refused. What the
+frames show is still the reproducer's word: the reviewer watches them.
+
+What no tool can check from the words: clicks on the result page whose captions echo the reproduction's words ("click
+the payment method row: PayPal", "click the Order and pay help icon") match its actions. Only the watch record catches
+them: the frame named for "choose PayPal at checkout" shows the order page, not checkout. Nor that the record's steps
+are the defect's steps. A record reworded as navigation only ("open
+the shop", "go to checkout with PayPal", "open PayPal", ...) is matched by navigation captions. The reviewer
+(`probe-visual`) compares the record's steps with the ticket or the claim, word for word where it acts, and finds the
+video wanting when the record has dropped or softened an action.
 
 ## The quality bar
 
@@ -193,7 +304,8 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
   `everyStepReadable` (every step on screen for its reading time, 400 ms plus 400 ms a word, at least 2 s, as a
   storyboard holds its captions; footage is never slowed after the fact, so the test holds each step while
   recording: `await caption(…)`, platform-steps.md §"Captioned recording"), `verdictShown` (the closing card states
-  the run's verdict: `closing.verdict` is recorded).
+  the run's verdict: `closing.verdict` is recorded), `fullFlow` (the steps show the full flow, not only the end
+  state: §"The full flow, from a clean start").
   `status` is `ok` only when all hold. Then watch it (below) before citing it.
 - **Each step's result on screen:** a step's caption must stay on through what the step did, or the viewer (and
   `achilles-watch`, which looks 400 ms before the next caption) sees the screen before it: on three of four live
@@ -229,12 +341,25 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   recorded captions and is not cited.
 - **The watcher opens every frame** (each is a PNG) and fills its `seen`: `captionVisible`,
   `captionAsRead` (word for word, from the frame; on the closing card, its verdict line first), `captionMatches`,
-  `screenMatches`, `note`. Never from the caption list alone.
+  `screenMatches`, `note`. Never from the caption list alone. Two more questions decide the video as a whole:
+  does the first step's frame show the flow's starting point (the app or page as a user starts it, not the result
+  page)? Does every step of the reproduction or the flow appear in the frames, in order, up to the outcome? When
+  the answer is no, set `screenMatches: false` on the frame and name the missing start or step in `note`
+  (§"The full flow, from a clean start"). Each `note` says what that frame shows, in words of its own: a note copied
+  to another frame, the caption repeated, or fewer than three words is refused by `--check` (a bulk-filled watch
+  passed every frame of an end-state video, live 2026-12-20).
+- **`--steps <record.json>`** (the defect's `steps`, or the scenario's): the watch file lists each step with `frame`,
+  `seen` and `note` to fill: the `n` of the frame that shows it, whether it is seen, and what the frame shows of it.
+  `--check` refuses a step with no frame, not seen, or shown before the step before it, and holds the video to the
+  steps, judged again by the rule as it is now. A sign-in that opens the steps (`optional: true`) may stay without a
+  frame; one inside the flow may not. A reproducer watches its video this way (`--by reproducer`); the sign-off hook
+  reads that record, and only as achilles-watch wrote it (§"The full flow, from a clean start").
 - **`--check` fails** when a frame has no verdict, any answer is false, the caption as read differs from the
   expected one, or the video changed after its frames were taken; and when the video ends on no closing card, its
   closing card states no run verdict, or the closing card's `captionAsRead` does not open with the verdict's words; and
   when the video's captions are not in its picture: it carries a subtitle track, or its achilles-caption manifest
-  does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough). Six
+  does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough); and when
+  the video's steps show only the end state (§"The full flow, from a clean start"). Six
   PAYEX-3357 "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed
   bare frames. `achilles-video --verify` refuses an MP4 with a subtitle track, and the sign-off hook notes a
   `.captioned.mp4` whose manifest does not show the captions burned in. A failed watch is a finding: no caption on

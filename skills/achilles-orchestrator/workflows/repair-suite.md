@@ -49,7 +49,7 @@ One author per cluster (representative failure, the hypothesis, the member list 
 
 Bug-versus-heal discipline, binding for every author:
 
-1. A screenshot showing wrong UI is an app bug, not a heal; report with evidence and leave the test.
+1. A screenshot showing wrong UI is an app bug, not a heal; report with evidence and leave the test. A repair tests no change, so the report says the baseline of an `app-bug` is not applicable ([`../references/baseline-reproduction.md`](../references/baseline-reproduction.md)); when the suite is red on a change build, the orchestrator sends each `app-bug` to an `achilles-reproducer` with the main build in its brief (verify-change step 7a) before the report calls it the change's or an existing issue.
 2. Mechanical heals (selector re-learning, timing hardening, state isolation) apply autonomously; semantic heals (assertion re-baselining, flow-step drift) return `operator-pending` with the proposed change and the understanding attached.
 3. No silent skip: a flake that resists two heal strategies is tagged `@flaky` with a `flake-quarantine.md` entry.
 4. Every heal meets the stability bar ([SKILL.md](../SKILL.md) §8): 3 consecutive greens, 5 in suite order for a previously flaky test; a heal that destabilises is reverted.

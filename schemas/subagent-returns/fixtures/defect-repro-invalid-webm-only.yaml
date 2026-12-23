@@ -9,6 +9,72 @@ surface: ui
 reproduction:
   attempts: 4
   observed: 4
+  identified-by: the saved paragraph 3 shows the address in the birth-month blank, the claimed signature
+baseline:
+  result: not-reproduced
+  origin: introduced
+  method: live
+  platform: web
+  change-build:
+    id: https://pr-1234.preview.example.test
+    commit: 4f2a9c1
+    source:
+      kind: embedded
+      ref: the version endpoint of the preview environment, field commit
+    under-test: PR 1234
+    head: 4f2a9c1
+    head-check: gh pr view 1234 --json headRefOid
+    target: preview deploy
+  main-build:
+    id: https://main.preview.example.test
+    commit: 9b07e3d
+    target: preview deploy
+  main-commit: 9b07e3d
+  main-commit-date: 2026-12-10
+  main-commit-source:
+    kind: embedded
+    ref: the version endpoint of the main environment, field commit
+  main-verified:
+    command: git merge-base --is-ancestor 9b07e3d origin/main
+    exit: 0
+    against: 2c4e8a1
+  tip-overlap:
+    against: 2c4e8a1
+    files:
+      - src/app/save/save-step.component.html
+    resolved-by: git grep -l SaveStepComponent
+    hunks: []
+  drift:
+    merge-base: 9b07e3d
+    direction: same
+    ahead: 0
+    behind: 0
+    days: 0
+    overlap:
+      hunks: []
+    checked: git rev-list --count both ways; git diff against the merge-base on the root-cause files
+  attempts: 4
+  observed: 0
+  reason: the same four attempts on main fill every blank correctly
+  evidence:
+    - .achilles/runs/qa-x/repro-d2/main-04-paragraph-3.png
+cross-platform:
+  platforms: [web]
+  own: web
+  source: tests/e2e/docs/app-context.md describes a web application with no native clients
+failing-party: product
+other-causes:
+  account:
+    result: ruled-out
+    how: a second account owner sees the same wrong value
+    tried: { with: E2E_OWNER_2_EMAIL, attempts: 1, observed: 1 }
+  test-data:
+    result: ruled-out
+    how: a second set of data shows it too
+    tried: { with: a second document, attempts: 1, observed: 1 }
+  environment:
+    result: not-plausible
+    how: the wrong result is computed in the page, not read from a service
 root-cause:
   - layer: frontend
     location: src/app/save/save-step.component.html:10

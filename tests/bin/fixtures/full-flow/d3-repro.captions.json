@@ -1,0 +1,38 @@
+{
+  "title": "ABC-1 D-pending: leaving PayPal without approving shows 'Payment Pending'",
+  "steps": [
+    {
+      "caption": "Step 1: Checkout shows PayPal (not a saved account) as payment method",
+      "atMs": 0
+    },
+    {
+      "caption": "Step 2: Tap \"Pay with PayPal\": the PayPal sign-in page opens (email masked)",
+      "atMs": 5000
+    },
+    {
+      "caption": "Step 3: Press Android back without signing in or approving",
+      "atMs": 11500
+    },
+    {
+      "caption": "Step 4: Back on Checkout: \"Payment Pending - Your payment might have been processed\"",
+      "atMs": 16300
+    },
+    {
+      "caption": "Step 5: Answer the dialog, then tap \"Pay with PayPal\" again: the sign-in page opens",
+      "atMs": 22400
+    },
+    {
+      "caption": "Step 6: Close the PayPal tab with its X, again without signing in",
+      "atMs": 36000
+    },
+    {
+      "caption": "Step 7: The same \"Payment Pending\" dialog appears again",
+      "atMs": 41600
+    }
+  ],
+  "closing": {
+    "expected": "Leaving PayPal without approving returns to Checkout cleanly: no claim that a payment might have been processed (at most a \"payment cancelled\" notice).",
+    "actual": "Both times \"Payment Pending - Your payment might have been processed, but we couldn't confirm it yet\" (Cancel / OK), although nothing was approved and the app had already cancelled the payment (cancel 204).",
+    "verdict": "reproduced"
+  }
+}

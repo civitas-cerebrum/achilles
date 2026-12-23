@@ -1,0 +1,34 @@
+handover:
+  role: reproducer
+  status: verdict-reached
+  next-action: list D3 as a code finding in defect-audit.md
+ticket: ABC-450
+defect-id: ABC-450-D3
+verdict: real-in-source
+reproduction:
+  attempts: 3
+  observed: 0
+baseline:
+  result: reproduced
+  origin: pre-existing
+  criterion: none
+  method: source
+  platform: web
+  main-build:
+    id: origin/main
+    commit: 9b07e3d
+  attempts: 1
+  observed: 1
+  reason: the same unchecked index at src/app/save/merge.ts:41 on main; the PR does not touch the file
+root-cause:
+  - layer: frontend
+    location: src/app/save/merge.ts:41
+    explanation: the index is not bounds-checked before the write
+severity:
+  level: medium
+  reason: a value could land in the wrong blank on a template with more than 64 fields; none exists today
+steps:
+  - Open src/app/save/merge.ts at line 41.
+cleanup:
+  created: []
+  deleted: []

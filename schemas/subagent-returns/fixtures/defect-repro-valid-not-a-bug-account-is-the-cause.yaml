@@ -1,0 +1,34 @@
+handover:
+  role: reproducer
+  status: verdict-reached
+  next-action: close ABC-450-D4
+ticket: ABC-450
+defect-id: ABC-450-D4
+verdict: not-a-bug
+reproduction:
+  attempts: 3
+  observed: 3
+  account: E2E_SHOPPER
+  earlier:
+    - source: walk
+      report: .achilles/runs/qa-x/reports/walk.md
+      build: change
+      attempts: 1
+      observed: 1
+failing-party: outside-service
+other-causes:
+  account:
+    result: is-the-cause
+    how: the partner accepts the second account and refuses the first, same build and request
+    tried: { with: E2E_SHOPPER_B, attempts: 2, observed: 0 }
+root-cause:
+  - layer: test account
+    location: not in the repository
+severity:
+  level: info
+  reason: no customer meets this
+steps:
+  - Pay with a gift card as E2E_SHOPPER, then as E2E_SHOPPER_B.
+cleanup:
+  created: []
+  deleted: []

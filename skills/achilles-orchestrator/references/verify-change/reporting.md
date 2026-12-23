@@ -20,7 +20,7 @@ A QA verdict rests on the tests that produced it. Sweeping them is part of produ
 tests; nothing there attacks the verdict. The verdict is the artifact a person acts on, and it is
 the last place an unearned claim can hide.
 
-The `probe-verdict` brief (review skill, Mode 4) carries the draft report, the specs, the negative-control output and the mutation report; the instruction to quote each claim, name the evidence that would support it and state what exists; the hunt list (a criterion called verified where only a proxy was asserted; a suite called regression cover with no negative control; sample sizes not disclosed; "always / never / cannot" on one run; a test cited as covering something it does not assert); the return schema `schemas/subagent-returns/probe.schema.json`; and the rule that silence is a failed dispatch: findings, or every claim checked, listed.
+The `probe-verdict` brief (review skill, Mode 4) carries the draft report, the specs, the negative-control output and the mutation report; the instruction to quote each claim, name the evidence that would support it and state what exists; the hunt list (a criterion called verified where only a proxy was asserted; a suite called regression cover with no negative control; sample sizes not disclosed; "always / never / cannot" on one run; a test cited as covering something it does not assert; a defect reported as introduced or as pre-existing with no baseline on the main build behind it; a pre-existing defect counted against the change, an `undetermined` one reported as pre-existing, a defect against the change's own goal reported as pre-existing instead of `goal-not-met`, or `not-applicable` given to a defect found on a change); the return schema `schemas/subagent-returns/probe.schema.json`; and the rule that silence is a failed dispatch: findings, or every claim checked, listed.
 
 This exists because it was skipped and it cost something real: a shipped verdict declared two
 acceptance criteria verified when the suite asserted a *mechanism* for one (`inert`, not
@@ -36,7 +36,14 @@ Report defects the diff review found even when every AC passes: they are the val
 
 Never silently upgrade a defect into an AC failure, or silently drop one because the ACs passed.
 
-The defect list is the `bug` verdicts of [`defect-audit.md`](phase-7a-defect-confirmation.md) and nothing else. `real-in-source` findings are listed apart as code findings, `spec-ambiguity` verdicts as questions for the product owner; `not-a-bug` verdicts are not reported as defects at all.
+The defect list is the `bug` verdicts of [`defect-audit.md`](phase-7a-defect-confirmation.md) and nothing else. `real-in-source` findings are listed apart as code findings, `spec-ambiguity` verdicts as questions for the product owner; unconfirmed defects by id as `unconfirmed, needs <what>`, above the passes when they lose data, money or access, and the verdict is then pass-with-caveats at best, never "ready to merge" without that caveat; `not-a-bug` verdicts are not reported as defects at all.
+
+Each defect is placed by its origin, the baseline on the main build ([`../baseline-reproduction.md`](../baseline-reproduction.md)):
+
+- **`introduced`, `worsened` and `goal-not-met`**: the ticket's defects. They are part of its verdict; a `worsened` one names the part that already exists on main, a `goal-not-met` one the criterion or ticket goal it misses.
+- **`pre-existing`**: listed apart as existing issues, each worded "also on main (<main build>): not introduced by this change", and they do not change the ticket's verdict. A criterion the change was meant to satisfy that fails on both builds is still a failed criterion.
+- **Other platforms**: every defect of a product with more than one client carries one line per other platform from its cross-platform record ("Also reproduced on web (staging main, <commit>): 3/3", "Android only: not reproduced on web: 0/3"), and a cause read from it is worded as a hypothesis ([`../baseline-reproduction.md`](../baseline-reproduction.md) §"Other platforms: where else it happens").
+- **`undetermined`**: with the ticket's defects, labelled `baseline not checked: <reason>`, and the verdict says their origin is open.
 
 ### Posting to the tracker
 
@@ -52,7 +59,9 @@ The ticket comment is what the developer, the PM, and the next QA engineer will 
    that the tests discriminate the change. If the control was not run, say so.
 4. **Verdict**: the QA outcome and what should happen next. Pass, fail, or pass-with-caveats,
    followed by a clear recommendation: ready to merge, needs fixes, or blocked. Caveats
-   (untested browsers, environment limitations) go as one-liners under the verdict.
+   (untested browsers, environment limitations, a defect whose baseline was not checked) go as
+   one-liners under the verdict, and so do existing issues: pre-existing defects, one line each,
+   "also on main, not introduced by this change", with their ticket.
 
 That is the entire comment. It carries no AI signature and no agent framing ([`../outbound-text.md`](../outbound-text.md)). No tables of computed CSS values, no code review notes, no
 methodology explanations beyond the negative control result. The evidence screenshots carry
@@ -123,13 +132,16 @@ for nothing to be posted until they are done holds the tracker comment of §9c t
 | breaks an acceptance criterion of a ticket under test | a sub-task of that ticket (the tracker's rework type where it has one), naming the AC it breaks |
 | breaks an AC of several tickets under test | one sub-task, under the ticket whose AC it breaks most directly; the others are named in its description |
 | outside every ticket under test (shared code, another feature) | a standalone bug, not a sub-task of a ticket it does not belong to |
+| `goal-not-met` (also on main, because the change did not do what it set out to) | as the AC rows above: it is the change's failure, filed against the ticket |
+| `pre-existing` (also on the main build); this row wins over the rows above, also when the defect breaks a criterion of the ticket (the criterion still fails in the ticket's report) | a standalone bug, or a comment on the ticket the search found, stating it reproduces on main and naming the main build; never a rework sub-task of the ticket under test, whose automation could move that ticket for a defect it did not cause |
+| `undetermined` (baseline not checked) | as its AC row above, with `baseline not checked: <reason>` in the description |
 
 **Say what filing will do to the parent.** Some trackers run automation when a rework sub-task is
 created: moving the parent back to development, raising its priority, setting the tester. Before
 filing, check the tracker's automation (or a recent rework's parent history) and put the effect in
 the hand-back, so the user is not surprised by a ticket that moved.
 
-**Reproduction evidence goes with every defect**: the reproducer's captures and its captioned reproduction MP4, its closing card stating ✗ DEFECT REPRODUCED (unless the run opted out of evidence videos), attached to the ticket (or linked where the reader can open it, per [`../outbound-text.md`](../outbound-text.md)). A defect with no evidence is not filed.
+**Reproduction evidence goes with every defect**: the reproducer's captures and its captioned reproduction MP4, its closing card stating ✗ DEFECT REPRODUCED (unless the run opted out of evidence videos, or the confirmation says `video: not-captured`; the ticket then says so), attached to the ticket (or linked where the reader can open it, per [`../outbound-text.md`](../outbound-text.md)). A defect with no evidence is not filed.
 
 **The ticket text comes from the audit**: the steps as the reproducer wrote them (one action per
 step, no shorthand, starting from a state a reader with no context can reach), the actual and

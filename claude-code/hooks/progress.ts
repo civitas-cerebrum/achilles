@@ -1,8 +1,9 @@
 import type { EngineInterface, On } from 'claude-code'
 
 import type { AchillesRun, AchillesStage } from '../types'
-import { ENDED, currentStage, editRun, expertLabel, firstLine, isDisabled, placeFile, readJson, readRuns, slugOf, stageLine, who, type Who } from './context'
+import { ENDED, currentStage, editRun, expertLabel, firstLine, isDisabled, placeFile, readJson, readRuns, readText, slugOf, stageLine, under, who, type Who } from './context'
 import { ONBOARDING, PERF, PLATFORM, type Ledger } from './ledger'
+import { reachLines, sameCriterion } from '../../cli/lib/defect-record.mjs'
 
 // Progress, part of hook 8 (reporting): after the fact, never refusing. A run's stages are read
 // from the pipeline ledger it writes (the onboarding, perf or platform phases), else from the `plan` in its
@@ -62,8 +63,13 @@ export function progressDoc(run: AchillesRun, now: number, ended?: string) {
     remaining: stages.filter(s => !ENDED.has(s.status) && s !== cur).map(s => s.name),
     experts: run.experts.map(x => ({ role: x.role, slug: slugOf(x.brief ?? x.report) ?? null, agentId: x.agentId, brief: x.brief ?? null, report: x.report ?? null, since: iso(x.since) })),
     finished: (run.finished ?? []).map(f => ({ ...f, at: iso(f.at) })),
+    blocked: (run.blocked ?? []).map(b => ({ ...b, at: iso(b.at) })),
     dispatched: run.dispatched ?? {},
   }
+}
+
+export function blockedPrompt(run: AchillesRun, found: { criterion: string; reason: string }[]): string {
+  return `${PROGRESS_LEAD(run.id)}\n\nTask: ${run.task}\n${found.map(b => `Blocked: ${b.criterion}: ${b.reason}`).join('\n')}\nThe run goes on with what can still be decided and hands back once; there is nothing to decide now.\nProgress file: ${run.dir}/progress.json`
 }
 
 export function progressPrompt(run: AchillesRun, moved: AchillesStage[]): string {
@@ -112,12 +118,34 @@ export async function refreshProgress($: EngineInterface, runId: string, ledger?
   $.clock.after(0, () => void $.prompt.submit({ text }).catch(() => undefined))
 }
 
+/** The criteria an expert's return showed unreachable, said at once and once each; one reached after all comes off. */
+async function recordReach($: EngineInterface, w: Who, answer: string) {
+  const report = w.expert!.report ? await readText($, under(await $.session.cwd(), w.expert!.report)) : undefined
+  const { unreachable, reachable } = reachLines(`${answer}\n${report ?? ''}`)
+  if (unreachable.length === 0 && reachable.length === 0) return
+  const by = slugOf(w.expert!.brief ?? w.expert!.report) ?? w.expert!.role
+  const at = await $.clock.now()
+  const found: { criterion: string; reason: string; by: string; at: number }[] = []
+  const runs = await editRun($, w.run.id, r => {
+    const kept = (r.blocked ?? []).filter(b => !reachable.some(c => sameCriterion(c, b.criterion)))
+    found.length = 0
+    for (const u of unreachable) if (![...kept, ...found].some(b => sameCriterion(b.criterion, u.criterion))) found.push({ ...u, by, at })
+    return { ...r, blocked: [...kept, ...found] }
+  })
+  const run = runs.find(r => r.id === w.run.id)
+  if (run && found.length > 0) {
+    const text = blockedPrompt(run, found)
+    $.clock.after(0, () => void $.prompt.submit({ text }).catch(() => undefined))
+  }
+}
+
 /** An expert's turn end (hooks.ts): it joins the finished list with the status word it opened with. */
 export async function recordFinished($: EngineInterface, w: Who, e: { reason: string; answer: string }) {
   if (!w.expert) return
   const word = e.reason === 'answer' ? (/^(DONE_WITH_CONCERNS|DONE|NEEDS_CONTEXT|BLOCKED)\b/.exec(firstLine(e.answer))?.[1] ?? 'no status word') : e.reason
   const done = { role: w.expert.role, ...(slugOf(w.expert.brief ?? w.expert.report) ? { slug: slugOf(w.expert.brief ?? w.expert.report)! } : {}), status: word, at: await $.clock.now() }
   await editRun($, w.run.id, r => ({ ...r, finished: [...(r.finished ?? []), done].slice(-KEEP_FINISHED) }))
+  await recordReach($, w, e.answer)
   await refreshProgress($, w.run.id)
 }
 
