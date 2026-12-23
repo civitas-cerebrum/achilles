@@ -244,5 +244,5 @@ test('a result that starts with the name of a control is what the screen shows, 
   }
   for (const acts of ['Save the form', 'Save changes', 'Click Save button that is disabled', 'Click the button that is disabled', 'Tap Pay shows an error', 'Select item 3 that has a label', 'Remove item that is sold out', 'Add button to the page', 'Search for shoes', 'Cancel order 12', 'Submit form', 'Close tab', 'Delete button']) assert.equal(stepActs(acts), true, acts);
   // an action that ends the steps still has to be shown acting, and the refusal says how a result is worded
-  assert.match(flowProblem(story([['Open checkout', 'goto'], ['The Pay button', 'expect']]), ['Open checkout', 'Tap Pay']), /"Tap Pay" \(an action; when it is what the screen shows, start it with "See"\)/);
+  assert.match(flowProblem(story([['Open checkout', 'goto'], ['The Pay button', 'expect']]), ['Open checkout', 'Tap Pay']), /"Tap Pay" \(an action\): .*; when the last step is what the screen shows, not an action, start it with "See"/);
 });
