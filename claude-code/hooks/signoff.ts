@@ -1020,7 +1020,7 @@ export async function recordConfirmation($: EngineInterface, w: Who, e: TurnComp
   const at = new Date(await $.clock.now()).toISOString()
   const label = slugOf(w.expert.report ?? w.expert.brief) ?? w.expert.agentId
   const here = (p: string) => $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).then(Boolean, () => false)
-  const isFile = (p: string) => $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).then(st => st?.kind === 'file', () => false)
+  const isFile = (p: string) => $.fs.stat(p.startsWith('/') ? p : `${cwd}/${p}`).then(st => Boolean(st) && st.kind !== 'dir', () => false)
   const optedOut = await videoOptedOut($, { agentId: w.expert.agentId, run: w.run, brief: w.expert.brief ? under(cwd, w.expert.brief) : undefined })
   // The PR or branch the change build claims to be is the one the brief put under test.
   const brief = w.expert.brief ? await readText($, under(cwd, w.expert.brief)) : undefined

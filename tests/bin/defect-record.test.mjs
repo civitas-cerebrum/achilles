@@ -164,6 +164,9 @@ test('a flow nobody signs in to says so in reproduction.account, and the steps b
     ['Press the Sign in button'],
     ['Open the basket while logged in as the shopper'],
     ['Enter SHOPPER_EMAIL and submit'],
+    ['Open the basket, signed in as the shopper'],
+    ['Open the basket as a signed-in shopper'],
+    ['Register a new shopper', 'Open the basket'],
     ['Open the shop without logging in', 'Log in'],
     [],
   ]) assert.match(gaps('none', steps).join('\n'), /steps/, steps.join(' / '));

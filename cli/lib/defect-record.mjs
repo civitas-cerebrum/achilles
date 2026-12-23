@@ -63,7 +63,7 @@ const hasProof = (c) => (!triedFault(c) && count(obj(c.tried).observed) > 0) || 
 /** `reproduction.account` of a flow nobody signs in to: "none", "guest (no account)", "none (signed out)"; anything else in it names an account. */
 const NOBODY = /^(?=none|nobody|guest|anonymous|signed out|logged out|no|not)(?:(?:none|nobody|guest|anonymous|(?:signed|logged) out|not (?:signed|logged) in|no (?:env )?(?:account|login)|order|basket|checkout|shopper|visitor|session)(?: |$))+$/;
 const DENIED = "(?<!(?:\\b(?:not|never|without|before|nobody|no one)|n['’]t)\\s+(?:\\w+\\s+)?)";
-const SIGN_IN = '(?:(?:sign|log)(?:s|ging|ned|ged|ing)?[\\s-]?in|sign(?:ing)?[\\s-]?up|register(?:s|ing|ed)?)\\b';
+const SIGN_IN = '(?:(?:sign|log)(?:s|ed|ing|ged|ging)?[\\s-]?in|sign(?:ing)?[\\s-]?up|register(?:s|ing|ed)?)\\b';
 const SIGNS_IN = new RegExp(`${DENIED}\\b${SIGN_IN}(?!\\s+(?:page|form|screen|dialog|link|button|heading|label)\\b)`, 'i');
 const PRESSES_SIGN_IN = new RegExp(`\\b(?:click|tap|press|select|choose|hit)\\b[^.;]*?${DENIED}\\b${SIGN_IN}(?!\\s+(?:page|form|screen|dialog)\\b)`, 'i');
 const ACCOUNT_KEY = /\b(?=[A-Z0-9]*_)[A-Z0-9_]*(?:EMAIL|USER|LOGIN|PASSW|ACCOUNT)[A-Z0-9_]*\b/;
