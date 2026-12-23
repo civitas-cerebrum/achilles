@@ -1,0 +1,38 @@
+{
+  "title": "ABC-1 D4/D5: new PayPal with \"Remember my information\" on fails at PayPal, app then says \"You cancelled\" (signed in off camera)",
+  "steps": [
+    {
+      "caption": "Step 1: Open the basket (2 items) and tap \"Go to checkout\"",
+      "atMs": 10000
+    },
+    {
+      "caption": "Step 2: Tap the payment row, keep \"PayPal\" (not the saved PayPal) with \"Remember my information\" ticked, tap \"Confirm\"",
+      "atMs": 15000
+    },
+    {
+      "caption": "Step 3: Tap \"Pay with PayPal\": the PayPal sandbox opens on \"Link PayPal to the shop\" (already logged in)",
+      "atMs": 20000
+    },
+    {
+      "caption": "Step 4: Tap \"Agree and Pay\"",
+      "atMs": 25000
+    },
+    {
+      "caption": "Step 5: PayPal shows \"Something went wrong ... PayPal isn't available at this time.\"; tap \"Return to Merchant\", then \"Just once\" for the debug app",
+      "atMs": 30000
+    },
+    {
+      "caption": "Step 6: The app shows \"Payment cancelled - You cancelled your payment. You weren't charged.\"",
+      "atMs": 35000
+    },
+    {
+      "caption": "Step 7: Tap OK: Checkout again with the basket intact; no order was placed",
+      "atMs": 40000
+    }
+  ],
+  "closing": {
+    "expected": "PayPal accepts \"Agree and Pay\", the app places the order and shows order tracking (as it does with \"Remember my information\" off).",
+    "actual": "PayPal refuses: \"Something went wrong ... PayPal isn't available at this time.\"; \"Return to Merchant\" comes back as a cancel and the app says \"You cancelled your payment\". No order.",
+    "verdict": "reproduced"
+  }
+}

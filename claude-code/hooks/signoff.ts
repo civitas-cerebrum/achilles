@@ -25,6 +25,7 @@ import {
 import { basename } from './posix'
 import { consoleFinding, harFindings } from './secrets'
 import { commands, nestedCommand } from './shell'
+import { flowProblem as sharedFlowProblem, listedSteps, manifestFlowSteps, stepActs, type FlowStep } from '../../cli/lib/full-flow.mjs'
 
 // Hook 3, sign-off: a ticket transition to a completed state and a non-draft `gh pr create|ready`
 // are the moments a verdict leaves the run. The adapter records the reviewers' sign-off receipt
@@ -34,7 +35,8 @@ import { commands, nestedCommand } from './shell'
 // credential, on every sign-off surface, because a published credential cannot be unpublished; and
 // a defect that reaches the tracker without an independent confirmation. A bundle's evidence video that ends on a
 // closing card stating no run verdict (closing.verdict in the manifest beside the MP4) is advice, not a refusal: the
-// video can be captioned again and re-attached, so it is not irreversible (CONTRIBUTING: advise by default). A reproducer's verdict (the
+// video can be captioned again and re-attached, so it is not irreversible (CONTRIBUTING: advise by default); so is one whose
+// steps end on an action with no outcome after it. A reproducer's verdict (the
 // standard defect evidence, its defect-repro JSON block) is recorded by the adapter at the
 // reproducer's turn end; a bug or rework filing must cite a defect id recorded as `bug`, and a
 // sign-off is refused while a sentinel of the ticket, or a verdict comment reporting defects, has
@@ -184,6 +186,83 @@ export async function videoVerdictProblem($: EngineInterface, mp4: string, shown
   if (/\.captioned\.mp4$/i.test(mp4) && m.checks?.captionsBurned !== true)
     return `${shown}: its captions are not shown burned into the picture (${name}: checks.captionsBurned is not true${m.checks && 'captionTrack' in m.checks ? '; it records only the old captionTrack check' : ''}): a subtitle track alone is drawn by no reader's player (Test Lab, Jira); render them into the picture with npx --no-install achilles-caption (${VIDEO_REF} §"Device recordings")`
   return undefined
+}
+
+// An evidence video shows the full flow it demonstrates, from a clean start through every step to the outcome, never only
+// the end state of a flow that acts (a result page opened and looked at) nor the data proving it, held to the
+// reproduction's own steps where they are given (a static-page defect is shown by navigating). One implementation with
+// the CLIs: cli/lib/full-flow.mjs, read from the steps the manifest records (achilles-video's steps with their action,
+// achilles-caption's step cues). An API flow video (achilles-flow) and a manifest that records no steps are not judged.
+export { manifestFlowSteps, stepActs }
+/** Why a video's steps do not show the full flow, or do not end on its outcome (cli/lib/full-flow.mjs), or undefined. */
+export function flowProblem(steps: FlowStep[] | null | undefined, reproduction?: unknown, closing?: { actual?: unknown } | null): string | undefined {
+  return sharedFlowProblem(steps, reproduction, closing)?.replace(/^the video /, '')
+}
+
+const WATCH_RULE = `${VIDEO_REF} §"Watching a video"`
+type WatchRecord = {
+  video?: unknown; videoSha256?: unknown; by?: unknown; size?: { durationMs?: unknown }
+  frames?: { n?: unknown; atMs?: unknown; frameAtMs?: unknown; frame?: unknown }[]
+  reproduction?: { step?: unknown; frame?: unknown; seen?: unknown; note?: unknown; optional?: unknown }[]
+}
+/**
+ * A reproduction video is watched against the reproduction: its reproducer watch record (`<name>.watch-reproducer.json`,
+ * written by achilles-watch --by reproducer --steps, never by hand) maps each step (an opening sign-in aside) to the
+ * frame that shows it, seen, in order. The record is the watcher's: taken by the reproducer of this video (its name and
+ * path, and its hash checked against the cited video by achilles-watch --check --video), its frames inside the video
+ * and on disk, and it passes that check. What it lacks, or undefined.
+ * What the frames show is the reproducer's word; the review (probe-visual) compares them with the reproduction.
+ */
+export async function watchRecordGap($: EngineInterface, mp4: string, shown: string, steps: unknown[]): Promise<string | undefined> {
+  const file = mp4.replace(/\.mp4$/i, '.watch-reproducer.json')
+  const name = basename(file)
+  const fix = `run npx --no-install achilles-watch ${shown} --by reproducer --steps <the defect-repro block as JSON>, name for each step the frame that shows it (frame, seen, note), then --check (${WATCH_RULE})`
+  const w = await readJson<WatchRecord>($, file)
+  if (!w) return `the reproduction video ${shown} has no reproducer watch record (${name}) mapping each reproduction step to the frame that shows it: ${fix}`
+  // written by achilles-watch for this video, not by hand
+  const forged: string[] = []
+  if (w.by !== 'reproducer') forged.push(`it was not taken by the reproducer (by: ${JSON.stringify(w.by ?? null)})`)
+  // the cited video itself, by its path: a copy of another video under the same name elsewhere is a decoy (live 3)
+  const norm = (p: string) => p.replace(/\/\.\//g, '/').replace(/\/{2,}/g, '/')
+  if (typeof w.video !== 'string' || norm(w.video) !== norm(mp4)) forged.push(`it names another video (${JSON.stringify(w.video ?? null)})`)
+  if (typeof w.videoSha256 !== 'string' || !/^[0-9a-f]{64}$/.test(w.videoSha256)) forged.push('it records no hash of the video (videoSha256)')
+  const duration = typeof w.size?.durationMs === 'number' ? w.size.durationMs : undefined
+  if (!duration) forged.push('it records no video duration (size.durationMs)')
+  const frames = Array.isArray(w.frames) ? w.frames : []
+  if (!frames.length) forged.push('it has no frames')
+  const dir = file.slice(0, file.lastIndexOf('/') + 1)
+  const frameDir = `${mp4.replace(/\.mp4$/i, '')}.watch/reproducer/`
+  for (const f of frames) {
+    const at = typeof f.frameAtMs === 'number' ? f.frameAtMs : f.atMs
+    if (!Number.isInteger(f.n) || typeof at !== 'number' || at < 0 || (duration !== undefined && at > duration)) { forged.push(`frame ${JSON.stringify(f.n ?? null)} is not a frame of the video (its time ${JSON.stringify(at ?? null)} is not inside its ${duration ?? '?'} ms)`); continue }
+    const png = typeof f.frame === 'string' ? f.frame : ''
+    const where = [png.startsWith('/') ? png : `${dir}${png}`, `${frameDir}${basename(png)}`]
+    const found = png && (await Promise.all(where.map(p => $.fs.stat(p).catch(() => undefined)))).some(Boolean)
+    if (!found) forged.push(`frame ${f.n}'s picture ${png ? basename(png) : '(none named)'} is not on disk`)
+  }
+  if (forged.length) return `the reproduction video ${shown}: its watch record ${name} was not written by achilles-watch for this video: ${forged.slice(0, 4).join('; ')}: ${fix}`
+  const listed = listedSteps(steps)
+  const ns = new Set(frames.map(f => f.n))
+  let prev = 0
+  const unseen: string[] = []
+  for (const step of listed) {
+    const r = (w.reproduction ?? []).find(x => x.step === step)
+    if (!r || !Number.isInteger(r.frame) || !ns.has(r.frame) || r.seen !== true || !String(r.note ?? '').trim() || (r.frame as number) < prev) { unseen.push(`"${step.slice(0, 80)}"`); continue }
+    prev = r.frame as number
+  }
+  if (unseen.length) return `the reproduction video ${shown}: its watch record ${name} does not show these reproduction steps on a frame, in order: ${unseen.join(', ')}: ${fix}`
+  // the watcher's own check: the video unchanged since its frames were taken, a note of its own on every frame
+  const r = await run($, ['node', `${$.plugin.root}/cli/watch-video.mjs`, '--check', file, '--video', mp4], { timeoutMs: 60000 })
+  if (!r.ok) return `the reproduction video ${shown}: its watch record ${name} could not be checked with achilles-watch --check (${r.reason}): ${fix}`
+  if (r.exitCode !== 0) return `the reproduction video ${shown}: its watch record ${name} does not pass achilles-watch --check: ${(r.stderr || r.stdout).trim().split('\n').slice(1, 5).map((l: string) => l.trim().replace(/^- /, '')).join('; ').slice(0, 600) || `exit ${r.exitCode}`}: ${fix}`
+  return undefined
+}
+
+/** What an evidence MP4's steps lack to show the full flow; undefined when they show it, or record none. */
+export async function videoFlowProblem($: EngineInterface, mp4: string, shown = mp4): Promise<string | undefined> {
+  const m = await readJson<{ closing?: { actual?: unknown } }>($, videoManifestPath(mp4))
+  const p = flowProblem(manifestFlowSteps(m), undefined, m?.closing)
+  return p && `${shown} ${p}`
 }
 
 async function bundleArtifacts($: EngineInterface, dir: string): Promise<{ har: string[]; console: string[]; any: boolean; mp4: boolean; mp4s: string[] }> {
@@ -367,6 +446,10 @@ async function judge($: EngineInterface, surface: Surface, agentId: string | und
     const verdicts = (await Promise.all(cited.map(f => videoVerdictProblem($, f, f.slice(top.length + 1))))).filter((s): s is string => Boolean(s))
     if (verdicts.length > 0)
       await note($, agentId, `Caption or record each evidence video below again so its closing card states the run's verdict, replace it in the bundle and on the ticket, and check it with npx --no-install achilles-watch. The evidence bundle ${bundle.slice(top.length + 1)} holds an evidence video whose closing card does not state the run's verdict, so its reader has to compare Expected and Actual:\n${verdicts.map(s => `  - ${s}`).join('\n')}\nReferences:\n- ${VIDEO_REF}`)
+    // and each shows the whole flow it demonstrates, not only its end state (advice, for the same reason)
+    const flows = (await Promise.all(cited.map(f => videoFlowProblem($, f, f.slice(top.length + 1))))).filter((s): s is string => Boolean(s))
+    if (flows.length > 0)
+      await note($, agentId, `Record each evidence video below again so it shows the whole flow, from a clean start (the app or page opened, signed in as needed) through every step to the outcome, replace it in the bundle and on the ticket, and check it with npx --no-install achilles-watch. The evidence bundle ${bundle.slice(top.length + 1)} holds an evidence video that shows only the end state:\n${flows.map(s => `  - ${s}`).join('\n')}\nReferences:\n- ${VIDEO_REF}`)
   }
   const unconfirmed = await unconfirmedForSignoff($, top, key, surface)
   const unplaced = unconfirmed.length > 0 ? [] : await crossPlatformForSignoff($, top, key, surface)
@@ -504,8 +587,16 @@ export async function evidenceGaps($: EngineInterface, cwd: string, block: Recor
       const problem = await videoVerdictProblem($, at(video), video)
       if (problem) gaps.push(problem)
       else {
-        const v = (await readJson<{ closing?: { verdict?: string } }>($, videoManifestPath(at(video))))?.closing?.verdict
+        const m = await readJson<{ closing?: { verdict?: string } }>($, videoManifestPath(at(video)))
+        const v = m?.closing?.verdict
         if (v !== 'reproduced' && v !== 'failed') gaps.push(`the reproduction video ${video} ends on "${v}", but the verdict is bug: a bug's video shows the defect reproduced (✗ DEFECT REPRODUCED), or a verification failing (✗ FAILED) (${VERDICT_RULE})`)
+        // it shows every step of the reproduction as written, acting where it acts (a sign-in is off camera, not counted)
+        const flow = flowProblem(manifestFlowSteps(m), block.steps, (m as { closing?: { actual?: unknown } } | undefined)?.closing)
+        if (flow) gaps.push(`the reproduction video ${video} ${flow}`)
+        else if (Array.isArray(block.steps) && block.steps.length) {
+          const gap = await watchRecordGap($, at(video), video, block.steps)
+          if (gap) gaps.push(gap)
+        }
       }
     }
   }

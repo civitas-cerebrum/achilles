@@ -1,0 +1,26 @@
+{
+  "title": "ABC-108 · [AC3-amazon-pay] Amazon Pay: its final button opens the Amazon sign-in page, back without logging in · Pixel 7 Android 17",
+  "steps": [
+    {
+      "caption": "Step 1: Select \"Amazon Pay\" on checkout",
+      "atMs": 39459
+    },
+    {
+      "caption": "Step 2: Tap the \"Amazon Pay\" button: the Amazon sign-in page opens",
+      "atMs": 48500
+    },
+    {
+      "caption": "Step 3: Press back, no login",
+      "atMs": 53700
+    },
+    {
+      "caption": "Step 4: The recording then shows the home screen and clean-up (app restart, basket emptied); the return to Checkout is not on camera",
+      "atMs": 56200
+    }
+  ],
+  "closing": {
+    "expected": "Amazon Pay is selectable; its final button opens the Amazon Pay sandbox sign-in; back returns to the app.",
+    "actual": "Amazon Pay selected and its sandbox sign-in page opened. After back the recording cuts to the home screen and clean-up, so the return to Checkout (and any dialog) is not on camera.",
+    "verdict": "passed"
+  }
+}

@@ -123,7 +123,7 @@ test('a recording becomes title card, footage with the strip under it, closing c
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.status, 'ok');
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, textFits: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, textFits: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true, fullFlow: true });
   assert.equal(m.warnings, undefined);
   assert.ok(m.footage.psnr >= 35, `footage matches the original (${m.footage.psnr} dB)`);
   assert.equal(m.footage.framesBelow, 0);
@@ -296,7 +296,7 @@ test('decoder warnings the original recording already has do not fail the decode
   assert.equal(gen.status, 0, gen.stderr);
   const own = spawnSync(ffmpeg, ['-v', 'error', '-i', rec, '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
   assert.ok(own.trim(), 'the original itself makes the decoder warn');
-  writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, steps: [{ caption: 'open the app', atMs: 0 }] }));
+  writeFileSync(join(d, 'c.json'), JSON.stringify({ ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay; the order shows Paid', atMs: 3000 }] }));
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
   assert.equal(m.checks.decoded, true, JSON.stringify(m.decodeNotes));
@@ -348,7 +348,7 @@ test('a variable-rate recording with a long still stretch: captions on time, the
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, textFits: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, textFits: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true, fullFlow: true });
   assert.ok(Math.abs(m.footage.durationMs - m.layout.totalMs) <= 250, `as long as the cards and the original (${m.footage.durationMs} of ${m.layout.totalMs} ms)`);
   // step 2's caption is drawn during the still stretch: its cue starts 4.5 s into the footage, mid-still, and shows from there
   const cue = m.cues.find((q) => /Step 2: read the screen/.test(q.text));
@@ -383,12 +383,12 @@ test('endMs: a recording whose file ends at the last screen change is held to th
   const d = mkdtempSync(join(tmpdir(), 'cap-endms-'));
   const rec = join(d, 'recording.mp4');
   assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=duration=4:size=320x240:rate=10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
-  const caps = { ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'read the result', atMs: 3800 }], endMs: 7000 };
+  const caps = { ...base, steps: [{ caption: 'open the app', atMs: 0 }, { caption: 'tap Pay and read the result', atMs: 3800 }], endMs: 7000 };
   writeFileSync(join(d, 'c.json'), JSON.stringify(caps));
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr + r.stdout);
   const m = JSON.parse(readFileSync(join(d, 'recording.captions.json'), 'utf8'));
-  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, textFits: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true });
+  assert.deepEqual(m.checks, { decoded: true, footageKept: true, captionsBurned: true, textFits: true, noSubtitleTrack: true, everyStepShown: true, everyStepReadable: true, verdictShown: true, fullFlow: true });
   assert.equal(m.durationMs, 7000);
   assert.equal(m.lastFrameHeldMs, 3000);
   assert.equal(m.layout.footageEndMs - m.layout.footageStartMs, 7000);
@@ -487,7 +487,7 @@ test('a long unbroken key in a step caption and in the closing card is wrapped, 
   const d = mkdtempSync(join(tmpdir(), 'cap-long-'));
   const rec = join(d, 'recording.mp4');
   assert.equal(spawnSync(ffmpeg, ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:size=320x240:rate=10:duration=12', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rec]).status, 0);
-  const caps = { title: 'ABC-1: the remove control is named', steps: [{ caption: `Step 1: find ${KEY}`, atMs: 0 }],
+  const caps = { title: 'ABC-1: the remove control is named', steps: [{ caption: `Step 1: find ${KEY}`, atMs: 0 }, { caption: 'Step 2: tap Remove; nothing happens', atMs: 8000 }],
     closing: { expected: `${KEY} has an accessible name`, actual: `${KEY} is a View with no name`, verdict: 'reproduced' } };
   writeFileSync(join(d, 'c.json'), JSON.stringify(caps));
   const r = spawnSync(process.execPath, [CLI, rec, join(d, 'c.json')], { encoding: 'utf8' });

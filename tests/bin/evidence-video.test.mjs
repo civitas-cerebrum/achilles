@@ -56,9 +56,24 @@ test('run through a symlink (as npx runs node_modules/.bin), the command still r
 
 test('--check validates without a browser; --help exits 0', () => {
   const d = mkdtempSync(join(tmpdir(), 'ev-'))
-  writeFileSync(join(d, 'ok.json'), JSON.stringify(base))
+  const flow = [{ caption: 'Open the page', goto: '/' }, { caption: 'Pay', click: { text: 'Pay' } }, { caption: 'It says Paid', expect: { text: 'Paid' } }]
+  writeFileSync(join(d, 'ok.json'), JSON.stringify({ ...base, steps: flow }))
   writeFileSync(join(d, 'bad.json'), JSON.stringify({ ...base, steps: [{ caption: 'x', goto: '/', click: { text: 'y' } }] }))
   assert.equal(spawnSync(process.execPath, [CLI, join(d, 'ok.json'), '--check'], { encoding: 'utf8' }).status, 0)
+  // valid, but it ends on its trigger with no outcome after it: not evidence (exit 1)
+  writeFileSync(join(d, 'end.json'), JSON.stringify({ ...base, steps: [{ caption: 'Open checkout', goto: '/checkout' }, { caption: 'Pay', click: { text: 'Pay' } }] }))
+  const end = spawnSync(process.execPath, [CLI, join(d, 'end.json'), '--check'], { encoding: 'utf8' })
+  assert.equal(end.status, 1)
+  // --steps: held to the reproduction's steps; the result page opened by its address skips its actions
+  writeFileSync(join(d, 'record.json'), JSON.stringify({ steps: ['Open checkout', 'Pay with PayPal, then cancel', 'See the order page'] }))
+  writeFileSync(join(d, 'deep.json'), JSON.stringify({ ...base, steps: [{ caption: 'Open the order page', goto: '/orders/1' }, { caption: 'It says Paid', expect: { text: 'Paid' } }] }))
+  const deep = spawnSync(process.execPath, [CLI, join(d, 'deep.json'), '--check', '--steps', join(d, 'record.json')], { encoding: 'utf8' })
+  assert.equal(deep.status, 1, deep.stderr)
+  assert.match(deep.stderr, /shows no step for these steps of the reproduction, in order: "Open checkout", "Pay with PayPal, then cancel" \(an action\)/)
+  assert.equal(spawnSync(process.execPath, [CLI, join(d, 'deep.json'), '--check'], { encoding: 'utf8' }).status, 0, 'without the steps, opening a page and looking is a static flow')
+  writeFileSync(join(d, 'flow.json'), JSON.stringify({ ...base, steps: [{ caption: 'Open checkout', goto: '/checkout' }, { caption: 'Pay with PayPal, then cancel', click: { text: 'PayPal' } }, { caption: 'The order page says Paid', expect: { text: 'Paid' } }] }))
+  assert.equal(spawnSync(process.execPath, [CLI, join(d, 'flow.json'), '--check', '--steps', join(d, 'record.json')], { encoding: 'utf8' }).status, 0)
+  assert.match(end.stderr, /valid storyboard, 2 steps, but not evidence:\n  - the video does not show the full flow: it ends on the step that triggers the outcome \("Step 2: Pay"\)/)
   const bad = spawnSync(process.execPath, [CLI, join(d, 'bad.json'), '--check'], { encoding: 'utf8' })
   assert.equal(bad.status, 2)
   assert.match(bad.stderr, /more than one action/)
