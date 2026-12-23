@@ -45,7 +45,7 @@ const PERF_CONFIG = 'tests/perf/perf-onboarding.config.json'
 
 type Verdict = { deny?: string; notes: string[]; command: string; writes?: string[] }
 
-// `surface` is the line with the arguments of its search commands blanked (see surfaceOf).
+// `surface` is the line with what its searches look for blanked (see surfaceOf).
 type Ctx = { root: string; home: string; who: Who; rules: FactoryRules | undefined; text: string; surface: string }
 
 // ── the model: top-level commands, one level of sh -c / eval, the cwd a cd moves ──
@@ -237,12 +237,14 @@ async function judgeK6($: EngineInterface, ctx: Ctx, j: Judged, v: Verdict) {
 // ── the text a commit or a PR could carry ──
 
 // The attribution checks read the whole line, so a message built in a variable, a substitution or a pipe
-// is still seen. A search command's arguments are patterns and paths, never text a commit or a PR
-// carries: a `grep -rn` for a signature, `git log --grep …` or `gh pr list --search …` on the same line
-// as a commit is no attribution.
+// is still seen. What a search looks for is no such text: a `grep -rn` for a signature or a
+// `git log --grep …` on the same line as a commit is no attribution. Two limits keep that from hiding one:
+// an option whose value the search prints (--format, --jq, --replace …) stays, and so does every argument
+// of a search whose output goes into a file or into anything but another search or reader.
 const SEARCHES = new Set(['grep', 'egrep', 'fgrep', 'rg', 'ag', 'ack'])
+const PRINTED = /^--(format|pretty|jq|template|replace|label|line-prefix|src-prefix|dst-prefix|date|output-indicator-[a-z]+|[a-z-]*separator)(=|$)/
 
-export function isSearch(args: readonly string[]): boolean {
+function isSearch(args: readonly string[]): boolean {
   const [c, s, t] = args
   if (SEARCHES.has(c ?? '')) return true
   if (c === 'git') return ['log', 'show', 'grep', 'shortlog', 'reflog'].includes(gitCall(args)?.sub ?? '')
@@ -250,15 +252,35 @@ export function isSearch(args: readonly string[]): boolean {
   return false
 }
 
-/** The line with the arguments of its top-level search commands blanked out. */
-export function surfaceOf(text: string, all: readonly Judged[]): string {
-  let out = text
-  for (const { cmd, nested } of all) {
-    if (nested || cmd.spans.length === 0 || !isSearch(cmd.args)) continue
-    const from = cmd.spans[0]!.start
-    const to = cmd.spans[cmd.spans.length - 1]!.end
-    out = `${out.slice(0, from)}${' '.repeat(to - from)}${out.slice(to)}`
+/** Whether argument i of a search is a value it prints, or the option that takes one. */
+function isPrinted(args: readonly string[], i: number): boolean {
+  const short = args[0] === 'gh' ? /^-[a-zA-Z]*[qt]/ : args[0] === 'rg' ? /^-[a-zA-Z]*r/ : undefined
+  const takes = (t: string | undefined) => t !== undefined && (PRINTED.test(t) || (short !== undefined && short.test(t)))
+  return takes(args[i]) || takes(args[i - 1])
+}
+
+/** The line with what its top-level searches look for blanked out. */
+function surfaceOf(text: string, all: readonly Judged[]): string {
+  const top = all.filter(j => !j.nested && j.cmd.spans.length > 0).map(j => j.cmd)
+  const feedsNext = (k: number) => {
+    const next = top[k + 1]
+    const from = top[k]!.spans[top[k]!.spans.length - 1]!.end
+    return /(^|[^|])\|([^|]|$)/.test(text.slice(from, next?.spans[0]!.start))
   }
+  // Read from the end: a search's output is only shown when everything it is piped into only shows it.
+  const shown: boolean[] = []
+  for (let k = top.length - 1; k >= 0; k--) {
+    const { args, writes } = top[k]!
+    const reads = isSearch(args) || (args[0] !== 'git' && isReader(args))
+    shown[k] = reads && writes.every(w => w === '/dev/null') && (!feedsNext(k) || shown[k + 1] === true)
+  }
+  let out = text
+  top.forEach((cmd, k) => {
+    if (!shown[k] || !isSearch(cmd.args)) return
+    cmd.spans.forEach(({ start, end }, i) => {
+      if (i > 0 && !isPrinted(cmd.args, i)) out = `${out.slice(0, start)}${' '.repeat(end - start)}${out.slice(end)}`
+    })
+  })
   return out
 }
 

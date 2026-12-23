@@ -513,12 +513,19 @@ function filingOf(args: Record<string, unknown>): { defect: boolean; text: strin
   return { defect: DEFECT_TYPE.test(type) || DEFECT_TYPE.test(labels), text }
 }
 
-/** `gh issue create` with a bug, rework or defect label, and the title and body it carries. */
-/** True when the line runs a tracker search (`gh issue list|search|view`, `gh search issues`); the words in an echo or a message are not one. */
-export function ghIssueSearch(command: string): boolean {
-  return commands(command).commands.some(({ args: a }) => a[0] === 'gh' && ((a[1] === 'issue' && ['list', 'search', 'view'].includes(a[2] ?? '')) || (a[1] === 'search' && a[2] === 'issues')))
+const isIssueSearch = (a: readonly string[]) => a[0] === 'gh' && ((a[1] === 'issue' && ['list', 'search', 'view'].includes(a[2] ?? '')) || (a[1] === 'search' && a[2] === 'issues'))
+
+/** True when the line runs a tracker search (`gh issue list|search|view`, `gh search issues`), also in `$(…)`, `sh -c` or under sudo; the words in an echo or a message are not one. */
+function ghIssueSearch(command: string): boolean {
+  const lines = [command, ...[...command.matchAll(/\$\(([^)]*)\)|`([^`]*)`/g)].map(m => m[1] ?? m[2] ?? '')]
+  const runs = lines.flatMap(l => commands(l).commands).flatMap(c => {
+    const inner = nestedCommand(c.args)
+    return inner === undefined ? [c] : commands(inner).commands
+  })
+  return runs.some(({ args }) => isIssueSearch(args[0] === 'sudo' ? args.slice(args.indexOf('gh')) : args))
 }
 
+/** `gh issue create` with a bug, rework or defect label, and the title and body it carries. */
 function ghFiling(command: string): { defect: boolean; text: string } | undefined {
   for (const cmd of commands(command).commands) {
     const a = cmd.args

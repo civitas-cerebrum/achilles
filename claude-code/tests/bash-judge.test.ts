@@ -105,6 +105,29 @@ test('a search beside a commit or a PR is not its attribution; a signature in th
   expect((await bash("git log --oneline | head -1; gh pr create --draft --title x --body 'See https://claude.ai/code'", orchestrator)).deny).toMatch(/AI-attribution in a pull request/)
 })
 
+test('a signature that a search prints into a commit, a PR or a file is attribution', async ($, on) => {
+  const h = engine(on)
+  const { bash, orchestrator } = await setup($, h)
+  const sig = 'Generated with [Claude Code](https://claude.ai/code)'
+  for (const c of [
+    `git log -1 --format='fix: x%n%n${sig}' | git commit -F -`,
+    `git log -1 --format='fix: x%n%n${sig}' > m.txt; git commit -F m.txt`,
+    `git show -s --format='%B%n${sig}' | git commit --amend -F -`,
+    `git log -1 --pretty='%B%n${sig}' | cat | git commit -F -`,
+    `rg --passthru ZZZ -r '${sig}' m.txt | git commit -F -`,
+    `rg --passthru ZZZ --replace '${sig}' m.txt > n.txt && git commit -F n.txt`,
+    `grep -h '${sig}' notes.txt | git commit -F -`,
+    `{ grep -h '${sig}' notes.txt; } | git commit -F -`,
+  ])
+    expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a commit/)
+  for (const c of [
+    `gh pr view 1 --json body --jq '.body + "${sig}"' | gh pr create --draft --title x --body-file -`,
+    `gh pr view 1 --json body -q '.body + "${sig}"' > b.md; gh pr create --draft --title x --body-file b.md`,
+  ])
+    expect((await bash(c, orchestrator)).deny).toMatch(/AI-attribution in a pull request/)
+  expect((await bash(`grep -rn '${sig}' . 2>/dev/null | head -5; git commit -m 'fix: x'`, orchestrator)).deny).toBeUndefined()
+})
+
 test('commit grammar is advice: multi-journey, feat(e2e) and review(...) subjects get a note and still run', async ($, on) => {
   const h = engine(on)
   const session = mock.session(on)
