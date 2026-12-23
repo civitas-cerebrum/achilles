@@ -6,10 +6,9 @@
 // The author may state three kinds of equivalence the code cannot show (`claims`): a selector that is the same
 // element as a repository entry, a test that was retitled or split, an action that was dropped on purpose.
 // A fourth, a pairing of checks, is accepted only where the check before the edit could not be read (a value or
-// target that is an expression, a pattern): a claim can never excuse a check the reader can see was weakened. A fifth,
-// in a split test only, says that the checks and reads no longer need to follow a read (a navigation, a GET) that a
-// part of the split no longer performs before them; a write is never claimed so. Every claim that was used is listed
-// for the reviewer, who decides it.
+// target that is an expression, a pattern): a claim can never excuse a check the reader can see was weakened. A fifth (order) names
+// a read a part of a split test no longer performs first, and what moved past it; never past anything that may write. Every claim that
+// was used is listed for the reviewer, who decides it.
 import { stripId, isWrite } from './extract.mjs';
 
 const BLIND = (c) => /^expr:/.test(c.expected) || /^expr:/.test(c.target) || /^\/.*\/[a-z]*$/.test(c.expected) || c.family === 'expect' || / expr:/.test(c.expected);
@@ -37,26 +36,6 @@ function alignActions(before, after) {
   return out;
 }
 
-/**
- * A split test's actions before the edit, paired with actions of its parts: each part is aligned with the whole test on
- * its own (as alignActions), and the test is walked in order, each action taking its partner in the part the action
- * before it took, else in the first part that aligned it. Each part's pairs come from one alignment, so they keep the
- * order inside that part: a part that replays a run of the test in order shows no reorder, and an action no part can
- * keep in order is left to the matching by text, where a reorder shows.
- */
-function alignSplit(before, after, parts) {
-  const per = Array.from({ length: parts }, (_, p) => alignActions(before, after.filter((a) => a.part === p)));
-  const out = new Map();
-  let cur = 0;
-  for (const x of before) {
-    const p = per[cur].has(x) ? cur : per.findIndex((m) => m.has(x));
-    if (p < 0) continue;
-    out.set(x, per[p].get(x));
-    cur = p;
-  }
-  return out;
-}
-
 /** The string literals of a target, and the target with each one blanked (an identifier inside one is no operand). */
 const LITERAL = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
 const CHAIN = /[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)*/g;
@@ -66,7 +45,7 @@ const KEYWORDS = new Set(['await', 'new', 'typeof', 'void', 'delete', 'in', 'of'
  * on.former.id)` and `contractById(api, former.id)`)? Every call, keyword, literal and operator is the same, and so is
  * every property read outside an argument; only a whole argument of a call that is a name or a property chain may
  * differ, and at least one does. Not a rename: another property of the same object (`emp.id`, `emp.managerId`), a name
- * the old target passes elsewhere (two arguments swapped), or one old name read as two.
+ * the old target passes elsewhere (two arguments swapped), one old name read as two, or two read as one.
  */
 export function sameShape(a, b) {
   a = String(a); b = String(b);
@@ -91,16 +70,18 @@ export function sameShape(a, b) {
   if (pa.length !== pb.length) return false;
   const root = (c) => c.split(/\??\./)[0];
   const passes = new Set(pa.filter((x) => typeof x !== 'string').map((x) => x.chain));
-  const names = new Map();
+  const names = new Map(); const olds = new Map();
   let differs = false;
   for (let i = 0; i < pa.length; i++) {
     const x = pa[i]; const y = pb[i];
     if (typeof x === 'string' || typeof y === 'string') { if (x !== y) return false; continue; }
-    if (x.chain === y.chain) continue;
-    if (x.fixed || y.fixed || root(x.chain) === root(y.chain) || passes.has(y.chain)) return false;
-    if (names.has(x.chain) && names.get(x.chain) !== y.chain) return false;
-    names.set(x.chain, y.chain);
-    differs = true;
+    const same = x.chain === y.chain;
+    if (same && (x.fixed || y.fixed)) continue;
+    if (!same && (x.fixed || y.fixed || root(x.chain) === root(y.chain) || passes.has(y.chain))) return false;
+    // one old name is one new name, and the other way round
+    if ((names.has(x.chain) && names.get(x.chain) !== y.chain) || (olds.has(y.chain) && olds.get(y.chain) !== x.chain)) return false;
+    names.set(x.chain, y.chain); olds.set(y.chain, x.chain);
+    if (!same) differs = true;
   }
   return differs;
 }
@@ -263,6 +244,12 @@ export function inlinedSubject(x, y) {
  */
 const renamedOperand = (x, y) => (sameShape(x.target, y.target) || inlinedSubject(x, y)) && y.family === x.family && y.negated === x.negated && y.expected === x.expected && y.strength >= x.strength;
 
+/**
+ * May this entry change what the application keeps? Everything but a known read: a call the reader did not follow is a
+ * write unless it is a plain `get` or `head`, since nothing shows that it is not.
+ */
+const mayWrite = (e) => (e.type === 'action' ? isWrite(e) : !/^call:(?:[\w$]+\.)*(?:get|head)$/.test(e.text));
+
 /** Does the weaker check `a` follow from the stronger check `b` (same family and target)? */
 function implied(b, a) {
   if (a.negated !== b.negated) return false;
@@ -323,6 +310,7 @@ function pairTests(before, after, claims, problems, review) {
  * `resolveRef` turns a repository reference (`Page.element`) into the canonical target of the after tree.
  */
 export function compareRecords(before, after, { claims = {}, plan = null, resolveRef = () => null } = {}) {
+  const orderAnswered = new Set(); // the order claims that covered a move or were refused: the others are reported unused
   // the checks claims that answered an old check (in some test): the others are reported unused
   const claimsAnswered = new Set();
   const problems = [];
@@ -373,16 +361,45 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     // aligned. What is left is matched by text, every action first with one as conditional as it was, then with any; the
     // matching never takes an aligned partner. Crossing pairs that could swap partners are uncrossed below
     const aligned = pair.after.length > 1 ? new Map() : alignActions(bActs, aActs);
-    // the reads a split no longer performs before the checks it used to: claimed per old test, never a write
-    const pastClaims = new Map();
+    // order claims: what moved, and the read it moved past. They decide nothing but whether a reorder found below is
+    // reported: the pairing never reads them, so without one the comparison is the same
+    const past = new Map(); // text of the read → the claims on it
     for (const c of (claims.order || []).filter((c) => c.test === key || c.test === b.id)) {
+      const refuse = (detail) => { orderAnswered.add(c); problem('claim-refused', `order: ${c.past}`, detail); };
       const of = bActs.filter((x) => entryText(x) === c.past);
-      if (pair.after.length < 2) problems.push({ kind: 'claim-refused', test: key, text: `order: ${c.past}`, detail: 'an order claim is for a split test, where a part no longer performs a read its checks followed; a test that is not split keeps its order' });
-      else if (!of.length) problems.push({ kind: 'claim-refused', test: key, text: `order: ${c.past}`, detail: 'the claim names an action that is not in the record before the edit' });
-      else if (of.some(isWrite)) problems.push({ kind: 'claim-refused', test: key, text: `order: ${c.past}`, detail: 'the action changes what the application keeps: a check or action that ran after a write keeps running after it' });
-      else pastClaims.set(c.past, c);
+      if (pair.after.length < 2) refuse('an order claim is for a split test, where a part no longer performs a read its checks followed; a test that is not split keeps its order');
+      else if (!of.length) refuse('the claim names an action that is not in the record before the edit');
+      else if (of.some(mayWrite)) refuse('the action changes what the application keeps, or may: what ran after it keeps running after it');
+      else if (!Array.isArray(c.moved) || !c.moved.length) refuse('the claim names each check and read that moved (`moved`), as compare prints it');
+      else past.set(c.past, [...(past.get(c.past) || []), c]);
     }
-    const usePast = (t) => { const c = pastClaims.get(t); if (!c) return false; if (!c.used) { c.used = true; usedClaims.push({ kind: 'order', test: key, past: t, reason: c.reason || '' }); review.push({ kind: 'order-claim', test: key, text: `no longer after ${t}`, reason: c.reason || '' }); } return true; };
+    /**
+     * Do the claims cover this move (x before the edit, a after it)? Every action x followed and no longer does in its
+     * part is a read a claim names together with x, and the writes before it are the same ones in the same order: none
+     * was left behind, passed or put in between. Where a write before x has the same text as one after it, the record
+     * cannot tell which is which, and the move is reported. Only for a read, or a check on a value the test holds.
+     */
+    const excused = (x, a) => {
+      if (!past.size || (x.type === 'check' ? x.family !== 'expect' : mayWrite(x))) return false;
+      const inPart = aActs.filter((y) => y.part === a.part).sort((p, q) => p.seq - q.seq);
+      const oldBefore = bActs.filter((y) => y.seq < x.seq); const newBefore = inPart.filter((y) => y.seq < a.seq);
+      const writes = (l) => l.filter(mayWrite).map((y) => `${entryText(y)}\0${y.guards.length > 0}`);
+      const texts = (l) => new Set(l.filter(mayWrite).map(entryText));
+      if (JSON.stringify(writes(oldBefore)) !== JSON.stringify(writes(newBefore))) return false;
+      const before = texts(oldBefore);
+      if ([...texts(bActs.filter((y) => y.seq > x.seq)), ...texts(inPart.filter((y) => y.seq > a.seq))].some((t) => before.has(t))) return false;
+      const count = (l) => l.reduce((m, y) => m.set(entryText(y), (m.get(entryText(y)) || 0) + 1), new Map());
+      const had = count(oldBefore); const has = count(newBefore); const what = entryText(x);
+      const over = [...had.keys()].filter((t) => had.get(t) > (has.get(t) || 0));
+      const by = over.map((t) => (past.get(t) || []).find((c) => c.moved.includes(what)));
+      if (!over.length || by.some((c) => !c)) return false;
+      for (const c of by) {
+        if (!orderAnswered.has(c)) usedClaims.push({ kind: 'order', test: key, past: c.past, moved: c.moved, reason: c.reason || '' });
+        orderAnswered.add(c);
+        review.push({ kind: 'order-claim', test: key, text: `${what} no longer runs after ${c.past}`, reason: c.reason || '' });
+      }
+      return true;
+    };
     const reserved = new Set(aligned.values());
     const find = (pred) => aActs.find((a) => !usedA.has(a) && !reserved.has(a) && pred(a));
     const sameGuard = (p, q) => (p.guards.length > 0) === (q.guards.length > 0);
@@ -520,33 +537,6 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
         const cands = [plainBy(true), plainBy(false)].filter(full).map((m) => [m, checkedIn(m)]).sort((p, q) => p[1] - q[1]);
         if (cands.length && cands[0][1] < left) for (const [k, v] of cands[0][0]) actPair.set(k, v);
       }
-      // a split whose parts each replay a run of the test in order, with identical actions in several parts: the
-      // pairing by text can leave crossings no swap removes (a read paired with the copy in the part that never
-      // performs the write it followed). Each part aligned with the test in order (alignSplit) is read instead where
-      // it pairs every action the same way (an exact-text partner, as conditional) and crosses less; an action no
-      // part can keep in order keeps its partner, so a true reorder still shows
-      if (left > 0 && pair.after.length > 1) {
-        const al = alignSplit(paired, aActs, pair.after.length);
-        const m = new Map(); const taken = new Set(al.values());
-        let ok = true;
-        for (const x of paired) {
-          const cur = actPair.get(x.seq);
-          let y = al.get(x);
-          if (!y) y = !taken.has(cur) ? cur : aActs.find((v) => !taken.has(v) && v.type === cur.type && entryText(v) === entryText(cur) && sameGuard(v, cur));
-          if (!y || !sameGuard(y, cur) || entryText(y) !== entryText(x) && entryText(cur) === entryText(x)) { ok = false; break; }
-          taken.add(y); m.set(x.seq, y);
-        }
-        const crossed = (get) => {
-          const xs = paired.filter((x) => x.type === 'action' && !x.guards.length && !get(x).guards.length);
-          let c = 0;
-          for (let i = 0; i < xs.length; i++) for (let j = i + 1; j < xs.length; j++) { const p = get(xs[i]); const q = get(xs[j]); if (p.part === q.part && p.seq > q.seq) c++; }
-          return c;
-        };
-        if (ok && crossed((x) => m.get(x.seq)) < crossed((x) => actPair.get(x.seq))) {
-          for (const x of paired) { usedA.delete(actPair.get(x.seq)); }
-          for (const [k, v] of m) { actPair.set(k, v); usedA.add(v); }
-        }
-      }
     }
     // what the test does now and did not before: a navigation or reload between an action and its check, or the
     // same action once more, changes what the checks see; anything else is the reviewer's to read
@@ -564,19 +554,13 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       else review.push({ kind: 'action-added', test: key, text: txt, reason: 'the test performs an action it did not before: it must not stand between an action and the check of its outcome' });
     }
     // the actions the test always performed keep their order
-    const lastAt = new Map(); // part → the actions kept in order so far
+    const lastAt = new Map();
     for (const x of bActs) {
       const a = actPair.get(x.seq);
       if (x.type !== 'action' || x.guards.length || !a || a.guards.length) continue;
-      const kept = lastAt.get(a.part) || lastAt.set(a.part, []).get(a.part);
-      const prev = kept.at(-1);
-      if (!prev || a.seq >= prev.seq) { kept.push({ seq: a.seq, txt: entryText(x), read: !isWrite(x) }); continue; }
-      // it moved before every one of these, not only the latest: an order claim excuses a read, and only where each of
-      // them is a claimed read (a claimed visit after a save says nothing of the save)
-      const passed = kept.filter((k) => k.seq > a.seq);
-      const held = isWrite(x) ? prev : passed.findLast((k) => !k.read || !pastClaims.has(k.txt));
-      if (held) problem('action-reordered', entryText(x), `it ran after "${held.txt}" before the edit and runs before it now`);
-      else for (const k of passed) usePast(k.txt);
+      const prev = lastAt.get(a.part);
+      if (prev && a.seq < prev.seq) { if (!excused(x, a)) problem('action-reordered', entryText(x), `it ran after "${prev.txt}" before the edit and runs before it now`); }
+      else lastAt.set(a.part, { seq: a.seq, txt: entryText(x) });
     }
 
     // checks
@@ -604,15 +588,12 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
     };
     // the latest of those first positions in a part: a counterpart after it ran after every one of them
     const latest = new Map();
-    const orderOk = (x, a, record = false) => {
+    const orderOk = (x, a) => {
       const m = firstAt.get(a.part) || new Map();
-      const k = `${x.seq}:${a.part}`;
-      if (!latest.has(k)) latest.set(k, priorOf(x).reduce((n, t) => Math.max(n, m.has(t) ? m.get(t) : Infinity), -Infinity));
-      if (a.seq > latest.get(k)) return null;
-      const late = priorOf(x).filter((t) => !(m.has(t) && m.get(t) < a.seq));
-      if (!late.length) return null;
-      // an order claim excuses a check on a value the test holds (expect), never one that reads the page the action opened
-      return late.find((t) => !pastClaims.has(t) || x.family !== 'expect') ?? (record ? (late.forEach(usePast), null) : null);
+      const key = `${x.seq}:${a.part}`;
+      if (!latest.has(key)) latest.set(key, priorOf(x).reduce((n, t) => Math.max(n, m.has(t) ? m.get(t) : Infinity), -Infinity));
+      if (a.seq > latest.get(key)) return null;
+      return priorOf(x).find((t) => !(m.has(t) && m.get(t) < a.seq)) ?? null;
     };
     // the counterpart that holds every rule below: still after its actions, no more conditional, not moved into a verb
     const clean = (x, a) => !orderOk(x, a) && !(!x.guards.length && a.guards.length) && !(!x.via.length && a.via.length);
@@ -626,23 +607,10 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
       const like = (a) => ((a.guards.length > 0) === (x.guards.length > 0) ? 0 : 1);
       return fits.sort((p, q) => (like(p) - like(q)) || (p.seq - q.seq))[0];
     };
-    const ownerOf = new Map(); // after check → the before check it was accepted for
-    // a check paired with a copy that runs too early takes the copy an earlier identical check holds, where that copy
-    // runs late enough for it and its own copy holds every rule for the earlier one (two identical checks, one before an
-    // action and one after it, paired the other way round by position)
-    const swapFor = (x, a) => {
-      for (const [y, w] of ownerOf) {
-        if (y.text !== a.text || y.family !== a.family || y.target !== a.target || y.expected !== a.expected || y.negated !== a.negated || y.strength !== a.strength || y.guards.length !== a.guards.length || y.via.length !== a.via.length) continue;
-        if (clean(w, y) && clean(x, y) && clean(w, a)) { ownerOf.set(a, w); ownerOf.set(y, x); return y; }
-      }
-      return null;
-    };
     const accept = (x, a, how) => {
       used.add(a);
-      if (orderOk(x, a)) { const y = swapFor(x, a); if (y) a = y; }
-      ownerOf.set(a, x);
-      const late = orderOk(x, a, true);
-      if (late) { out.reordered.push(x.text); problem('check-reordered', x.text, `it ran after "${late}" before the edit and no longer does in its test`); return; }
+      const late = orderOk(x, a);
+      if (late && !excused(x, a)) { out.reordered.push(x.text); problem('check-reordered', x.text, `it ran after "${late}" before the edit and no longer does in its test`); return; }
       if (!x.guards.length && a.guards.length) { out.softened.push(x.text); problem('check-now-conditional', x.text, `it ran every time before the edit and now runs under ${a.guards.join(', ')}${a.via.length ? ` in ${a.via.join(' → ')}` : ''}`); return; }
       if (x.guards.length && a.guards.length && !x.via.length && a.via.length) { out.softened.push(x.text); problem('check-branch-moved', x.text, `the conditional check moved out of the test into ${a.via.join(' → ')}: a verb never holds the scenario's outcome, and moving a branch does not clear it`); return; }
       if (!x.via.length && a.via.length) { out.moved.push(x.text); problem('check-moved', x.text, `the check left the test body for ${a.via.join(' → ')}: a check the test held stays in the test, where the reader sees it (a verb may check its own effect as well, never instead)`); return; }
@@ -720,6 +688,7 @@ export function compareRecords(before, after, { claims = {}, plan = null, resolv
   const unused = [];
   for (const c of claims.targets || []) if (!usedClaims.some((u) => u.kind === 'target' && u.from === c.from)) unused.push(`target ${c.from}`);
   for (const c of claims.actions || []) if (!usedClaims.some((u) => u.kind === 'action' && (c.dropped !== undefined ? u.dropped === c.dropped : u.added === c.added))) unused.push(`action ${c.dropped !== undefined ? c.dropped : `added ${c.added}`}`);
+  for (const c of claims.order || []) if (!orderAnswered.has(c)) unused.push(`order ${c.past}`);
   // a checks claim that answered no old check (an extra one, a wrong or repeated line) is unused
   for (const c of claims.checks || []) if (!claimsAnswered.has(c)) unused.push(`check ${c.before}${c.line != null ? ` (line ${c.line})` : ''}`);
 
