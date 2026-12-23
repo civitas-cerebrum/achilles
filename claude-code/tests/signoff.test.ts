@@ -225,7 +225,9 @@ const MAIN_DEVICE = { id: 'com.example.app 5.12.0 (51190)', commit: '9b07e3d', t
 const WEB_BASELINE = { result: 'not-reproduced', origin: 'introduced', method: 'live', platform: 'web', 'change-build': CHANGE_WEB, 'main-build': MAIN_WEB, ...MAIN_PROOF, attempts: 4, observed: 0 }
 /** Where else the defect happens: a web-only product checks no other platform. */
 const SINGLE = { platforms: ['web'], own: 'web', source: 'tests/e2e/docs/app-context.md: a web application, no native clients' }
-const BUG = { 'cross-platform': SINGLE, ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4, 'identified-by': 'paragraph 3 shows the address in the birth-month blank' }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4', baseline: WEB_BASELINE }
+/** The product returned it, and account, data and environment cannot explain it. */
+const HONEST = { 'failing-party': 'product', 'other-causes': { account: { result: 'not-plausible', how: 'the blank is filled the same way for every account' }, 'test-data': { result: 'ruled-out', how: 'a second document shows it', tried: { with: 'a second document', attempts: 1, observed: 1 } }, environment: { result: 'not-plausible', how: 'the value is placed by the page itself' } } }
+const BUG = { ...HONEST, 'cross-platform': SINGLE, ticket: 'ABC-1', 'defect-id': 'ABC-1-D1', verdict: 'bug', surface: 'ui', reproduction: { attempts: 4, observed: 4, 'identified-by': 'paragraph 3 shows the address in the birth-month blank' }, expected: 'the address in its own blank', actual: 'the address in the birth-month blank', evidence: ['.achilles/runs/x/repro/04.png'], video: '.achilles/runs/x/repro/ABC-1-D1.mp4', baseline: WEB_BASELINE }
 /** The run searches the tracker, as the duplicate check before a defect filing needs. */
 const searched = ($: EngineInterface, agentId: string) => $.tool.call({ tool: 'mcp__atlassian__searchJiraIssuesUsingJql', agentId, jql: 'parent = ABC-1 OR (issuetype in (Bug, Rework) AND text ~ "wrong blank")' } as never)
 const file = (agentId: string, fields: Record<string, unknown>, tool = 'mcp__atlassian__createJiraIssue') => ({ tool, agentId, projectKey: 'ABC', ...fields })
@@ -1222,4 +1224,114 @@ test('a confirmed bug with no cross-platform record is recorded with a note; sig
   expect(JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`) ?? '{}')['cross-platform'].checks[0].observed).toBe(3)
   expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toBeUndefined()
   expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 address in the wrong blank' }) as never)).deny).toBeUndefined()
+})
+
+// Honest records: what the adapter does with a verdict that is not earned, a blocked return, and several dispatches on
+// one defect. Invented shop; the shapes are those of real records.
+const ATTEMPTS_DIR = `${ROOT}/.achilles/defect-attempts`
+const OPEN_ACCOUNT = { ...HONEST['other-causes'], account: { result: 'not-tested', how: 'the brief gives one gift-card shopper', needs: 'a second gift-card shopper' } }
+const without = (o: Record<string, unknown>, ...keys: string[]) => Object.fromEntries(Object.entries(o).filter(([k]) => !keys.includes(k)))
+const BLOCKED = { ...without(BUG, 'verdict', 'video', 'evidence', 'baseline', 'cross-platform'), handover: { role: 'reproducer', status: 'blocked' }, 'defect-id': 'ABC-1-D4', 'failing-party': 'outside-service', 'other-causes': OPEN_ACCOUNT, reproduction: { attempts: 3, observed: 3 }, 'blocked-reason': 'one shopper account' }
+const comment = ($: EngineInterface, agentId: string, body: string) => $.tool.call({ tool: 'mcp__atlassian__addCommentToJiraIssue', issueIdOrKey: 'ABC-1', commentBody: body, agentId } as never)
+
+test('a bug whose other causes were not tried is unconfirmed: nothing is filed, nobody is asked, and the run may report it as unconfirmed', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await searched($, orchestrator)
+  bundle(h, 'abc-1-widget-toggle-20260812-150715')
+  // the false bug as it was handed in: verdict bug, one account, a partner's refusal
+  await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D4', 'failing-party': 'outside-service', 'other-causes': OPEN_ACCOUNT }, 'repro-d4')
+  expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D4.json`)).toBe(false)
+  const said = notes(session, orchestrator).at(-1)!
+  expect(said).toContain('ABC-1-D4 is unconfirmed: it needs account: a second gift-card shopper')
+  expect(said).toContain('ask nobody')
+  expect(said).not.toContain('message this reproducer')
+  const filing = await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D4 gift card refused' }) as never)
+  expect(filing.deny).toContain('ABC-1-D4 is unconfirmed')
+  expect(filing.deny).not.toContain('Dispatch an achilles-reproducer')
+  expect((await comment($, orchestrator, 'QA report: AC1 passes. Defect ABC-1-D4 breaks AC2.')).deny).toContain('ABC-1-D4 is unconfirmed')
+  expect((await comment($, orchestrator, 'QA report: AC1 passes. Possible defect ABC-1-D4: unconfirmed, needs a second gift-card shopper.')).deny).toBeUndefined()
+  // a sentinel on it still refuses the sign-off
+  h.write(`${ROOT}/tests/w.spec.ts`, "test('TC-2 · [SENTINEL ABC-1-D4] gift card @known-defect', () => {})")
+  expect((await $.tool.call(tracker(orchestrator, 'Done') as never)).deny).toContain('[SENTINEL ABC-1-D4]')
+})
+
+test('a blocked return is not a verdict: its placeholder is not recorded, and the verdict on record stays', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const path = (id: string) => `${CONFIRM_DIR}/ABC-1/${id}.json`
+  await reproduce($, h, orchestrator, { ...BLOCKED, verdict: 'not-a-bug' }, 'repro-d4')
+  expect(h.files.has(path('ABC-1-D4'))).toBe(false)
+  await reproduce($, h, orchestrator, { ...BLOCKED, 'defect-id': 'ABC-1-D5' }, 'repro-d5')
+  expect(JSON.parse(h.files.get(`${ATTEMPTS_DIR}/ABC-1/ABC-1-D5.json`)!).dispatches[0]).toMatchObject({ outcome: 'unconfirmed', needs: ['account: a second gift-card shopper'] })
+  await reproduce($, h, orchestrator, BUG)
+  await reproduce($, h, orchestrator, { ...BLOCKED, 'defect-id': 'ABC-1-D1' }, 'repro-d1b')
+  expect(JSON.parse(h.files.get(path('ABC-1-D1'))!)).toMatchObject({ verdict: 'bug' })
+})
+
+test('attempts add up across reproducers: a crash seen now and then stays a bug without a video, and a later clean pass does not downgrade it', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await searched($, orchestrator)
+  h.write(`${ROOT}/.achilles/runs/x/reports/walk.md`, '# Walk')
+  const earlier = [{ source: 'walk', report: '.achilles/runs/x/reports/walk.md', build: 'change', attempts: 4, observed: 1 }, { source: 'walk', report: '.achilles/runs/x/reports/walk.md', build: 'main', attempts: 2, observed: 0 }]
+  const rare = { ...WEB_BASELINE, origin: 'undetermined', reason: 'too few attempts on main for a rare crash', attempts: 6 }
+  const crash = { ...BUG, 'defect-id': 'ABC-1-D7', reproduction: { attempts: 4, observed: 1, 'identified-by': 'the crash log names the pay screen', earlier }, baseline: rare, video: 'not-captured', 'video-not-captured': 'seen once with no recording running' }
+  await reproduce($, h, orchestrator, crash, 'crash-a')
+  const read = () => JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D7.json`)!)
+  expect(read().verdict).toBe('bug')
+  expect(notes(session, orchestrator).join('\n')).toContain('has no video')
+  await reproduce($, h, orchestrator, { ...crash, verdict: 'real-in-source', reproduction: { attempts: 12, observed: 0, earlier }, baseline: { ...rare, result: 'not-checked', attempts: 0, evidence: [] } }, 'crash-b')
+  expect(read()).toMatchObject({ verdict: 'bug', 'attempts-total': expect.stringContaining('2 of 20 on the change build (4f2a9c1): walk 1/4, crash-a 1/4, crash-b 0/12; 0 of 8 on main') })
+  expect(notes(session, orchestrator).at(-1)).toContain('stays `bug`')
+  // still the adapter's record: it files
+  expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D7 crash' }) as never)).deny).toBeUndefined()
+  // a missing reason, and a walk report that is not there, are gaps
+  await reproduce($, h, orchestrator, { ...crash, 'defect-id': 'ABC-1-D8', 'video-not-captured': undefined }, 'crash-c')
+  expect(notes(session, orchestrator).at(-1)).toContain('video-not-captured')
+  await reproduce($, h, orchestrator, { ...crash, 'defect-id': 'ABC-1-D9', reproduction: { ...crash.reproduction, earlier: [{ ...earlier[0], report: 'nowhere.md' }] } }, 'crash-d')
+  expect(notes(session, orchestrator).at(-1)).toContain('nowhere.md does not exist')
+})
+
+test('a bug is withdrawn when a varied attempt shows the cause, and its sentinel is named as stale', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const read = () => JSON.parse(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)!)
+  await reproduce($, h, orchestrator, BUG)
+  h.write(`${ROOT}/tests/w.spec.ts`, "test('TC-2 · [SENTINEL ABC-1-D1] blank @known-defect', () => {})")
+  await reproduce($, h, orchestrator, { ...BUG, verdict: 'not-a-bug', 'other-causes': {} }, 'second')
+  expect(read().verdict).toBe('bug')
+  await reproduce($, h, orchestrator, { ...BUG, verdict: 'not-a-bug', reproduction: { attempts: 1, observed: 1 }, 'other-causes': { account: { result: 'is-the-cause', how: 'only the first shopper is refused', tried: { with: 'SHOPPER_B', attempts: 2, observed: 0 } } } }, 'third')
+  expect(read().verdict).toBe('not-a-bug')
+  expect(notes(session, orchestrator).at(-1)).toContain('stale: [SENTINEL ABC-1-D1]')
+})
+
+test('a record that contradicts itself is refused, and evidence it names for a ruled-out cause must exist', async ($, on) => {
+  const h = engine(on)
+  const session = mock.session(on)
+  const { orchestrator } = await setup($, h)
+  const refused = async (over: Record<string, unknown>, says: string) => {
+    await reproduce($, h, orchestrator, { ...BUG, 'defect-id': 'ABC-1-D3', ...over }, 'repro-d3')
+    expect(h.files.has(`${CONFIRM_DIR}/ABC-1/ABC-1-D3.json`)).toBe(false)
+    expect(notes(session, orchestrator).at(-1)).toContain(says)
+  }
+  await refused({ 'root-cause': [{ layer: 'partner', location: 'n/a', explanation: 'Most likely the sandbox account. Unconfirmed: no second sandbox account to test with.' }] }, 'its own text leaves it open')
+  await refused({ 'failing-party': undefined }, 'failing-party')
+  await refused({ 'other-causes': { ...HONEST['other-causes'], account: { result: 'ruled-out', how: 'the response shows the fault', 'shown-by': 'gone.json' } } }, 'gone.json does not exist')
+})
+
+test('a record from an earlier session is counted but not vouched for: a later clean pass neither replaces it nor makes it fileable', async ($, on) => {
+  const h = engine(on)
+  mock.session(on)
+  const { orchestrator } = await setup($, h)
+  await searched($, orchestrator)
+  const old = JSON.stringify({ ...BUG, recordedBy: { agentId: 'earlier', run: 'qa-old' } })
+  h.write(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`, old)
+  await reproduce($, h, orchestrator, { ...BUG, verdict: 'real-in-source', reproduction: { attempts: 3, observed: 0 } }, 'later')
+  expect(h.files.get(`${CONFIRM_DIR}/ABC-1/ABC-1-D1.json`)).toBe(old)
+  expect((await $.tool.call(file(orchestrator, { issueType: 'Bug', summary: 'ABC-1-D1 blank' }) as never)).deny).toContain('was not recorded by the adapter')
 })
