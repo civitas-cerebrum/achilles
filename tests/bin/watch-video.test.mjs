@@ -215,7 +215,7 @@ test('a device video captioned by achilles-caption: frames and bands to watch, a
   assert.ok(existsSync(join(d, 'recording.captioned.watch-author.json')));
 });
 
-// PAYEX-3357 re-caption job, 2026-12-18: six *.captioned.mp4 files carried their captions only as a mov_text track,
+// A live run, 2026-12-18: six *.captioned.mp4 files carried their captions only as a mov_text track,
 // their manifests said captionTrack: true, and every check passed; Test Lab and Jira showed bare frames.
 test('a "captioned" video whose captions are only a subtitle track, or whose manifest does not show them burned, fails the watch', { skip: NO_FFMPEG, timeout: 120000 }, () => {
   const d = mkdtempSync(join(tmpdir(), 'watch-soft-'));

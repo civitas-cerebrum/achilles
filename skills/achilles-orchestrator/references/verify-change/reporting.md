@@ -70,7 +70,7 @@ the detail: that is what they are for.
 **Example shape:**
 
 ```
-## QA: PEDX-XXXXX
+## QA: ABC-123
 
 **PR:** [#1234](https://github.com/org/repo/pull/1234) | **Date:** 2026-08-20
 

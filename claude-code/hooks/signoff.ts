@@ -204,7 +204,7 @@ export async function videoVerdictProblem($: EngineInterface, mp4: string, shown
   // an achilles-caption copy must show its captions burned into the picture: a subtitle track alone is drawn by no
   // reader's player (Test Lab, Jira), and older manifests recorded only that a track was there (captionTrack)
   if (/\.captioned\.mp4$/i.test(mp4) && m.checks?.captionsBurned !== true)
-    return `${shown}: its captions are not shown burned into the picture (${name}: checks.captionsBurned is not true${m.checks && 'captionTrack' in m.checks ? '; it records only the old captionTrack check' : ''}): a subtitle track alone is drawn by no reader's player (Test Lab, Jira); render them into the picture with npx --no-install achilles-caption (${VIDEO_REF} §"Device recordings")`
+    return `${shown}: its captions are not shown burned into the picture (${name}: checks.captionsBurned is not true${m.checks && 'captionTrack' in m.checks ? '; it records only the old captionTrack check' : ''}): a subtitle track alone is drawn by no reader's player (Jira, some viewers); render them into the picture with npx --no-install achilles-caption (${VIDEO_REF} §"Device recordings")`
   return undefined
 }
 
