@@ -114,7 +114,7 @@ from a clean start to the outcome. For a defect, that is the full reproduction, 
 the full successful flow, ending on the expected result. A video that shows only the end state of a flow that acts, or
 only data or an API response proving it, is refused. A reproduction video that opened an existing unpaid order's page
 and showed "Paid by PayPal" was rejected: the video had to show checkout, then PayPal, then cancel, then the order page
-claiming "Paid by PayPal" (owner review, 2026-12-19). The rule applies to web and device videos alike.
+claiming "Paid by PayPal" (2026-12-19). The rule applies to web and device videos alike.
 
 - **A clean start.** The first step is where a user starts the flow: the app launched or the site's entry point
   opened, signed in as needed. The login stays off camera (`auth`, or the device fixture's setup), so the first

@@ -4,7 +4,7 @@
 // every step to the wrong result; a pass video is the full successful flow ending on the expected result. A video
 // that only opens the result page a user reaches by acting, and looks at it, or shows data or an API response proving the result, is refused:
 // a reproduction video that only opened an existing unpaid order's page, instead of checkout, PayPal, cancel and then
-// the order page claiming "Paid by PayPal", proved nothing about how the order got there (owner review, 2026-12-19).
+// the order page claiming "Paid by PayPal", proved nothing about how the order got there (2026-12-19).
 //
 // What is checked, from the steps the tools record (no vision), against the steps the video demonstrates as written
 // (the reproduction's `steps`: the sign-off hook, and --steps on the CLIs): each step is matched in order, one to one,
