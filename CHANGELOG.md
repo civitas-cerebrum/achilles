@@ -8,7 +8,7 @@
 
 A bug found while testing a change is also tried without that change and on the product's other platforms, so the report says whether the change caused it. Evidence videos show the whole flow from a clean start, carry their captions in the picture and end on a card that says whether the run passed; API checks without a screen get a video of their calls. A bug counts as confirmed only when the account, the test data and the environment are ruled out, and one that can't be confirmed stays visible.
 
-**Before you upgrade:** you need element-interactions 0.4.1 or later, and your device tests need `await` before every `caption()` and a `verdict` on the closing card. The defects of open tickets have to be confirmed again afterwards, and an agent's move of a ticket to "Tested" is checked like a move to Done. Confirming defects takes about twice as long and costs about twice as much: about 16 minutes instead of 8 in small live runs.
+**Before you upgrade:** you need element-interactions 0.4.1 or later, and your device tests need `await` before every `caption()` and a `verdict` on the closing card. The defects of open tickets have to be confirmed again afterwards, and an agent's move of a ticket to "Tested" is checked like a move to Done. Testing a change that has defects takes longer: small live runs took about 16 minutes instead of 8 and cost about twice as much, measured before the last changes.
 
 ### Added
 
