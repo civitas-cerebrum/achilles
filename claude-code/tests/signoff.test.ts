@@ -441,7 +441,7 @@ test('a bug’s reproduction video must end on a closing card that states the de
 })
 
 // A bug's reproduction video shows the full reproduction, from a clean start to the wrong result: a video that only opens
-// the result page and looks at it (owner review, 2026-12-19: an unpaid order's page instead of checkout, PayPal, cancel,
+// the result page and looks at it (2026-12-19: an unpaid order's page instead of checkout, PayPal, cancel,
 // then the order page) is refused, and so is one that shows fewer steps than the reproduction lists.
 test('a bug’s reproduction video must show the full reproduction, not only the end state', async ($, on) => {
   const h = engine(on)

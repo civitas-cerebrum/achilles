@@ -114,7 +114,7 @@ from a clean start to the outcome. For a defect, that is the full reproduction, 
 the full successful flow, ending on the expected result. A video that shows only the end state of a flow that acts, or
 only data or an API response proving it, is refused. A reproduction video that opened an existing unpaid order's page
 and showed "Paid by PayPal" was rejected: the video had to show checkout, then PayPal, then cancel, then the order page
-claiming "Paid by PayPal" (owner review, 2026-12-19). The rule applies to web and device videos alike.
+claiming "Paid by PayPal" (2026-12-19). The rule applies to web and device videos alike.
 
 - **A clean start.** The first step is where a user starts the flow: the app launched or the site's entry point
   opened, signed in as needed. The login stays off camera (`auth`, or the device fixture's setup), so the first
@@ -268,7 +268,7 @@ footage, so it is never covered, cut or slowed, and every player shows the capti
 
 A caption track inside the mp4 (`mov_text`) is not enough and is no longer written: browser players, trackers'
 inline players and Test Lab ignore it, so its videos reached their readers with no caption on screen while
-every check on the track passed (PAYEX-3357, 2026-12-18).
+every check on the track passed (a live run, 2026-12-18).
 
 ```
 npx --no-install achilles-caption <recording.mp4> <captions.json>    # <name>.vtt, <name>.captioned.mp4, <name>.captions.json
@@ -296,7 +296,7 @@ npx --no-install achilles-caption <recording.mp4> <captions.json> --font <file.t
 - **Checks, in the manifest:** `footageKept` (the footage section as long as the recording, and at every moment the picture above the strip
   matches what the original shows then: PSNR at least 35 dB on average, at most 1% of frames under 30 dB),
   `textFits` (no rendered text reaches the edge of its card or strip: a word longer than a line, such as
-  `consumerWebMenuAndCheckout.paymentMethods.buttonDelete`, is broken after `.` `/` `_` `-`, else before a camelCase
+  `bookshopWebMenuAndCheckout.paymentMethods.removeButton`, is broken after `.` `/` `_` `-`, else before a camelCase
   capital, else anywhere, and the pixels at the edges are read to prove nothing was clipped; a clipped caption
   fails `everyStepReadable` too), `captionsBurned` (the strip or card carries text during every cue: libass with
   no font draws nothing and still exits 0, so this is checked, never assumed), `noSubtitleTrack` (the copy carries
@@ -360,7 +360,7 @@ npx --no-install achilles-watch --check <name>.watch-<role>.json      # exit 0 o
   when the video's captions are not in its picture: it carries a subtitle track, or its achilles-caption manifest
   does not show `checks.captionsBurned: true` (an older manifest's `captionTrack: true` is not enough); and when
   the video's steps show only the end state (§"The full flow, from a clean start"). Six
-  PAYEX-3357 "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed
+  "captioned" videos had their captions only as a track and passed every check; Test Lab and Jira showed
   bare frames. `achilles-video --verify` refuses an MP4 with a subtitle track, and the sign-off hook notes a
   `.captioned.mp4` whose manifest does not show the captions burned in. A failed watch is a finding: no caption on
   screen is fixed by captioning again; a caption that does not match its screen is fixed by recording again

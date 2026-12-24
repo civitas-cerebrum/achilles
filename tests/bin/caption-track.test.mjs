@@ -444,7 +444,7 @@ test('a closing with no recorded verdict is captioned with no verdict line and f
   assert.ok(existsSync(join(d, 'recording.captioned.mp4')), 'written all the same, as with every failed check');
 });
 
-// PAYEX-3357 re-caption job, 2026-12-18: "captioned" files with the captions only in a mov_text track passed every
+// A live run, 2026-12-18: "captioned" files with the captions only in a mov_text track passed every
 // check. achilles-caption never writes a track, also when the recording it is given already carries one, and says so.
 test('a recording that already carries a subtitle track is captioned into the picture, the track left out; the manifest checks it', { skip: !ffmpeg && 'no ffmpeg (ffmpeg-static or PATH)', timeout: 120000 }, () => {
   const d = mkdtempSync(join(tmpdir(), 'cap-soft-'));
@@ -464,21 +464,21 @@ test('a recording that already carries a subtitle track is captioned into the pi
   assert.match(r.stdout, /captions burned: true, text fits: true, no subtitle track: true/);
 });
 
-// Live run, 2026-12-18: an Actual naming a long key (consumerWebMenuAndCheckout.paymentMethods.buttonDelete) ran off
+// Live run, 2026-12-18: an Actual naming a long key (like bookshopWebMenuAndCheckout.paymentMethods.removeButton) ran off
 // both sides of the closing card, clipped, while every check passed. A token longer than a line is broken (after
 // . / _ - where it can, anywhere as a last resort), and the readability check reads the pixels at the edges.
-const KEY = 'consumerWebMenuAndCheckout.paymentMethods.buttonDelete';
+const KEY = 'bookshopWebMenuAndCheckout.paymentMethods.removeButton';
 
 test('breakLongTokens: a token longer than a line breaks after . / _ -, anywhere as a last resort; short words are untouched', () => {
   const b = captionTrack.breakLongTokens;
   assert.equal(b('a short line', 20), 'a short line');
-  assert.equal(b(KEY, 30), 'consumerWebMenuAndCheckout.\npaymentMethods.buttonDelete');
+  assert.equal(b(KEY, 30), 'bookshopWebMenuAndCheckout.\npaymentMethods.removeButton');
   assert.equal(b('path/to/some_long-file_name.json', 12), 'path/to/\nsome_long-\nfile_name.\njson');
   // no punctuation within the line: before a camelCase capital
-  assert.equal(b('consumerWebMenuAndCheckout', 20), 'consumerWebMenuAnd\nCheckout');
+  assert.equal(b('bookshopWebMenuAndCheckout', 20), 'bookshopWebMenuAnd\nCheckout');
   assert.equal(b('x'.repeat(25), 10), `${'x'.repeat(10)}\n${'x'.repeat(10)}\n${'x'.repeat(5)}`);
   // only the long token is broken; the words around it keep wrapping at spaces
-  assert.equal(b(`the ${KEY} control`, 30), `the consumerWebMenuAndCheckout.\npaymentMethods.buttonDelete control`);
+  assert.equal(b(`the ${KEY} control`, 30), `the bookshopWebMenuAndCheckout.\npaymentMethods.removeButton control`);
   // every character kept, in order
   assert.equal(b(KEY, 7).replace(/\n/g, ''), KEY);
 });

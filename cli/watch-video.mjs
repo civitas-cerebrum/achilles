@@ -7,7 +7,7 @@
 //
 // WHY. A check that reads a video's metadata says nothing about what its reader sees. Device videos once
 // shipped with captions only as an mp4 caption track: every check passed (the track was there, its text
-// read back), and no player that opened them showed a caption (PAYEX-3357, 2026-12-18). A caption that is
+// read back), and no player that opened them showed a caption (a live run, 2026-12-18). A caption that is
 // on screen but does not match it (a step done over adb while the screen shows something else) is just as
 // wrong for the reader. So the video is watched: whoever cites it looks at a frame from every caption, in
 // the file that is attached, decoded the way a plain player decodes it (no caption track rendered), and
