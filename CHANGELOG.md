@@ -8,7 +8,7 @@
 
 A bug found while testing a change is also tried without that change and on the product's other platforms, so the report says whether the change caused it. Evidence videos show the whole flow from a clean start, carry their captions in the picture and end on a card that says whether the run passed; API checks without a screen get a video of their calls. A bug counts as confirmed only when the account, the test data and the environment are ruled out, and one that can't be confirmed stays visible.
 
-**Before you upgrade:** you need element-interactions 0.4.1 or later, and your device tests need `await` before every `caption()` and a `verdict` on the closing card. The defects of open tickets have to be confirmed again afterwards, and an agent's move of a ticket to "Tested" is checked like a move to Done. Testing a change that has defects takes longer: small live runs took about 16 minutes instead of 8 and cost about twice as much, measured before the last changes.
+**Before you upgrade:** you need element-interactions 0.4.1 or later, and your device tests need `await` before every `caption()` and a `verdict` on the closing card. The defects of open tickets have to be confirmed again afterwards, and an agent's move of a ticket to "Tested" is checked like a move to Done. Testing a change that has defects takes longer: small live runs took about 16 minutes instead of 8 with 0.2.8 and cost about twice as much, measured before the last changes.
 
 ### Added
 
@@ -112,7 +112,7 @@ A bug found while testing a change is also tried without that change and on the 
 - **Some files that passed can now fail.** `achilles-video --check` and `achilles-caption` exit 1 when the steps end on an action with no outcome, or the video says its outcome is not on camera. `achilles-watch --check` refuses watch records with repeated notes or notes under three words: watch the video again.
 - **Tested is now a done state for every sign-off check.** An agent's move of a ticket to a state named exactly "Tested" is checked like a move to Done: it is refused while the ticket has a sentinel whose defect was not confirmed in this session, or evidence that holds a live credential, and it gets a note when the receipt or the evidence is missing.
 - **Fields filled from `${env:NAME}` are drawn as dots** in storyboard videos.
-- **Confirming a defect takes longer.** In small live runs a run with defects took about 16 minutes instead of 8 and cost about twice as much, before the changes of the last review.
+- **Confirming a defect takes longer.** In small live runs a run with defects took about 16 minutes instead of 8 with 0.2.8 and cost about twice as much, before the changes of the last review.
 
 ### Fixed
 
