@@ -3,8 +3,8 @@
 // repository's .claude/settings.json and is never part of the published package. Two release rules:
 //
 //   1. No patch number past 9. After x.y.9 the next release is x.(y+1).0, never x.y.10. A command or a
-//      package.json / plugin.json change that breaks it is DENIED.
-//   2. No release without the user's explicit approval. Tags, version bumps, package publishes, GitHub
+//      package.json / plugin.json / marketplace.json change that breaks it is DENIED.
+//   2. No release without the user's explicit approval. Tags (plugin tags too), version bumps, package publishes, GitHub
 //      releases and publish workflows are sent to the user as an ASK, whatever the permission mode.
 //
 // How a command is judged, in this order:
@@ -44,7 +44,7 @@
 // Reads the hook payload on stdin; prints a PreToolUse decision or nothing (no opinion). Never throws.
 
 import { readFileSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const MAX_PATCH = 9;
@@ -79,6 +79,8 @@ export function floorActions(text) {
       found.push({ action: `gh release ${m[1]}`, args: m[2] });
     } else if ((m = s.match(/\bgh\s+workflow\s+run\b(.*)$/)) && /publish|release/i.test(m[1])) {
       found.push({ action: 'gh workflow run (release)', args: m[1] });
+    } else if ((m = s.match(/\bclaude\s+plugins?\s+tag\b(.*)$/)) && !/--dry-run\b|(^|\s)(-h|--help)\b/.test(m[1])) {
+      found.push({ action: 'claude plugin tag', args: m[1] });
     }
   }
   return found;
@@ -767,7 +769,22 @@ function curlAction(args) {
   return apiWrite(method ?? 'POST', path, url.dyn, [], say);
 }
 
-const TOOL = /^(?:(?:~|\.{1,2})?\/(?:\S*\/)?)?(git|gh|npm|pnpm|yarn|bun|curl|wget)(?:@[\w.^~-]+)?$/;
+const PLUGIN_TAG_VALUES = new Set(['-m', '--message', '--remote']);
+
+/** `claude plugin tag [path]` makes the tag {name}--v{version} from the plugin.json at the path, and pushes it with --push. */
+function claudeAction(args) {
+  const k = args.findIndex(w => !w.text.startsWith('-') && /^plugins?$/.test(w.text));
+  if (k < 0) return null;
+  const sub = args[k + 1];
+  if (sub?.dyn) return { action: 'claude plugin with a variable command', args: '' };
+  if (sub?.text !== 'tag') return null;
+  const rest = args.slice(k + 2);
+  const flags = flagsOf(rest, PLUGIN_TAG_VALUES);
+  if (isDryRun(flags) || flags.some(w => /^(-h|--help)$/.test(w.text))) return null;
+  return { action: 'claude plugin tag', args: '', plugin: positionals(rest, PLUGIN_TAG_VALUES)[0]?.text ?? '.' };
+}
+
+const TOOL = /^(?:(?:~|\.{1,2})?\/(?:\S*\/)?)?(git|gh|npm|pnpm|yarn|bun|curl|wget|claude|@anthropic-ai\/claude-code)(?:@[\w.^~-]+)?$/;
 const RUNNERS = new Set(['npx', 'bunx']);
 const PACKAGE_EXEC = new Set(['exec', 'x', 'dlx']);
 const SCRIPT_HOSTS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'source', '.', 'node', 'tsx', 'python', 'python3']);
@@ -776,6 +793,7 @@ function toolAction(tool, args, src) {
   if (tool === 'git') return gitAction(args, src);
   if (tool === 'gh') return ghAction([null, ...args]);
   if (tool === 'curl' || tool === 'wget') return curlAction(args);
+  if (/claude/.test(tool)) return claudeAction(args);
   return npmAction(tool, args);
 }
 
@@ -942,6 +960,8 @@ export function decide(payload, dir = process.env.CLAUDE_PROJECT_DIR || payload?
     for (const a of precise.length ? precise : actions) {
       const bad = versionsIn(a.args).find(v => v.patch > MAX_PATCH);
       if (bad) return pastMax(bad.text);
+      const plugin = a.plugin && fieldVersions(readOr(resolve(dir, a.plugin, '.claude-plugin', 'plugin.json'), ''))[0];
+      if (plugin?.patch > MAX_PATCH) return pastMax(`${plugin.text} in the plugin.json that is tagged`);
       const next = bumpPastMax(a.bump, dir);
       if (next) return pastMax(`${a.action} ${a.bump} would make ${next}`);
     }
@@ -956,7 +976,7 @@ export function decide(payload, dir = process.env.CLAUDE_PROJECT_DIR || payload?
 
   if (['Edit', 'Write', 'MultiEdit'].includes(tool)) {
     const file = String(input.file_path ?? '');
-    if (!/(^|[\\/])(package\.json|plugin\.json)$/.test(file) || /node_modules[\\/]/.test(file)) return null;
+    if (!/(^|[\\/])(package|plugin|marketplace)\.json$/.test(file) || /node_modules[\\/]/.test(file)) return null;
     const { before, after } = manifestChange(tool, input, file);
     const kept = new Set(fieldVersions(before).map(v => v.text));
     const bad = fieldVersions(after).find(v => v.patch > MAX_PATCH && !kept.has(v.text));
