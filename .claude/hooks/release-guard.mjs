@@ -27,6 +27,8 @@
 //     in separate arguments (`['npm', 'publish']` in python or node).
 //   - A branch variable set after `&&` in a line whose first part fails, when the environment already holds a tag
 //     under that name.
+//   - `claude plugin "$C"`, and Claude Code started by another name (its cli.js, a version file, claude.exe).
+//   - A plugin tag asks, whatever its version: an edit that brings a patch number past 9 into the manifest is refused.
 //   - A variable command with an option between its words that this file does not know (`$X --new y publish`).
 //   - A tag pushed by a name that looks like a branch (`git push origin release-tag`), and `gh run rerun` of a
 //     failed publish run: the line does not say what it repeats.
@@ -44,7 +46,7 @@
 // Reads the hook payload on stdin; prints a PreToolUse decision or nothing (no opinion). Never throws.
 
 import { readFileSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const MAX_PATCH = 9;
@@ -769,19 +771,18 @@ function curlAction(args) {
   return apiWrite(method ?? 'POST', path, url.dyn, [], say);
 }
 
-const PLUGIN_TAG_VALUES = new Set(['-m', '--message', '--remote']);
+const CLAUDE_VALUES = new Set(['--plugin-dir', '--add-dir', '--agent', '--model', '--settings', '--mcp-config', '--permission-mode']);
+const TAG_MESSAGE = { has: t => /^(-[a-z]*m|--message|--remote)$/.test(t ?? '') };
 
-/** `claude plugin tag [path]` makes the tag {name}--v{version} from the plugin.json at the path, and pushes it with --push. */
+/** `claude plugin tag [path]` makes the tag {name}--v{version} of a plugin, and pushes it with --push. */
 function claudeAction(args) {
-  const k = args.findIndex(w => !w.text.startsWith('-') && /^plugins?$/.test(w.text));
-  if (k < 0) return null;
-  const sub = args[k + 1];
-  if (sub?.dyn) return { action: 'claude plugin with a variable command', args: '' };
-  if (sub?.text !== 'tag') return null;
-  const rest = args.slice(k + 2);
-  const flags = flagsOf(rest, PLUGIN_TAG_VALUES);
-  if (isDryRun(flags) || flags.some(w => /^(-h|--help)$/.test(w.text))) return null;
-  return { action: 'claude plugin tag', args: '', plugin: positionals(rest, PLUGIN_TAG_VALUES)[0]?.text ?? '.' };
+  let k = 0;
+  while (args[k]?.text.startsWith('-')) k += CLAUDE_VALUES.has(args[k].text) ? 2 : 1;
+  if (!/^plugins?$/.test(args[k]?.text ?? '')) return null;
+  if (args[k + 1]?.text === '--') k++;
+  if (args[k + 1]?.text !== 'tag') return null;
+  const flags = flagsOf(args.slice(k + 2), TAG_MESSAGE);
+  return isDryRun(flags) || flags.some(w => /^(-h|--help)$/.test(w.text)) ? null : { action: 'claude plugin tag', args: '' };
 }
 
 const TOOL = /^(?:(?:~|\.{1,2})?\/(?:\S*\/)?)?(git|gh|npm|pnpm|yarn|bun|curl|wget|claude|@anthropic-ai\/claude-code)(?:@[\w.^~-]+)?$/;
@@ -812,6 +813,7 @@ function variableAction(words, src) {
   const version = w => VERSION_TAG.test(w.text.replace(/^.*tags\//, ''));
   if (sub === 'publish') return isDryRun(args) ? null : say();
   if (sub === 'tag' && rest.some(version)) return gitAction(args, src);
+  if (/^plugins?$/.test(sub ?? '') && next === 'tag') return claudeAction(args);
   if (sub === 'push' && (rest.some(w => /^--(tags|follow-tags|mirror)$/.test(w.text)) || rest.slice(1).some(version))) return say();
   if (sub === 'version' && next && (BUMP.test(next) || version(rest[0]))) return { ...say(), bump: next };
   if (/^(run|run-script)$/.test(sub ?? '') && next && namesRelease(next)) return say();
@@ -890,7 +892,7 @@ function looseActions(text, literal) {
 }
 
 function wordActions(text, depth, literal) {
-  if (depth > MAX_DEPTH) return /\b(git|gh|npm|pnpm|yarn|bun)\b/.test(text) ? [{ action: 'a command nested too deep to read', args: '' }] : [];
+  if (depth > MAX_DEPTH) return /\b(git|gh|npm|pnpm|yarn|bun|claude)\b/.test(text) ? [{ action: 'a command nested too deep to read', args: '' }] : [];
   const line = tryRead(text);
   return line ? lineActions(line, new Set(), text, depth, undefined, literal) : looseActions(text, literal);
 }
@@ -934,7 +936,7 @@ function bumpPastMax(bump, dir) {
   return v && v.patch + 1 > MAX_PATCH ? v.text.replace(/\d+$/, String(v.patch + 1)) : undefined;
 }
 
-/** The text of a manifest before and after a Write, Edit or MultiEdit. */
+/** The text of a manifest before and after a Write, Edit or MultiEdit; of a file that can't be read, only the edited pieces. */
 function manifestChange(tool, input, file) {
   const before = readOr(file, undefined);
   if (tool === 'Write') return { before, after: input.content };
@@ -944,7 +946,18 @@ function manifestChange(tool, input, file) {
   // The whole file is compared, so an edit of the number alone is seen.
   let after = before;
   if (after !== undefined) olds.forEach((o, k) => { if (o) after = edits[k].replace_all ? after.split(o).join(news[k]) : after.replace(o, () => news[k]); });
-  return { before: `${before ?? ''}\n${olds.join('\n')}`, after: `${after ?? ''}\n${news.join('\n')}` };
+  return after === before ? { before: olds.join('\n'), after: news.join('\n') } : { before, after };
+}
+
+/** The versions a manifest gives this project. In marketplace.json a plugin from elsewhere has the version of others. */
+function ownVersions(text, file) {
+  if (/marketplace\.json$/.test(file)) {
+    try {
+      const { metadata, plugins } = JSON.parse(text);
+      return fieldVersions([metadata, ...plugins.filter(p => typeof p.source === 'string')].map(p => `"version": "${p?.version}"`).join('\n'));
+    } catch { /* a piece of the file: all its versions count */ }
+  }
+  return fieldVersions(text);
 }
 
 export function decide(payload, dir = process.env.CLAUDE_PROJECT_DIR || payload?.cwd || process.cwd()) {
@@ -960,8 +973,6 @@ export function decide(payload, dir = process.env.CLAUDE_PROJECT_DIR || payload?
     for (const a of precise.length ? precise : actions) {
       const bad = versionsIn(a.args).find(v => v.patch > MAX_PATCH);
       if (bad) return pastMax(bad.text);
-      const plugin = a.plugin && fieldVersions(readOr(resolve(dir, a.plugin, '.claude-plugin', 'plugin.json'), ''))[0];
-      if (plugin?.patch > MAX_PATCH) return pastMax(`${plugin.text} in the plugin.json that is tagged`);
       const next = bumpPastMax(a.bump, dir);
       if (next) return pastMax(`${a.action} ${a.bump} would make ${next}`);
     }
@@ -978,8 +989,14 @@ export function decide(payload, dir = process.env.CLAUDE_PROJECT_DIR || payload?
     const file = String(input.file_path ?? '');
     if (!/(^|[\\/])(package|plugin|marketplace)\.json$/.test(file) || /node_modules[\\/]/.test(file)) return null;
     const { before, after } = manifestChange(tool, input, file);
-    const kept = new Set(fieldVersions(before).map(v => v.text));
-    const bad = fieldVersions(after).find(v => v.patch > MAX_PATCH && !kept.has(v.text));
+    // Counted, because marketplace.json has a version for each plugin: one that is kept does not excuse a new one.
+    const kept = ownVersions(before, file).map(v => v.text);
+    const bad = ownVersions(after, file).find(v => {
+      if (v.patch <= MAX_PATCH) return false;
+      const at = kept.indexOf(v.text);
+      if (at >= 0) kept.splice(at, 1);
+      return at < 0;
+    });
     if (bad) return pastMax(`${bad.text} in ${file}`);
   }
   return null;
