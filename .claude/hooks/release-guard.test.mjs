@@ -120,7 +120,7 @@ test('a push that asks only for its variable says how to avoid the question', ()
 
 test('claude plugin tag asks; its dry run, its help and the other plugin commands do not', () => {
   each(['claude plugin tag', 'claude plugins tag ./qa-stage --push', 'claude plugin tag -f -m "v%s" .', 'claude plugin tag -m --help', 'claude plugin tag -fm --dry-run', 'claude plugin tag --message --help', 'claude plugin tag --remote --help', '/Users/x/.local/bin/claude plugin tag', 'npx @anthropic-ai/claude-code plugin tag', 'claude plugin tag --dry-run && claude plugin tag',
-    'claude --plugin-dir plugins plugin tag', 'claude plugin -- tag', '$C plugin tag', '"$CLAUDE_BIN" plugins tag --push', '$(which claude) plugin tag', "alias t='claude plugin tag'; t", "alias t='claude plugins tag'; t", 'cd late && claude plugin tag'], 'ask');
+    'claude --plugin-dir plugins plugin tag', 'claude --effort high plugin tag', 'claude --add-dir a b -- plugin tag', 'claude plugin -- tag', '$C plugin tag', '"$CLAUDE_BIN" plugins tag --push', '$(which claude) plugin tag', "alias t='claude plugin tag'; t", "alias t='claude plugins tag'; t", 'cd late && claude plugin tag'], 'ask');
   each(['claude plugin tag --dry-run', 'claude plugin tag . --push --dry-run', 'claude plugin tag --help', 'claude plugin tag -h', 'claude plugin list', 'claude plugin install x@y', 'claude plugin validate .', 'claude plugin details tag', 'grep -rn "claude plugin tag" .', 'git commit -m "claude plugin tag"', 'claude --version',
     'claude --plugin-dir plugins "$P"', 'claude --agent plugin "$P"', 'claude mcp add plugin "$URL"', 'cp claude plugin "$D"', 'claude -p "use the plugin $X"', 'case $1 in a) claude -p "read the plugin $N";; esac'], 'silent');
 });
@@ -196,6 +196,10 @@ test('package.json, plugin.json and marketplace.json: a new version past patch 9
   }
   assert.equal(change('Write', market, { content: plugins('0.3.0', '4.17.22') }), 'silent');
   assert.equal(change('Edit', market, { old_string: '"a"', new_string: '"z"' }), 'silent');
+  // An edit that leaves the file broken for now.
+  assert.equal(change('Edit', market, { old_string: '"name":"b",', new_string: '"name":"b"' }), 'silent');
+  assert.equal(change('Write', join(at9, 'new', 'marketplace.json'), { content: plugins('0.3.0').replace('0.2.10', '0.2.9') }), 'silent');
+  assert.equal(change('Write', market, { content: '{ "version": "0.1.10", "plugins": [] }' }), 'deny');
   assert.equal(change('Write', market, { content: '{ "metadata": { "version": "1.0.10" }, "plugins": [] }' }), 'deny');
   assert.equal(change('Edit', '/r/package.json', { old_string: field('0.2.9'), new_string: field('0.3.0') }), 'silent');
   assert.equal(change('Edit', '/r/package.json', { old_string: `${field('0.2.11')},\n  "x": 1`, new_string: `${field('0.2.11')},\n  "x": 2` }), 'silent');
@@ -212,6 +216,10 @@ test('package.json, plugin.json and marketplace.json: a new version past patch 9
   writeFileSync(twice, `{ "description": "since 0.2.9", ${field('0.2.9')} }`);
   assert.equal(change('Edit', twice, { old_string: '0.2.9', new_string: '0.2.10', replace_all: true }), 'deny');
   assert.equal(change('Edit', twice, { old_string: 'since 0.2.9', new_string: 'since 0.2.10' }), 'silent');
+  // An edit whose place is not found (other line ends) counts by its own text, beside one that is found.
+  const crlf = join(dirWith('0.2.9'), 'package.json');
+  writeFileSync(crlf, `{\r\n"name": "x",\r\n${field('0.2.9')}\r\n}`);
+  assert.equal(change('MultiEdit', crlf, { edits: [{ old_string: '"x"', new_string: '"y"' }, { old_string: `,\n${field('0.2.9')}`, new_string: `,\n${field('0.2.10')}` }] }), 'deny');
   const late = join(dirWith('0.2.11'), 'package.json');
   assert.equal(change('Write', late, { content: `{ ${field('0.2.11')}, "private": false }` }), 'silent');
   assert.equal(change('Edit', late, { old_string: '{', new_string: '{ "a": 1,' }), 'silent');

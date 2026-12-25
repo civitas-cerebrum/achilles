@@ -29,6 +29,7 @@
 //     under that name.
 //   - `claude plugin "$C"`, and Claude Code started by another name (its cli.js, a version file, claude.exe).
 //   - A plugin tag asks, whatever its version: an edit that brings a patch number past 9 into the manifest is refused.
+//   - In marketplace.json, a version past 9 that one plugin gives up and another takes over in the same edit.
 //   - A variable command with an option between its words that this file does not know (`$X --new y publish`).
 //   - A tag pushed by a name that looks like a branch (`git push origin release-tag`), and `gh run rerun` of a
 //     failed publish run: the line does not say what it repeats.
@@ -771,17 +772,15 @@ function curlAction(args) {
   return apiWrite(method ?? 'POST', path, url.dyn, [], say);
 }
 
-const CLAUDE_VALUES = new Set(['--plugin-dir', '--add-dir', '--agent', '--model', '--settings', '--mcp-config', '--permission-mode']);
 const TAG_MESSAGE = { has: t => /^(-[a-z]*m|--message|--remote)$/.test(t ?? '') };
 
 /** `claude plugin tag [path]` makes the tag {name}--v{version} of a plugin, and pushes it with --push. */
 function claudeAction(args) {
-  let k = 0;
-  while (args[k]?.text.startsWith('-')) k += CLAUDE_VALUES.has(args[k].text) ? 2 : 1;
-  if (!/^plugins?$/.test(args[k]?.text ?? '')) return null;
-  if (args[k + 1]?.text === '--') k++;
-  if (args[k + 1]?.text !== 'tag') return null;
-  const flags = flagsOf(args.slice(k + 2), TAG_MESSAGE);
+  const words = args.filter(w => w.text !== '--');
+  // Anywhere, because the options before it are many and most take a value.
+  const k = words.findIndex((w, n) => /^plugins?$/.test(w.text) && words[n + 1]?.text === 'tag');
+  if (k < 0) return null;
+  const flags = flagsOf(words.slice(k + 2), TAG_MESSAGE);
   return isDryRun(flags) || flags.some(w => /^(-h|--help)$/.test(w.text)) ? null : { action: 'claude plugin tag', args: '' };
 }
 
@@ -936,28 +935,32 @@ function bumpPastMax(bump, dir) {
   return v && v.patch + 1 > MAX_PATCH ? v.text.replace(/\d+$/, String(v.patch + 1)) : undefined;
 }
 
-/** The text of a manifest before and after a Write, Edit or MultiEdit; of a file that can't be read, only the edited pieces. */
+/** The text of a manifest before and after a Write, Edit or MultiEdit. Of an edit whose place is not found, its two texts are added. */
 function manifestChange(tool, input, file) {
-  const before = readOr(file, undefined);
-  if (tool === 'Write') return { before, after: input.content };
-  const edits = tool === 'MultiEdit' ? (Array.isArray(input.edits) ? input.edits : []) : [input];
-  const olds = edits.map(e => String(e?.old_string ?? ''));
-  const news = edits.map(e => String(e?.new_string ?? ''));
+  const text = readOr(file, '');
+  if (tool === 'Write') return { before: text, after: input.content };
+  const before = [text];
+  const missed = [];
   // The whole file is compared, so an edit of the number alone is seen.
-  let after = before;
-  if (after !== undefined) olds.forEach((o, k) => { if (o) after = edits[k].replace_all ? after.split(o).join(news[k]) : after.replace(o, () => news[k]); });
-  return after === before ? { before: olds.join('\n'), after: news.join('\n') } : { before, after };
+  let after = text;
+  for (const e of tool === 'MultiEdit' ? (Array.isArray(input.edits) ? input.edits : []) : [input]) {
+    const [from, to] = [String(e?.old_string ?? ''), String(e?.new_string ?? '')];
+    if (from && after.includes(from)) after = e.replace_all ? after.split(from).join(to) : after.replace(from, () => to);
+    else { before.push(from); missed.push(to); }
+  }
+  return { before: before.join('\n'), after: [after, ...missed].join('\n') };
 }
 
-/** The versions a manifest gives this project. In marketplace.json a plugin from elsewhere has the version of others. */
-function ownVersions(text, file) {
-  if (/marketplace\.json$/.test(file)) {
-    try {
-      const { metadata, plugins } = JSON.parse(text);
-      return fieldVersions([metadata, ...plugins.filter(p => typeof p.source === 'string')].map(p => `"version": "${p?.version}"`).join('\n'));
-    } catch { /* a piece of the file: all its versions count */ }
-  }
-  return fieldVersions(text);
+/** The versions a marketplace.json gives this project; a plugin from elsewhere has the version of others. */
+function marketplaceVersions(text) {
+  const { version, metadata, plugins } = JSON.parse(text || '{}');
+  return fieldVersions([version, metadata?.version, ...(plugins ?? []).filter(p => typeof p.source === 'string').map(p => p.version)].map(v => `"version": "${v}"`).join('\n'));
+}
+
+/** The versions before and after, read the same way: a file that is not whole JSON counts with every version in it. */
+function versionChange({ before, after }, file) {
+  if (/marketplace\.json$/.test(file)) try { return [before, after].map(marketplaceVersions); } catch { /* read as text */ }
+  return [before, after].map(fieldVersions);
 }
 
 export function decide(payload, dir = process.env.CLAUDE_PROJECT_DIR || payload?.cwd || process.cwd()) {
@@ -988,10 +991,10 @@ export function decide(payload, dir = process.env.CLAUDE_PROJECT_DIR || payload?
   if (['Edit', 'Write', 'MultiEdit'].includes(tool)) {
     const file = String(input.file_path ?? '');
     if (!/(^|[\\/])(package|plugin|marketplace)\.json$/.test(file) || /node_modules[\\/]/.test(file)) return null;
-    const { before, after } = manifestChange(tool, input, file);
+    const [before, after] = versionChange(manifestChange(tool, input, file), file);
     // Counted, because marketplace.json has a version for each plugin: one that is kept does not excuse a new one.
-    const kept = ownVersions(before, file).map(v => v.text);
-    const bad = ownVersions(after, file).find(v => {
+    const kept = before.map(v => v.text);
+    const bad = after.find(v => {
       if (v.patch <= MAX_PATCH) return false;
       const at = kept.indexOf(v.text);
       if (at >= 0) kept.splice(at, 1);
