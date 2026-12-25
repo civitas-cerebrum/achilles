@@ -35,7 +35,7 @@ test('every recorded payload gets its expected answer, or the one it is annotate
 const RELEASES = [
   'npm publish', 'npm version minor', 'git tag v1.2.3', 'git push --tags', 'git push origin v1.2.3', 'gh release create v1.2.3', 'gh workflow run publish.yml',
   // Only the word reader finds these.
-  'git -C r tag v1.2.3', 'npm --otp 123456 publish', 'gh -R o/r release create v1.2.3', 'gh api repos/o/r/releases -f tag_name=v1.2.3', 'npm dist-tag add p@1.2.3 latest', 'git update-ref refs/tags/x HEAD',
+  'git -C r tag v1.2.3', 'npm --otp 123456 publish', 'gh -R o/r release create v1.2.3', 'gh api repos/o/r/releases -f tag_name=v1.2.3', 'npm dist-tag add p@1.2.3 latest', 'git update-ref refs/tags/x HEAD', 'claude plugin tag', 'claude --debug plugins tag --push p',
 ];
 const AROUND = [
   r => `if true; then ${r}; fi`, r => `if x; then y; else ${r}; fi`, r => `if ! ${r}; then exit 1; fi`, r => `for p in a b; do ${r}; done`, r => `while true; do ${r} && break; done`, r => `until ${r}; do sleep 5; done`,
@@ -118,6 +118,13 @@ test('a push that asks only for its variable says how to avoid the question', ()
   assert.doesNotMatch(reason('git push origin "$B"; npm publish'), /HEAD or/);
 });
 
+test('claude plugin tag asks; its dry run, its help and the other plugin commands do not', () => {
+  each(['claude plugin tag', 'claude plugins tag ./qa-stage --push', 'claude plugin tag -f -m "v%s" .', 'claude plugin tag -m --help', 'claude plugin tag -fm --dry-run', 'claude plugin tag --message --help', 'claude plugin tag --remote --help', '/Users/x/.local/bin/claude plugin tag', 'npx @anthropic-ai/claude-code plugin tag', 'claude plugin tag --dry-run && claude plugin tag',
+    'claude --plugin-dir plugins plugin tag', 'claude --effort high plugin tag', 'claude --add-dir a b -- plugin tag', 'claude plugin -- tag', '$C plugin tag', '"$CLAUDE_BIN" plugins tag --push', '$(which claude) plugin tag', "alias t='claude plugin tag'; t", "alias t='claude plugins tag'; t", 'cd late && claude plugin tag'], 'ask');
+  each(['claude plugin tag --dry-run', 'claude plugin tag . --push --dry-run', 'claude plugin tag --help', 'claude plugin tag -h', 'claude plugin list', 'claude plugin install x@y', 'claude plugin validate .', 'claude plugin details tag', 'grep -rn "claude plugin tag" .', 'git commit -m "claude plugin tag"', 'claude --version',
+    'claude --plugin-dir plugins "$P"', 'claude --agent plugin "$P"', 'claude mcp add plugin "$URL"', 'cp claude plugin "$D"', 'claude -p "use the plugin $X"', 'case $1 in a) claude -p "read the plugin $N";; esac'], 'silent');
+});
+
 test('a variable where the tag, ref, workflow or command belongs asks', () => {
   each(['git push origin "$TAG"', 'git push origin HEAD:$B', 'git push $ARGS', 'git $C', 'npm $C', 'G=git; $G tag v1.2.3', 'gh workflow run "$W"', 'npm run "$S"', 'gh api -X POST "$URL"', 'gh api "repos/$R/releases" -f tag_name=v1', 'gh api repos/o/r/git/refs -f "ref=$REF"'], 'ask');
   each(['git push -u origin "$(git branch --show-current)"', 'git push origin $(git rev-parse --abbrev-ref HEAD)', 'git push origin "$X:refs/heads/main"', 'gh api "repos/$R/pulls/1/comments" -f body=ok', 'gh api -X DELETE "repos/$R/git/refs/heads/x"', 'gh api "repos/$R/releases"'], 'silent');
@@ -170,13 +177,30 @@ test('a command that makes a patch number past 9 is denied', () => {
   each(['git log --oneline 0.2.10..HEAD'], 'silent');
 });
 
-test('package.json and plugin.json: a new version past patch 9 is denied; keeping the current one is not', () => {
+test('package.json, plugin.json and marketplace.json: a new version past patch 9 is denied; keeping the current one is not', () => {
   const change = (tool_name, file_path, input) => decide({ tool_name, tool_input: { file_path, ...input } })?.decision ?? 'silent';
   const field = v => `"version": "${v}"`;
   assert.equal(change('Edit', '/r/package.json', { old_string: field('0.2.9'), new_string: field('0.2.10') }), 'deny');
   assert.equal(change('Edit', 'C:\\r\\package.json', { old_string: field('0.2.9'), new_string: field('0.2.10') }), 'deny');
   assert.equal(change('MultiEdit', '/r/package.json', { edits: [{ old_string: 'a', new_string: 'b' }, { old_string: field('0.2.9'), new_string: field('0.2.10') }] }), 'deny');
   assert.equal(change('Write', '/r/.claude-plugin/plugin.json', { content: `{ ${field('0.3.12')} }` }), 'deny');
+  assert.equal(change('Edit', '/r/.claude-plugin/marketplace.json', { old_string: field('0.1.9'), new_string: field('0.1.10') }), 'deny');
+  assert.equal(change('Edit', '/r/.claude-plugin/marketplace.json', { old_string: field('0.1.9'), new_string: field('0.2.0') }), 'silent');
+  // One version for each plugin: one that stays past 9 does not excuse another, and a plugin from elsewhere is not ours.
+  const market = join(dirWith('0'), 'marketplace.json');
+  const plugins = (b, c = '4.17.21') => JSON.stringify({ plugins: [{ name: 'a', source: './a', version: '0.2.10' }, { name: 'b', source: './b', version: b }, { name: 'c', source: { source: 'npm', package: 'c', version: c }, version: c }] });
+  writeFileSync(market, plugins('0.2.9'));
+  for (const v of ['0.2.10', '0.2.11']) {
+    assert.equal(change('Write', market, { content: plugins(v) }), 'deny');
+    assert.equal(change('Edit', market, { old_string: '0.2.9', new_string: v }), 'deny');
+  }
+  assert.equal(change('Write', market, { content: plugins('0.3.0', '4.17.22') }), 'silent');
+  assert.equal(change('Edit', market, { old_string: '"a"', new_string: '"z"' }), 'silent');
+  // An edit that leaves the file broken for now.
+  assert.equal(change('Edit', market, { old_string: '"name":"b",', new_string: '"name":"b"' }), 'silent');
+  assert.equal(change('Write', join(at9, 'new', 'marketplace.json'), { content: plugins('0.3.0').replace('0.2.10', '0.2.9') }), 'silent');
+  assert.equal(change('Write', market, { content: '{ "version": "0.1.10", "plugins": [] }' }), 'deny');
+  assert.equal(change('Write', market, { content: '{ "metadata": { "version": "1.0.10" }, "plugins": [] }' }), 'deny');
   assert.equal(change('Edit', '/r/package.json', { old_string: field('0.2.9'), new_string: field('0.3.0') }), 'silent');
   assert.equal(change('Edit', '/r/package.json', { old_string: `${field('0.2.11')},\n  "x": 1`, new_string: `${field('0.2.11')},\n  "x": 2` }), 'silent');
   assert.equal(change('Write', '/r/node_modules/x/package.json', { content: `{ ${field('1.0.12')} }` }), 'silent');
@@ -192,6 +216,10 @@ test('package.json and plugin.json: a new version past patch 9 is denied; keepin
   writeFileSync(twice, `{ "description": "since 0.2.9", ${field('0.2.9')} }`);
   assert.equal(change('Edit', twice, { old_string: '0.2.9', new_string: '0.2.10', replace_all: true }), 'deny');
   assert.equal(change('Edit', twice, { old_string: 'since 0.2.9', new_string: 'since 0.2.10' }), 'silent');
+  // An edit whose place is not found (other line ends) counts by its own text, beside one that is found.
+  const crlf = join(dirWith('0.2.9'), 'package.json');
+  writeFileSync(crlf, `{\r\n"name": "x",\r\n${field('0.2.9')}\r\n}`);
+  assert.equal(change('MultiEdit', crlf, { edits: [{ old_string: '"x"', new_string: '"y"' }, { old_string: `,\n${field('0.2.9')}`, new_string: `,\n${field('0.2.10')}` }] }), 'deny');
   const late = join(dirWith('0.2.11'), 'package.json');
   assert.equal(change('Write', late, { content: `{ ${field('0.2.11')}, "private": false }` }), 'silent');
   assert.equal(change('Edit', late, { old_string: '{', new_string: '{ "a": 1,' }), 'silent');
@@ -213,7 +241,7 @@ test('the hook prints a PreToolUse decision and exits 0, whatever it is given', 
 test('nested shells are read, and past the limit a command that names a tool asks', () => {
   // Quotes inside `gh "release"` hide it from the patterns, so only the word reader can answer.
   const nest = (c, times) => (times ? nest(`bash -c "${c.replace(/[\\"]/g, '\\$&')}"`, times - 1) : c);
-  each([nest('gh "release" new v1', 2), nest('gh "release" new v1', 8), nest('git status', 8)], 'ask');
+  each([nest('gh "release" new v1', 2), nest('gh "release" new v1', 8), nest('git status', 8), nest('claude --debug plugin tag', 8)], 'ask');
   each([nest('git status', 2)], 'silent');
 });
 
